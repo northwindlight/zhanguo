@@ -142,7 +142,10 @@ def _terrain_defense(world, terrain: str, x: int, y: int, def_owner: str) -> int
 def _guardian_hp(world) -> int:
     """守军的满血值（野人没有兵种 → 引擎按步兵的 hp 兜底，见 `game.unit_max_hp`）。"""
     g = next((a for a in world.armies if a["owner"] == "野人"), None)
-    return unit_max_hp(g) if g is not None else ARMY_MAX_HP
+    # 野人按需生成（main 2026-11）：格上还没有野人时，兜底值也必须**现读**步兵 hp，
+    # 不能写死 ARMY_MAX_HP —— 否则"抖动兵种表"时这条估值不跟着走。
+    return (unit_max_hp(g) if g is not None
+            else UNIT_TYPES.get("步", {}).get("hp", ARMY_MAX_HP))
 
 
 def _fight_cost(world, x: int, y: int, terrain, def_owner: str, defenders: list,

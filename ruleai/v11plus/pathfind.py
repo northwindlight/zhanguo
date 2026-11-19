@@ -84,7 +84,8 @@ def cell_cost(world, kind: str, cell: tuple[int, int], vision) -> int:
     """一格的地形代价（移动力点数）——**看不见就按平原估，绝不读真地形**。"""
     if cell not in vision:
         return _UNSEEN_COST
-    return MOVE_COST.get(kind, {}).get(world.tile_terrain(*cell), 1)
+    v = MOVE_COST.get(kind, {}).get(world.tile_terrain(*cell), 1)
+    return 99 if v is None else v      # 高山/海洋：屏障不可通行
 
 
 def enemy_cells(world, name: str) -> frozenset:
@@ -180,7 +181,7 @@ def _dijkstra(world, name: str, gl: list, kind: str, vision, max_cost: int) -> d
     allied = world.allied_between
     blocked = enemy_cells(world, name)      # ★ 一趟算好，别在几十万次松弛里各扫一遍全图
     wall_of = bytearray(n)                  # 视野内"走不进去"的格（与 `is_wall` 同口径）
-    uniform = not move or all(v == 1 for v in move.values())
+    uniform = not move or all(v in (1, None) for v in move.values())
     cost_of = None if uniform else [_UNSEEN_COST] * n
     for x in range(lo_x, hi_x + 1):
         base = x * size
@@ -188,10 +189,13 @@ def _dijkstra(world, name: str, gl: list, kind: str, vision, max_cost: int) -> d
             if (x, y) not in vision:
                 continue                    # 视野外：地形一次都不读、墙一律不认
             i = base + y
-            if cost_of is not None:
-                cost_of[i] = move.get(world.tile_terrain(x, y), 1)
             owner = by_owner(x, y)
-            if owner is not None and owner != name and not allied(name, owner):
+            c = move.get(world.tile_terrain(x, y), 1)
+            if cost_of is not None:
+                cost_of[i] = 99 if c is None else c   # 高山/海洋：屏障
+            if c is None:
+                wall_of[i] = 1              # 屏障格不可通行（打野/扩张都到不了）
+            elif owner is not None and owner != name and not allied(name, owner):
                 wall_of[i] = 1
             elif (x, y) in blocked:
                 wall_of[i] = 1

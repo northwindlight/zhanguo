@@ -85,7 +85,8 @@ def cell_cost(world, kind: str, cell: tuple[int, int], vision) -> int:
     """一格的地形代价（移动力点数）——**看不见就按平原估，绝不读真地形**。"""
     if cell not in vision:
         return _UNSEEN_COST
-    return MOVE_COST.get(kind, {}).get(world.tile_terrain(*cell), 1)
+    v = MOVE_COST.get(kind, {}).get(world.tile_terrain(*cell), 1)
+    return 99 if v is None else v      # 高山/海洋：屏障不可通行
 
 
 def enemy_cells(world, name: str) -> frozenset:

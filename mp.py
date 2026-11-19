@@ -27,7 +27,6 @@ from pathlib import Path
 
 from game import (
     ARMY_HEAL_PER_TURN,
-    HEAL_EQUIP_COST,
     BANK_LOAN_GDP_MULT,
     BANK_LOAN_TURNS,
     BANK_RATE_MAX,
@@ -41,17 +40,13 @@ from game import (
     DIPLO_CENTER_MIN_COST,
     MARKET,
     MARKET_DEPTH,
-    MARKET_EQ_MAX_RATIO,
-    MARKET_EQ_MIN_RATIO,
-    MARKET_GAP_ONE_SIDE,
-    MARKET_SENS,
+    MARKET_ELASTICITY,
+    MARKET_FLOW,
+    MARKET_MAX_PRICE,
+    MARKET_MIN_PRICE,
+    MARKET_REFILL,
     MARKET_SPREAD,
     MAX_SLOTS,
-    PRICE_IMPACT,
-    PRICE_MAX_RATIO,
-    PRICE_MIN_ABS,
-    PRICE_MIN_RATIO,
-    PRICE_REVERT,
     RETREAT_ATK_PENALTY,
     RETREAT_RANGE,
     TERRAIN_CHARS,
@@ -59,7 +54,6 @@ from game import (
     TRADEABLE,
     UNIT_TYPES,
     army_name,
-    roll_tile_name,
     unit_atk,
     unit_kind,
     unit_max_hp,
@@ -67,6 +61,8 @@ from game import (
     unit_speed,
     unit_supply,
 )
+# 屏障地形（不可通行/占领/建造）——地图算法与移动/落点共用这一份口径
+from balance import BARRIER_TERRAINS
 
 # 数值表在 balance.py（**唯一调参入口**）；这里原样转口，`mp.X` 的老引用照旧。
 from balance import (
@@ -79,7 +75,6 @@ from balance import (
     EXTRA_PROMPT_TURNS,
     FALL_TRUCE_TURNS,
     HUNS_RING_RATIO,
-    MARKET_DEPTH_NATIONS_DIV,
     MOVE_COST,
     PLAN_MAX_TURNS,
     POLITY,
@@ -175,9 +170,10 @@ SAVE_KEYS = ("version", "size", "seed", "turn", "rng_state", "nations", "order",
              "mailbox", "summaries", "summary_blocks", "long_memory", "turn_memory", "gift_pending",
              "map_pending", "maps", "spy_pending", "econ_intel", "plans", "polity",
              "extra_prompt", "opening_guide", "peace_offers", "proposals", "offer_id", "prices",
-             "equilibrium", "flow_in", "flow_out", "grid_short", "energy_report",
+             "grid_short", "energy_report",
              "econ_summary", "econ_reports", "ledger", "spend", "gdp_run", "history",
-             "history_seen", "token_usage", "gold_carry")
+             "history_seen", "token_usage", "gold_carry", "vassals",
+                    "market_inv", "market_ref", "market_period", "market_trades", "market_volume")
 
 
 class SaveFormatError(Exception):
@@ -452,6 +448,10 @@ class World:
         self.econ_intel: dict[str, list[dict]] = {}  # 各国收到的间谍情报（{from,turn,text}，留最近2份）
         self.plans: dict[str, dict] = {}           # 各国国策规划 {text, turn}——常驻上下文，每10回合须修订
         self.polity: dict[str, str] = {}           # 政体标记（"huns"=匈奴）→ 造价/征召/外交限制
+        # 附庸（main 2026-11）：{subject: {"overlord": x, "kind": "ordinary"|"tributary",
+        #   "tribute_percent": 15|10}}。普通附庸并入宗主外交实体、无独立外交权、
+        #   上贡实际产出；唯一脱离途径是 independence_war。禁止成环/双层。
+        self.vassals: dict[str, dict] = {}
         self.extra_prompt: dict[str, dict] = {}    # 临时注入的额外上下文 {text, until}——塞入正常 system_prompt，until 后自动消失
         # 《开局指南》：前 EXTRA_PROMPT_TURNS 回合由 system_prompt 强行挂给**每一国**
         # （讲开局该做什么，见 mp_ai.opening_guide）。它是**引擎级的开局带教**，与
@@ -461,10 +461,15 @@ class World:
         self.peace_offers: list[dict] = []
         self.proposals: list[dict] = []
         self._offer_id = 0  # 同上：首个邀约 id 为 1
-        self.prices: dict[str, float] = {g: float(MARKET[g]) for g in TRADEABLE}   # 中间价 mid
-        self.equilibrium: dict[str, float] = {g: float(MARKET[g]) for g in TRADEABLE}  # 供需均衡价（每回合末重算）
-        self.flow_in: dict[str, int] = {g: 0 for g in TRADEABLE}   # 本回合世界入库流量（产出），算完均衡价清零
-        self.flow_out: dict[str, int] = {g: 0 for g in TRADEABLE}  # 本回合世界出库流量（消耗）
+        # 市场（main 2026-11 库存引擎）：inventory 由买卖移动（可负），reference 是报价尺度
+        # （每期按净流量漂移），prices 是**本期一价**（对所有人一致），carry 是各国零头金。
+        self.market_inv: dict[str, int] = {g: int(MARKET_DEPTH[g]) for g in TRADEABLE}
+        self.market_ref: dict[str, float] = {g: float(MARKET_DEPTH[g]) for g in TRADEABLE}
+        self.prices: dict[str, float] = {g: float(MARKET[g]) for g in TRADEABLE}
+        self.market_period: int = 0
+        self.market_trades: list[dict] = []    # 本期成交；结算后清空
+        self.market_volume: dict[tuple, int] = {}  # (owner, side, good) -> 本期已成交量
+        # 空转追踪：本期同商品双向成交（从 market_trades 现算，不进存档）
         # **市场空转**追踪（2026-09-22）：{国: {商品: {buy_n, buy_gold, sell_n, sell_gold}}}——
         # 生命周期是**行动阶段**（一次结算到下一次结算之间），见 `_record_trade` / `resolve_turn` 末尾。
         # 派生的回合内暂态：**不进存档**（存档永远落在结算之后，那时它本来就是空的）。
@@ -519,7 +524,8 @@ class World:
                 self._place_crosses(starts)
             else:
                 self._place_ring(names)
-            self._ensure_guardians()
+            # 野人**不预置**（main 2026-11）：攻击无主格时才按需生成一支守军，
+            # 见 `attack` / `_spawn_guardian`。读档/存档都不带野人，状态更小。
         # ★ 表必须在**国家建完之后**补齐：`nations=` 直传的国家是在上面这个 gen 块里
         #   才进 self.nations 的（此前只有空壳 {}）。若照上面那样提前建表，
         #   直传国家的世界会得到空表 ⇒ 跑一局什么都不记，还和 load 侧不对称。
@@ -621,9 +627,13 @@ class World:
                     continue
                 x, y = divmod(i, size)
                 here = move.get(terrain(x, y), 1)
+                if here is None:                     # 起点在屏障（不该发生）：不扩
+                    continue
                 for j in adj[i]:
                     jx, jy = divmod(j, size)
                     cj = move.get(terrain(jx, jy), 1)
+                    if cj is None:                   # 目标格是高山/海洋：不可通行
+                        continue
                     ncost = d + (here if here > cj else cj)
                     if ncost > budget or ncost >= best[j]:
                         continue
@@ -830,19 +840,26 @@ class World:
         return c if c in bloc["members"] else bloc["members"][0]
 
     # ------------------------------------------------------------- 外交实体
-    # 对外签约主体只有两种：**独立国家** 与 **联盟**。在盟国家不是实体（见模块头注释）。
+    # 对外签约主体只有两种：**独立国家** 与 **联盟**。在盟国家不是实体（见模块头注释）；
+    # 普通附庸**并入宗主**（main 2026-11），所以国家的实体 = 宗主所在的实体。
+    def _vassal_chain(self, name: str) -> str:
+        """沿附庸链上溯到宗主（防环：最多走到 seen 重复为止）。"""
+        seen = set()
+        cur = name
+        while cur in self.vassals and cur not in seen:
+            seen.add(cur)
+            cur = self.vassals[cur]["overlord"]
+        return cur
+
     def entity_of(self, name: str) -> str:
-        """该国的外交实体：在盟 → 其联盟；否则 → 它自己（独立国家）。"""
-        b = self.bloc_of(name)
-        return ent_bloc(b["name"]) if b is not None else ent_nation(name)
+        """该国的外交实体：普通附庸 → 宗主；宗主在盟 → 其联盟；否则 → 自己。"""
+        sovereign = self._vassal_chain(name)
+        b = self.bloc_of(sovereign)
+        return ent_bloc(b["name"]) if b is not None else ent_nation(sovereign)
 
     def entity_members(self, ent: str) -> list[str]:
-        """实体包含的现存国家（联盟=全体成员，加入序；独立国家=[自己]；已灭=[]）。"""
-        if is_bloc_ent(ent):
-            b = self.bloc_by_name(ent_key(ent))
-            return [m for m in b["members"] if m in self.nations] if b else []
-        n = ent_key(ent)
-        return [n] if n in self.nations else []
+        """实体包含的现存国家（含普通附庸；加入序）。"""
+        return [m for m in self.alive() if self.entity_of(m) == ent]
 
     def entity_chief(self, ent: str) -> str | None:
         """实体的对外代表：联盟=盟主，独立国家=它自己。"""
@@ -860,7 +877,8 @@ class World:
 
     def entities(self) -> list[str]:
         """全部现存外交实体（独立国家 + 联盟），**sorted** —— 面板与闭包都不许裸集合迭代。"""
-        out = [ent_nation(n) for n in self.alive() if self.bloc_of(n) is None]
+        out = [ent_nation(self._vassal_chain(n)) for n in self.alive()
+               if self.bloc_of(self._vassal_chain(n)) is None]
         out += [ent_bloc(b["name"]) for b in self.blocs
                 if self.entity_members(ent_bloc(b["name"]))]
         return sorted(out)
@@ -1371,26 +1389,40 @@ class World:
     # ------------------------------------------------------------- 开局
     def _new_tile(self, x: int, y: int, owner: str) -> dict:
         terrain = self.tile_terrain(x, y)
-        used = {t["name"] for t in self.tiles.values() if t.get("name")}
         return {
             "owner": owner,
             "terrain": terrain,
             "resources": self.tile_resources(x, y),
             "buildings": {b: 0 for b in BUILDINGS},
             "pending": {b: 0 for b in BUILDINGS},  # 在建（下回合才生效）
-            # ★地块命名**不能用世界共享 RNG**（2026-09-11 修）。
-            #   `roll_tile_name` 撞名会重试，所以每建一格消耗的随机数**个数不定**；
-            #   而 `self.rng` 同时是战斗掷骰（`_die` → `self.rng.randint(1,6)`）的流 ——
-            #   于是**战斗结果取决于建地的顺序和数量**，同一 seed 两局对不上。
-            #   这和 `tile_resources` 那段注释里已经修过的病是同一个（当时只修了资源，
-            #   命名漏了）。改成与地形/资源同一套做法：**纯函数 of (seed, x, y)**。
-            #   名字本身仍可能因撞名而不同（`used` 依赖建地顺序），但那是纯装饰；
-            #   关键是**战斗的随机流从此与命名无关**，A/B 对比才干净。
-            "name": roll_tile_name(random.Random(f"{self.seed}:{x}:{y}:name"), used),
+            # ★ 地名是**地图属性**（main 2026-11）：由 `(seed,size,x,y)` 决定、全图唯一，
+            #   未物化的格也有名（"有名字没守军"= 可读侦查信号），不随建地顺序变化。
+            "name": self.mapgen.name(x, y),
             "core": owner,  # 核心领土：首任 owner；每次战争结束按参与者实占重算
             "recruited_this_turn": 0,
             "built_this_turn": 0,
         }
+
+    def _cross_ok(self, cx: int, cy: int) -> bool:
+        """十字开局是否合法：五格都在界内、未物化、且都不是自然屏障（高山/海洋）。"""
+        size = self.size
+        pts = [(cx + dx, cy + dy) for dx, dy in CROSS]
+        if any(not (0 <= x < size and 0 <= y < size) for x, y in pts):
+            return False
+        if any((x, y) in self.tiles for x, y in pts):
+            return False
+        return all(self.tile_terrain(x, y) not in BARRIER_TERRAINS for x, y in pts)
+
+    def _find_safe_cross(self, cx: int, cy: int):
+        """离理想点最近的合法十字起点（main spawn 同款：按距离、再按坐标全序）。"""
+        size = self.size
+        choices = sorted(((x, y) for x in range(2, size - 2) for y in range(2, size - 2)),
+                         key=lambda p: (max(abs(p[0] - cx), abs(p[1] - cy)),
+                                        (p[0] - cx) ** 2 + (p[1] - cy) ** 2, p))
+        for p in choices:
+            if self._cross_ok(*p):
+                return p
+        return None
 
     def _place_crosses(self, starts: dict[str, tuple[int, int]]):
         """十字开局：中心 + 上下左右。★ **中心（=本国核心）必然是平原、且自带一座市政厅**——
@@ -1401,8 +1433,13 @@ class World:
         ★ 地形改成平原**只写这一格的 `terrain`**：地块一旦物化，它自己的 `terrain`
         就是权威（`tile_terrain` 先查已物化的格）⇒ 地图/移动代价/防御/建造惩罚
         全都跟着这一处变，不必到处打补丁。理由：核心是国祚所在地，开局就顶着一座
-        山地/森林的施工惩罚说不过去（且山地地形防御会把首都变成免费要塞）。"""
+        山地/森林的施工惩罚说不过去（且山地地形防御会把首都变成免费要塞）。
+        ★ 2026-11 main 自然边界：理想点落在高山/海洋里时，就近找合法十字（`_find_safe_cross`）。"""
         for nm, (cx, cy) in starts.items():
+            if not self._cross_ok(cx, cy):
+                safe = self._find_safe_cross(cx, cy)
+                if safe is not None:
+                    cx, cy = safe
             for dx, dy in CROSS:
                 x, y = cx + dx, cy + dy
                 if 0 <= x < self.size and 0 <= y < self.size and (x, y) not in self.tiles:
@@ -1430,23 +1467,24 @@ class World:
             pts[nm] = (int(round(c + r * math.cos(ang))), int(round(c + r * math.sin(ang))))
         self._place_crosses(pts)
 
-    def _ensure_guardians(self):
-        """把**全图**无主地块都放上野人守卫（开局一次；读档时对旧档做同样的一次性补齐）。
-
-        野人是地图的静态属性，不是"谁看见了才存在"——同一 seed 的野人布局永远相同，
-        也不会因为你占了一块地就让边界外凭空冒出野人来。已死过守卫的格子（guard_once）
-        不再补：杀了就是永久清空。"""
-        for x in range(self.size):
-            for y in range(self.size):
-                if (x, y) in self.tiles or (x, y) in self.guard_once:
-                    continue
-                self._spawn_guardian(x, y)
-
     def _spawn_guardian(self, x: int, y: int):
         gid, seq = self._new_army("野人")
-        self.armies.append({"id": seq, "gid": gid, "name": f"野人{seq}", "hp": ARMY_MAX_HP,
-                            "x": x, "y": y, "owner": "野人", "moved_turn": -1, "engaged": False})
+        aid = x * self.size + y + 1      # main 编号口径：格号即野人号（可复现）
+        self.armies.append({"id": seq, "gid": gid, "aid": aid, "name": f"野人{aid}",
+                            "hp": ARMY_MAX_HP, "x": x, "y": y, "owner": "野人",
+                            "moved_turn": -1, "engaged": False})
         self.guard_once.add((x, y))  # 出生过就算数：这格野人死了不再有
+
+    # 野人按需生成（main 2026-11）：不预铺全图——攻击无主格时才生成守军。
+    def _ensure_guardian_at(self, x: int, y: int) -> None:
+        """目标格是无主地且从未生过野人 → 生成一支守军（`attack` 调用）。"""
+        if self.owned_by(x, y) is not None or (x, y) in self.guard_once:
+            return
+        if self.tile_terrain(x, y) in BARRIER_TERRAINS:
+            return
+        if (x, y) in self.guardians:     # 格上已有野人（手造/旧档）⇒ 不重复生成
+            return
+        self._spawn_guardian(x, y)
 
     def _drop_guardians(self, x: int, y: int):
         self.armies = [a for a in self.armies
@@ -1470,13 +1508,16 @@ class World:
         if self.tiles:
             for _ in range(ARRIVE_ATTEMPTS):
                 x, y = self.rng.randrange(self.size), self.rng.randrange(self.size)
-                if all(max(abs(x - px), abs(y - py)) >= margin for (px, py) in self.tiles):
+                if (all(max(abs(x - px), abs(y - py)) >= margin for (px, py) in self.tiles)
+                        and self._cross_ok(x, y)):
                     pos = (x, y)
                     break
         else:
             pos = (self.size // 2, self.size // 2)
         if pos is None:
             pos = (self.rng.randrange(self.size), self.rng.randrange(self.size))
+        if pos is None or not self._cross_ok(*pos):
+            pos = self._find_safe_cross(*pos) or pos
         self.nations[name] = Nation(name, None)
         self.order.append(name)
         self.mailbox[name] = []
@@ -1626,7 +1667,6 @@ class World:
             return False, f"木材不足：{label} 需 {wood}，储备 {self.res(name,'木头')}"
         self.add_res(name, "黄金", -cost)
         self.add_res(name, "木头", -wood)
-        self.flow_out["木头"] += wood   # 世界流量：大兴土木推高木价
         led = self._ledger(name)        # 经济报表：投资=实付金 + 木×当时市价（含地形/工程院/匈奴修正后的真价）
         led["invest_gold"] += cost
         led["invest_wood_value"] += self._mval("木头", wood)
@@ -1638,6 +1678,32 @@ class World:
         tile_name = t["name"]
         note = f"，{t['terrain']}施工+{bp}%" if bp else ""
         return True, f"动工 {label}（@{tile_name}{note}{disc}，本回合在建、下回合生效），-{cost}金 -{wood}木"
+
+    def demolish(self, name: str, x: int, y: int, building: str) -> tuple[bool, str]:
+        """拆除本国一栋建筑（main 2026-11）：施工中退 50% 材料，已完工**零返还**；
+        城堡须从最高一级开始拆；不恢复本格本期施工配额。"""
+        t = self.tiles.get((x, y))
+        if t is None or t["owner"] != name:
+            return False, "只能拆自己地上的建筑"
+        if building not in BUILDINGS:
+            return False, f"没有这种建筑：{building}"
+        info = BUILDINGS[building]
+        cnt = int(t["buildings"].get(building, 0))
+        pend = int(t["pending"].get(building, 0))
+        if not cnt and not pend:
+            return False, f"({x+1},{y+1}) 没有{building}"
+        if building == "城堡" and 0 < cnt < int(info.get("max_level", 5)):
+            return False, f"城堡须从最高一级开始拆（现 L{cnt}）"
+        if pend:
+            cost = info["cost"] if isinstance(info["cost"], int) else info["cost"][0]
+            rg = int(cost) // 2
+            rw = int(info.get("wood", 0)) // 2
+            t["pending"][building] -= 1
+            self.add_res(name, "黄金", rg)
+            self.add_res(name, "木头", rw)
+            return True, f"取消在建{building}：退金{rg}、木{rw}（施工中退 50%）"
+        t["buildings"][building] -= 1
+        return True, f"拆除{building}（已完工，零返还）；本格本期施工配额不恢复"
 
     def recruit(self, name: str, x: int, y: int, n: int = 1, kind: str = "步") -> tuple[bool, str]:
         t = self.tiles.get((x, y))
@@ -1691,8 +1757,6 @@ class World:
             # 对照同文件 `build`：它一直是 `cost + _mval("木头", wood)`，黄金走面值。
             # 所以这不是两种口径各有道理，是这里跟 build 不一致。
             spent += (amt * n) if f == "黄金" else self._mval(f, amt * n)
-            if f in self.flow_out:
-                self.flow_out[f] += amt * n   # 世界流量：征兵吃粮吃装备（黄金是货币，不计）
         self._spend(name)["recruit"] += spent
         for i in range(n):
             gid, seq = self._new_army(name)
@@ -1948,6 +2012,8 @@ class World:
         if why:
             self._blind_cost(name, targets, x, y)   # 视野外撞墙：报错照给，突入军队的移动额度照烧
             return False, why
+        if owner is None:
+            self._ensure_guardian_at(x, y)          # 野人按需生成：这一格第一次被打才出生
         defs = self._defs_at(name, x, y)
         for a in targets:
             if a.get("engaged") and (a["x"], a["y"]) != (x, y):
@@ -2289,9 +2355,11 @@ class World:
             enemies = sides["enemies"]
             soak = sides["soak_pct"]
             # 每方掷自己的骰，同时出手（先算全部伤害再统一施加，允许同归于尽）
+            # ★ 骰序与 main 一致：每格按**国名字典序**逐方掷一颗（同 seed 可复现，
+            #   且与 main 的"格(x,y)升序 × owner 字典序"消耗序对齐）。
             dmg: dict[str, int] = {F: 0 for F in forces}
             mods: dict[str, int] = {}
-            for F in forces:
+            for F in sorted(forces):
                 en = enemies[F]
                 if not en:
                     continue
@@ -2586,6 +2654,13 @@ class World:
         for _v in [v for v in self.votes if self.bloc_by_name(v["bloc"]) is None]:
             self._cancel_vote(_v, "联盟因成员凋零而解散")   # ★ 别静默清票：盟外申请人要收到
         self.truce = {p: u for p, u in self.truce.items() if ent_nation(name) not in p}
+        # 附庸清场（main）：亡国者的附庸释放；作为附庸的身份消失
+        freed = [x for x, v in self.vassals.items() if v["overlord"] == name]
+        for x in freed:
+            del self.vassals[x]
+        self.vassals.pop(name, None)
+        if freed:
+            self.proclaim(f"🤝 {name} 亡国，其附庸 {'、'.join(freed)} 恢复独立")
         # ★★ 强制和平 ⇒ **在途的外交事项一律当场作废**（用户 2026-10-11 报的洞：
         #   「强制和平后，还没有敲定的和平条约没有自动作废，可能覆盖风险」）。
         #   这一刀落下时**所有战线已经终止**：在途的求和提议已经无仗可停，留着只会在落地
@@ -2775,11 +2850,15 @@ class World:
     def resolve_turn(self) -> dict:
         # 快照本回合起点的账本增量字段：GDP/军费只报"本回合"的实际产出（见 _close_report_period）
         runrate_from = self._ledger_runrate_mark()
-        # 0) 刷新每地块每回合配额
+        # 0) 刷新每地块每回合配额（main: 行动期提交 → 回合末结算）
         for t in self.tiles.values():
             t["recruited_this_turn"] = 0
             t["built_this_turn"] = 0
             t["militia_recruited_this_turn"] = 0
+
+        # 5.5) 联盟投票逾期未决 → 作废（发起回合的下一回合结束前须决出）
+        self._expire_votes()
+
 
         # 1) 采集
         prod = {n: {k: 0 for k in ("粮食", "木头", "矿石", "石油", "装备", "补给")} for n in self.alive()}
@@ -2804,7 +2883,6 @@ class World:
                     for g, amt in info["outputs"].items():
                         self.add_res(owner, g, amt * cnt)
                         prod[owner][g] += amt * cnt
-                        self.flow_in[g] += amt * cnt   # 世界流量：产出
                         self._ledger(owner)["prod_value"] += self._mval(g, amt * cnt)
                 elif kind == "gold":
                     gain = info["outputs"].get("黄金", 0) * cnt * MARKET["黄金"]
@@ -2829,7 +2907,6 @@ class World:
                     batches = min(batches, self.res(n, f) // need)
                 for f, need in fuel.items():
                     self.add_res(n, f, -need * batches)
-                    self.flow_out[f] += need * batches   # 世界流量：能源厂烧燃料
                     self._ledger(n)["fuel_value"] += self._mval(f, need * batches)
                 et += batches * info["energy_out"]
             short = et < maint[n]
@@ -2844,12 +2921,10 @@ class World:
                         continue
                     for f, need in info["inputs"].items():
                         self.add_res(n, f, -need * batches)
-                        self.flow_out[f] += need * batches   # 世界流量：工厂投料
                         self._ledger(n)["mid_value"] += self._mval(f, need * batches)
                     for g, amt in info["outputs"].items():
                         self.add_res(n, g, amt * batches)
                         prod[n][g] += amt * batches
-                        self.flow_in[g] += amt * batches    # 世界流量：工厂产出
                         self._ledger(n)["prod_value"] += self._mval(g, amt * batches)
                 # 市政厅：每座 = effects.gold_base + 该地块已占建筑位(不含自身)×effects.gold_per_slot 金；电网不足即停摆
                 for (hx, hy), ht in self.tiles.items():
@@ -2864,6 +2939,23 @@ class World:
                         gold_in[n] += hall_gain
                         self._ledger(n)["gold_in"] += hall_gain
 
+        # 2.5) 附庸上贡（main）：每期把**实际产出**的 15% 转给宗主（逐项 floor）
+        for _s in sorted(self.vassals):
+            if _s not in self.nations:
+                continue
+            _v = self.vassals[_s]
+            _o = _v["overlord"]
+            if _o not in self.nations:
+                continue
+            _pct = _v.get("tribute_percent", self.ORDINARY_TRIBUTE)
+            for _g, _amt in list(prod.get(_s, {}).items()):
+                _give = _amt * _pct // 100
+                if _give:
+                    self.add_res(_s, _g, -_give)
+                    self.add_res(_o, _g, _give)
+                    prod[_o][_g] = prod[_o].get(_g, 0) + _give
+            self._ledger(_o)["prod_value"] += 0.0   # 上贡不计产值的（原产出已记在附庸账上）
+
         # 3) 军队补给 + 回复（**先算补给、再打架**——用户 2026-10-11 钉死的回合末顺序：
         #    补给了才有血打；饿着肚子打完再回血，等于让『断粮扣血』和『这一拳』互相插队）
         famine = {}
@@ -2874,7 +2966,6 @@ class World:
             need, short, per = self.supply_shortfall(n)
             paid = min(need, self.res(n, "补给"))
             self.add_res(n, "补给", -paid)
-            self.flow_out["补给"] += paid   # 世界流量：军队吃补给
             self._ledger(n)["supply_eaten"] += paid
             self._spend(n)["supply"] += self._mval("补给", paid)   # 总消费：军费
             if short:
@@ -2894,32 +2985,48 @@ class World:
                 famine[n] = (short, per, len(dead))
                 ps = self.nation_armies(n)
             battle_tiles = {(a["x"], a["y"]) for a in self.armies if a.get("engaged")}
-            # 回血的两个前提、一个代价（用户 2026-09-26「回血要补给，现在回血变成满足补给的
-            # 条件下，自动扣 1 装备回血」）：① 本国本回合没断供 ② 不在交战格；
-            # 代价 = 每支真吃到回血的军自动扣 `HEAL_EQUIP_COST` 件装备。满血的不扣（它没回血），
-            # 装备见底就停（付不起就不回血）。迭代序用 `self.troops` 的稳定序，同 seed 可复现。
-            heal_equip = 0
-            for a in list(self.troops):          # 回血只给本国军队（野人不在 `n` 的账上）
-                if a["owner"] != n:
-                    continue
-                if short or (a["x"], a["y"]) in battle_tiles:
-                    continue  # 断粮或所在格正在交战（含防御方守军）→ 不回血
-                if a["hp"] >= unit_max_hp(a):
-                    continue  # 满血：没得回，也就不该扣装备
-                # ★ 民兵除外（用户 2026-09-26「民兵除外」）：它**征召就不吃装备**（50金+5粮），
-                #   回血自然也不该吃 ⇒ 免费。用 continue 而不是 break：付不起只卡住正规军，
-                #   别把排在后面的民兵一起连坐（装备只减不增，非民兵之间 break≡continue）。
-                if unit_kind(a) != "民":
-                    if self.res(n, "装备") < HEAL_EQUIP_COST:
+            # 回血（main 2026-11 平均分配模型）：两个前提——本国本回合没断供、所在格不在交战；
+            # 正规伤兵共享「装备库存 × 每件 ARMY_HEAL_PER_TURN(30)HP」的池，水填充均分
+            # （各封顶 30HP 与缺口），按实际恢复总量 ceil(恢复/30) 扣装备；民兵独立恢复、
+            # 免费、不占池。
+            if not short:
+                healable = []
+                for a in list(self.troops):
+                    if a["owner"] != n or (a["x"], a["y"]) in battle_tiles:
                         continue
-                    self.add_res(n, "装备", -HEAL_EQUIP_COST)
-                    self.flow_out["装备"] += HEAL_EQUIP_COST   # 世界流量：回血吃装备
-                    self._ledger(n)["heal_value"] += self._mval("装备", HEAL_EQUIP_COST)
-                    heal_equip += HEAL_EQUIP_COST
-                a["hp"] = min(unit_max_hp(a), a["hp"] + ARMY_HEAL_PER_TURN)
-            if heal_equip:
-                self.log(f"🩹 {n} 军队回血：正规军吃装备 {heal_equip} 件（民兵免费）",
-                         phase="内政", nation=n)
+                    cap = min(ARMY_HEAL_PER_TURN, unit_max_hp(a) - a["hp"])
+                    if cap <= 0:
+                        continue
+                    if unit_kind(a) == "民":
+                        a["hp"] += cap            # 民兵：免费、独立恢复
+                    else:
+                        healable.append((a, cap))
+                pool = self.res(n, "装备") * ARMY_HEAL_PER_TURN
+                alloc = [0] * len(healable)
+                remaining = pool
+                while remaining > 0:
+                    active = [i for i, (_a, cap) in enumerate(healable) if alloc[i] < cap]
+                    if not active:
+                        break
+                    share = max(1, remaining // len(active))
+                    for i in active:
+                        if remaining <= 0:
+                            break
+                        take = min(share, healable[i][1] - alloc[i], remaining)
+                        alloc[i] += take
+                        remaining -= take
+                healed = 0
+                for (a, _cap), got in zip(healable, alloc):
+                    if got:
+                        a["hp"] += got
+                        healed += got
+                if healed:
+                    equip = -(-healed // ARMY_HEAL_PER_TURN)   # ceil(恢复总量/30)
+                    equip = min(equip, self.res(n, "装备"))
+                    self.add_res(n, "装备", -equip)
+                    self._ledger(n)["heal_value"] += self._mval("装备", equip)
+                    self.log(f"🩹 {n} 军队回血：{healed}HP，吃装备 {equip} 件（民兵免费）",
+                             phase="内政", nation=n)
         for n, (short, per, dead) in famine.items():
             self.log(f"⚠ {n} 补给断粮（缺 {short}，吃补给的每军 -{per}HP）："
                      f"{dead} 支军队饿毙", phase="内政", nation=n)
@@ -2961,11 +3068,6 @@ class World:
                     self.log(f"{a['name']} 撤退目标格已不合法且四周无可退点，原地留守（{note}）",
                              phase="战报", nation=a["owner"], x=a["x"], y=a["y"])
 
-        # 4.9) 脱离清扫：撤退军已落地离开原格，格上留守者不该再背「交战中」
-        cleared = self._clear_disengaged()
-        if cleared:
-            self.log(f" {cleared} 支军队解除交战（敌军已撤离/覆灭）", phase="战报")
-
         # 4.95) 弃城即陷：本回合发生过战斗的格子，守军全撤走/覆灭后格上只剩唯一一方
         # （且与格主交战）→ 直接改旗。兑现 rules 既定的「守军弃城即陷」，无需再补一刀 atk。
         # ★ sorted：_conquer 会改归属、可触发亡国（改 wars/truce/blocs），
@@ -3002,11 +3104,16 @@ class World:
         # 5) 非法滞留 → 自动遣返（断盟/退盟/停战后必须撤出）
         self._withdraw_illegal()
 
-        # 5.5) 联盟投票逾期未决 → 作废（发起回合的下一回合结束前须决出）
-        self._expire_votes()
+        # 4.9) 脱离清扫：撤退军已落地离开原格，格上留守者不该再背「交战中」
+        cleared = self._clear_disengaged()
+        if cleared:
+            self.log(f" {cleared} 支军队解除交战（敌军已撤离/覆灭）", phase="战报")
 
-        # 6) 市场：按本回合世界供需算均衡价，市价向均衡价回归
-        self._update_market()
+
+        # 6) 市场：本期净流量进库存、基准漂移、重算下一期报价（main market.settlement）
+        # churn 摘要必须在结算前取（settle 清本期成交）
+        self._churn_briefs = {n: self.churn_brief(n) for n in self.alive()}
+        self.market_settle()
 
         # 6.5) 在建建筑落地（施工 1 回合）：本回合结算不产出，落地后从下回合开始生效
         for t in self.tiles.values():
@@ -3028,7 +3135,7 @@ class World:
             fam = f"，⚠断粮缺{famine[n][0]}" if famine.get(n) else ""
             grid = "停摆" if short else f"电{et}/{mt}"
             armies = len(self.nation_armies(n))
-            churn = self.churn_brief(n)        # 本回合的空转（同商品又买又卖）——没有就空串
+            churn = self._churn_briefs.get(n, "")   # 本回合空转（settle 前缓存）
             if churn:
                 parts.append(churn)
             self.econ_summary[n] = (
@@ -3057,7 +3164,6 @@ class World:
         #      不分回合的话，"上回合卖、这回合买"也会被算成倒手——而跨回合分批恰恰是**对的**做法。
         #    生命周期＝行动阶段（一次结算到下一次结算之间），与 flow_in/flow_out（结算内部
         #    累积、`_update_market` 里清）不是一回事。派生暂态、不进存档（存档永远落在结算后）。
-        self.churn = {}
         return {"war_lines": flat_lines, "famine": famine}
 
     def _supply_fed(self, n: str, ps: list[dict]) -> list[dict]:
@@ -3263,100 +3369,104 @@ class World:
                      phase="事件", nation=s["from"])
         return len(due)
 
-    # ------------------------------------------------------------- 市场
+    # ------------------------------------------------------------- 市场（main 库存引擎）
     def market_price(self, good: str) -> float:
+        """本期报价（金/单位，保留一位小数）——**本期一价**，对所有人一致。"""
         return round(self.prices[good], 1)
 
+    def market_inventory(self, good: str) -> int:
+        """市场库存（可为负：负库存＝市场欠着货）。"""
+        return int(self.market_inv[good])
+
+    def market_reference(self, good: str) -> float:
+        """基准库存（报价尺度）：开局 = 名义深度，每期按净流量漂移。"""
+        return float(self.market_ref[good])
+
     def market_depth(self, good: str) -> int:
-        """该商品的市场深度（单位数）：每卖光这么多单位，市价大约被压掉「基准价×PRICE_IMPACT」。
-        深度 = MARKET_DEPTH[g] × max(1, 现存国家数) ÷ MARKET_DEPTH_NATIONS_DIV
-        ——国家越多市场越深（N 国为基准档）。"""
-        return max(1, round(MARKET_DEPTH[good] * max(1, len(self.alive())) / MARKET_DEPTH_NATIONS_DIV))
+        """名义深度（基准库存的起点，= 开局库存）。"""
+        return int(MARKET_DEPTH[good])
 
-    def market_tick(self, good: str) -> float:
-        """每单位推动（金/单位）：基准价 × PRICE_IMPACT ÷ 深度。"""
-        return MARKET[good] * PRICE_IMPACT / self.market_depth(good)
+    def _market_level(self, good: str) -> float:
+        """按当前库存算本期报价：base × exp(弹性 × (ref−inv)/ref)，夹在数值上下限。"""
+        ref = self.market_ref[good]
+        gap = (ref - self.market_inv[good]) / ref
+        p = math.exp(math.log(MARKET[good]) + MARKET_ELASTICITY * gap)
+        return min(max(p, MARKET_MIN_PRICE), MARKET_MAX_PRICE)
 
-    def price_floor(self, good: str) -> float:
-        """该商品的**地板价** = max(基准价 × PRICE_MIN_RATIO, PRICE_MIN_ABS)。
+    def _market_cash(self, name: str, exact: float, side: str) -> tuple[int, float]:
+        """把精确成交额结算成整数金：买 ceil、卖 floor，零头按 owner 累计（carry）。
 
-        两级并存（2026-09-21）：倍率地板管"贵货跌到基准价的一成"，**绝对地板**管"便宜货
-        也别跌穿 0.5 金"——粮食基准 2，一成只有 0.2，那已经比一份补给的口粮还便宜，
-        面板与 AI 估价都会失去意义。两处夹价（`_clamp_price` 与回合末 `_update_market`）
-        一律走这个函数，别各写各的。
+        防两腿各自 floor/ceil 套利的口径与 main 一致：与怎么拆单无关。
         """
-        return max(MARKET[good] * PRICE_MIN_RATIO, PRICE_MIN_ABS)
+        carry = self.gold_carry.get(name, 0.0)
+        if side == "sell":
+            total = exact + carry
+            gold = int(math.floor(total + 1e-9))
+            rem = total - gold
+        else:
+            total = exact - carry
+            gold = max(0, int(math.ceil(total - 1e-9)))
+            rem = gold - total
+        return gold, (0.0 if rem < 1e-9 else rem)
 
-    def _clamp_price(self, good: str, p: float) -> float:
-        base = MARKET[good]
-        return min(max(p, self.price_floor(good)), base * PRICE_MAX_RATIO)
+    def market_walk(self, good: str, n: int, side: str,
+                    name: str | None = None) -> tuple[float, float]:
+        """沿本期报价逐件计价 n 件：返回 (均价, 精确总额)。
 
-    def market_walk(self, good: str, n: int, side: str) -> tuple[float, float, float]:
-        """沿价格曲线走 n 单位。返回 (成交单价含价差, 成交后中间价 p1, 总额)。
-        成交单价 = 沿曲线均价 (p0+p1)/2 再加/减半个价差——不再整笔按 p1 结算。"""
-        p0 = self.prices[good]
-        tick = self.market_tick(good)
-        d = tick * n * (1 if side == "buy" else -1)
-        p1 = self._clamp_price(good, p0 + d)
-        avg = (p0 + p1) / 2
-        unit = avg * (1 + MARKET_SPREAD / 2) if side == "buy" else avg * (1 - MARKET_SPREAD / 2)
-        return unit, p1, unit * n
-
-    def _settle_gold(self, name: str, exact: float, *, commit: bool = True) -> int:
-        """把**精确**成交额（浮点）结算成**整数金币**：不足 1 金的零头存进余额，下次接着算。
-
-        ★ 为什么要有它（2026-10-09 用户报的真实 bug：「市场截断，每次都舍入，多次单买和
-          一次批量价格不同」）：原先 `buy`/`sell` 各写 `int(round(total))`，**每笔成交各舍一次**
-          ⇒ 拆 n 笔就舍 n 次，而便宜货每笔都被**进位**：实测粮×100 一笔付 171、拆 100 笔付 200
-          （**+17%**）；粮×10 是 16 对 20。玩家的钱被"拆单"偷走了。
-
-        ⇒ 改成**攒零钱**：`Σ 各笔实付 = floor(Σ 各笔精确额)`——**与怎么拆单无关**。
-          （价格曲线是线性的，拆单与批量的精确总额本来就逐分相等；见 `market_walk`。）
-
-        ★ 口径必须是 `floor`（零头留在余额里），不是 `round`：只有 floor 可累加、
-          与切分点无关；`round` 的半整数进位会随切分点漂移，那是同一个 bug 的另一种写法。
-        ★ 余额恒 < 1 金，**进存档**（否则跨存档拆单又对不上）。
+        第 s 件单价 = 报价 × exp(±弹性·s/ref)，s = 该 owner 本期该方向的累计成交量
+        （main 口径：别人的成交不影响我的报价；深单自己会把均价推高/压低）。
+        买 ×(1+spread/2)、卖 ×(1−spread/2)。
         """
-        w = self.gold_carry.get(name, 0.0) + exact
-        pay = int(math.floor(w + 1e-9))      # 1e-9：抹掉浮点累加的尾差，别让 0.9999999 少付 1
-        if commit:
-            carry = w - pay
-            self.gold_carry[name] = 0.0 if carry < 1e-9 else carry
-        return pay
+        price = self.prices[good]
+        ref = self.market_ref[good]
+        vol = self.market_volume.get((name, side, good), 0) if name is not None else 0
+        step = MARKET_ELASTICITY / ref
+        if step == 0:
+            factor = 1 + MARKET_SPREAD / 2 if side == "buy" else 1 - MARKET_SPREAD / 2
+            return price * factor, price * factor * n
+        if side == "buy":
+            up = math.expm1(step)
+            units = (math.exp(MARKET_ELASTICITY * vol / ref)
+                     * math.expm1(MARKET_ELASTICITY * n / ref) / up)
+            total = price * units * (1 + MARKET_SPREAD / 2)
+        else:
+            down = -math.expm1(-step)
+            units = (math.exp(-MARKET_ELASTICITY * vol / ref)
+                     * -math.expm1(-MARKET_ELASTICITY * n / ref) / down)
+            total = price * units * (1 - MARKET_SPREAD / 2)
+        return total / n, total
 
     def market_quote(self, good: str, n: int, side: str,
                      name: str | None = None) -> tuple[float, int]:
-        """试算：不实际成交，返回 (成交单价, 总额)。供面板显示「卖 N 实收多少」。
-
-        `name` 给定时**把该国的小数余额算进去** ⇒ 面板报的总额与真成交**分毫不差**
-        （不给只能按 floor 估，可能差 1 金——见 `_settle_gold`）。
-        """
-        unit, _p1, total = self.market_walk(good, n, side)
+        """试算：不实际成交，返回 (成交均价, 整数总额)。name 给定时含该国 carry。"""
+        unit, exact = self.market_walk(good, n, side, name)
         if name is None:
-            return unit, int(math.floor(total + 1e-9))
-        return unit, self._settle_gold(name, total, commit=False)
+            gold, _ = self._market_cash("__anon__", exact, side)
+        else:
+            gold, _ = self._market_cash(name, exact, side)
+        return unit, gold
 
     def buy(self, name: str, good: str, n: int) -> tuple[bool, str]:
         if good not in TRADEABLE:
             return False, f"「{good}」不可交易（可交易：{'、'.join(TRADEABLE)}）"
         if n <= 0:
             return False, "数量需为正整数"
-        p0 = self.prices[good]
-        unit, p1, total = self.market_walk(good, n, "buy")
-        # ★ 先"只看不扣"地试算（要含该国的找零余额），**验过国库才落账**——
-        #   买不起就不许动余额（见 `_settle_gold`）。
-        cost = self._settle_gold(name, total, commit=False)
-        if self.res(name, "黄金") < cost:
-            return False, (f"黄金不足：买 {good}×{n}（均价 {unit:.2f}）需 {cost}，"
+        unit, exact = self.market_walk(good, n, "buy", name)
+        gold, carry_after = self._market_cash(name, exact, "buy")
+        if self.res(name, "黄金") < gold:
+            return False, (f"黄金不足：买 {good}×{n}（均价 {unit:.2f}）需 {gold}，"
                            f"国库 {self.res(name,'黄金')}")
-        self._settle_gold(name, total)          # 成交才落账（余额只在真成交时推进）
-        self.add_res(name, "黄金", -cost)
+        self.gold_carry[name] = carry_after
+        self.add_res(name, "黄金", -gold)
         self.add_res(name, good, n)
-        self.prices[good] = p1
-        self._ledger(name)["import_gold"] += cost   # 经济报表：进口额（外贸占比用）
-        return True, (f"购入 {good}×{n}（中间价 {p0:.2f}→{p1:.2f}，含价差均价 {unit:.2f}，"
-                      f"实付 {cost}），余{self.res(name,good)}"
-                      + self._record_trade(name, good, "buy", n, cost))
+        key = (name, "buy", good)
+        self.market_volume[key] = self.market_volume.get(key, 0) + n
+        self.market_trades.append({"owner": name, "good": good, "side": "buy", "n": n,
+                                   "gold": gold, "exact": exact, "period": self.market_period})
+        self._ledger(name)["import_gold"] += gold   # 经济报表：进口额（外贸占比用）
+        return True, (f"购入 {good}×{n}（本期报价 {self.prices[good]:.2f}，含价差均价 {unit:.2f}，"
+                      f"实付 {gold}），余{self.res(name,good)}"
+                      + self._record_trade(name, good, "buy", n, gold))
 
     def sell(self, name: str, good: str, n: int) -> tuple[bool, str]:
         if good not in TRADEABLE:
@@ -3365,33 +3475,33 @@ class World:
             return False, "数量需为正整数"
         if self.res(name, good) < n:
             return False, f"储备不足：{good} 现有 {self.res(name,good)}"
-        p0 = self.prices[good]
-        unit, p1, total = self.market_walk(good, n, "sell")
-        gold = self._settle_gold(name, total)   # ★ 攒零钱：拆单与批量的总价逐分相同
+        unit, exact = self.market_walk(good, n, "sell", name)
+        gold, carry_after = self._market_cash(name, exact, "sell")
+        self.gold_carry[name] = carry_after
         self.add_res(name, good, -n)
         self.add_res(name, "黄金", gold)
-        self.prices[good] = p1
+        key = (name, "sell", good)
+        self.market_volume[key] = self.market_volume.get(key, 0) + n
+        self.market_trades.append({"owner": name, "good": good, "side": "sell", "n": n,
+                                   "gold": gold, "exact": exact, "period": self.market_period})
         self._ledger(name)["export_gold"] += gold   # 经济报表：出口额
-        return True, (f"售出 {good}×{n}（中间价 {p0:.2f}→{p1:.2f}，含价差均价 {unit:.2f}，"
+        return True, (f"售出 {good}×{n}（本期报价 {self.prices[good]:.2f}，含价差均价 {unit:.2f}，"
                       f"实收 {gold}），余{self.res(name,good)}"
                       + self._record_trade(name, good, "sell", n, gold))
 
     # ------------------------------------------------- 市场空转（同回合又买又卖）
-    # 用户 2026-09-22：「如果出现市场空转，例如某个商品在这个回合又买又卖，**提示空转**，
-    # 并**计算出损失**」——引擎只做两件事：**认出来**（同国 + 同商品 + 同一回合两个方向都成交）
-    # 与**算清楚**（重叠的那部分是纯倒手，值多少金），然后把结论塞进成交回执、纪事与结算摘要。
-    # 判据**只看买卖方向**，不看动机：倒手必然付两趟价差（买 +半价差 / 卖 −半价差），
-    # 这正是《经济学手册》第四节那条"别先卖后买"的可执行版本。
     def churn_state(self, name: str, good: str) -> dict:
-        """该国**本回合**在 good 上的累计成交（买/卖的数量与所付/所收金）。"""
-        return self.churn.setdefault(name, {}).setdefault(
-            good, {"buy_n": 0, "buy_gold": 0, "sell_n": 0, "sell_gold": 0})
+        """该国**本期**在 good 上的累计成交（买/卖的数量与所付/所收金）。"""
+        rows = [t for t in self.market_trades
+                if t["owner"] == name and t["good"] == good]
+        return {"buy_n": sum(t["n"] for t in rows if t["side"] == "buy"),
+                "buy_gold": sum(t["gold"] for t in rows if t["side"] == "buy"),
+                "sell_n": sum(t["n"] for t in rows if t["side"] == "sell"),
+                "sell_gold": sum(t["gold"] for t in rows if t["side"] == "sell")}
 
     @staticmethod
     def churn_loss(t: dict) -> tuple[int, float]:
-        """(空转量, 空转损益)：空转量 = min(买, 卖)——两边重叠的那部分才是**纯倒手**
-        （多出来的那截是真实仓位变化，不算空转）；损益 = 空转量 ×(买均价 − 卖均价)，
-        **正 = 亏**、负 = 竟然赚了（只有市价在你两笔之间被外人推动时才可能，如实报，不硬说成亏）。"""
+        """(空转量, 空转损益)：空转量 = min(买, 卖)；损益 = 空转量 ×(买均价 − 卖均价)。"""
         c = min(t["buy_n"], t["sell_n"])
         if c <= 0:
             return 0, 0.0
@@ -3408,18 +3518,14 @@ class World:
                 f"卖 {t['sell_n']} 均价 {t['sell_gold'] / t['sell_n']:.2f}）"
                 f"——重叠的 {c} 单位是**纯倒手**")
         if loss >= 0:
-            tail = (f"，净亏 {int(round(loss))} 金（一进一出＝白付两趟买卖价差，外加自己推价的冲击）。"
-                    "要买就直接买、要卖就直接卖，别拿市场当仓库周转。")
+            tail = (f"，净亏 {int(round(loss))} 金（一进一出＝白付两趟买卖价差，外加自己推价的冲击）。")
         else:
             tail = (f"，反倒赚了 {int(round(-loss))} 金（市价在你两笔之间被动过）——"
                     "别把它当生意：价差是照付的，长期必亏。")
         return head + tail
 
     def _record_trade(self, name: str, good: str, side: str, n: int, gold: int) -> str:
-        """记一笔成交；若由此构成/延续空转，返回提示（前面带换行，直接拼进回执）。"""
-        t = self.churn_state(name, good)
-        t[f"{side}_n"] += n
-        t[f"{side}_gold"] += gold
+        """成交已入 `market_trades`；若由此构成/延续空转，返回提示（前面带换行）。"""
         note = self.churn_note(name, good)
         if note:
             self.log(note, phase="市场", nation=name)
@@ -3427,10 +3533,11 @@ class World:
         return ""
 
     def churn_brief(self, name: str) -> str:
-        """结算摘要里的一句本回合空转（没有就空串；多商品按损失从大到小，最多列两个）。"""
+        """结算摘要里的一句本期空转（没有就空串；多商品按损失从大到小，最多列两个）。"""
         rows = []
-        for good, t in (self.churn.get(name) or {}).items():
-            c, loss = self.churn_loss(t)
+        goods = {t["good"] for t in self.market_trades if t["owner"] == name}
+        for good in goods:
+            c, loss = self.churn_loss(self.churn_state(name, good))
             if c:
                 amt = (f"亏 {int(round(loss))} 金" if loss >= 0
                        else f"赚 {int(round(-loss))} 金")
@@ -3440,26 +3547,28 @@ class World:
         rows.sort(key=lambda r: -r[0])
         return "⚠ " + "、".join(r[1] for r in rows[:2])
 
-    def _update_market(self) -> None:
-        """每回合末：按全世界本回合流量算供需均衡价，市价向均衡价回归（而非死盯基准价）。
-        产多耗少 → 均衡价低（全世界都在产，自然便宜）；战时军需耗大 → 均衡价高。"""
+    def market_settle(self) -> None:
+        """回合末市场结算（main market.settlement）：本期净流量进库存、基准漂移、重算报价。
+
+        库存可负（负＝市场欠货）；Refill=0 ⇒ 外部永不回补（开局库存是唯一一次发货）。
+        下一期报价重算；成交/量清空。
+        """
+        net_buy = {}
+        for t in self.market_trades:
+            sign = 1 if t["side"] == "buy" else -1
+            net_buy[t["good"]] = net_buy.get(t["good"], 0) + sign * t["n"]
         for g in TRADEABLE:
-            base = MARKET[g]
-            prod, use = self.flow_in.get(g, 0), self.flow_out.get(g, 0)
-            if prod and use:
-                gap = (use - prod) / (use + prod)
-            elif prod or use:
-                gap = -MARKET_GAP_ONE_SIDE if prod else MARKET_GAP_ONE_SIDE
-            else:
-                gap = 0.0
-            eq = base * (1 + MARKET_SENS * gap)
-            eq = min(max(eq, base * MARKET_EQ_MIN_RATIO), base * MARKET_EQ_MAX_RATIO)
-            self.equilibrium[g] = round(eq, 3)
-            p = self.prices[g]
-            self.prices[g] = round(min(max(eq + (p - eq) * PRICE_REVERT, self.price_floor(g)),
-                                       base * PRICE_MAX_RATIO), 3)
-        self.flow_in = {g: 0 for g in TRADEABLE}
-        self.flow_out = {g: 0 for g in TRADEABLE}
+            nb = net_buy.get(g, 0)
+            self.market_inv[g] -= nb                       # 净买减库存（可负）
+            self.market_ref[g] = max(1.0, self.market_ref[g] + MARKET_FLOW * nb)
+            if MARKET_REFILL:
+                gap = self.market_ref[g] - self.market_inv[g]
+                if gap > 0:
+                    self.market_inv[g] += min(math.ceil(gap), math.ceil(gap * MARKET_REFILL))
+            self.prices[g] = self._market_level(g)
+        self.market_trades = []
+        self.market_volume = {}
+        self.market_period += 1
 
     # ------------------------------------------------------------- 世界央行
     # 口径（2026-09-19 用户）：国库现金**默认就是储蓄**（不用存）；观察者设储蓄利率、可为负
@@ -3771,6 +3880,112 @@ class World:
                       f"将于第 {self.turn + SPY_TURNS} 回合拿回其情报（经济底细+外交关系+粗略军情+地图）")
 
     # ------------------------------------------------------------- 外交
+    # ------------------------------------------------------------- 附庸（main 2026-11）
+    ORDINARY_TRIBUTE = 15      # 普通附庸上贡：实际产出的 15%
+
+    def _diplo_authority(self, name: str) -> tuple[bool, str]:
+        """普通附庸没有独立外交权（main：并入宗主实体，只能 independence_war）。"""
+        if name in self.vassals:
+            return False, (f"{name} 是附庸：没有独立外交权"
+                           "（并入宗主实体、随宗主参战；唯一出路是 independence_war）")
+        return True, ""
+
+    def _would_cycle(self, subject: str, overlord: str) -> bool:
+        """把 subject 挂到 overlord 下会不会成环。"""
+        cur = overlord
+        seen = set()
+        while cur in self.vassals and cur not in seen:
+            if cur == subject:
+                return True
+            seen.add(cur)
+            cur = self.vassals[cur]["overlord"]
+        return cur == subject
+
+    def _vassal_block(self, subject: str, overlord: str) -> str | None:
+        """建立附庸关系前的统一校验（不通过返回原因）。"""
+        if subject == overlord:
+            return "不能向自己称臣"
+        if subject not in self.nations or overlord not in self.nations:
+            return "双方必须是现存国家"
+        if subject in self.vassals:
+            return f"{subject} 已经是 {self.vassals[subject]['overlord']} 的附庸"
+        if overlord in self.vassals:
+            return f"{overlord} 是附庸，不能有附庸（禁止双层）"
+        if self._would_cycle(subject, overlord):
+            return "会形成附庸环"
+        if self.war_between(subject, overlord):
+            return "交战双方不能在战时称臣（先议和）"
+        if self.polity.get(overlord) == "huns" or self.polity.get(subject) == "huns":
+            return "游牧政体不参与附庸关系"
+        return None
+
+    def propose_vassalage(self, overlord: str, target: str) -> tuple[bool, str]:
+        """宗主邀请某国称臣（对方 accept_vassalage 成立）。"""
+        ok, why = self._diplo_authority(overlord)
+        if not ok:
+            return False, why
+        bad = self._vassal_block(target, overlord)
+        if bad:
+            return False, bad
+        if any(p["kind"] == "附庸" and p.get("asker") == overlord and p.get("B") == target
+               for p in self.proposals):
+            return False, "该提议已在桌上"
+        self.proposals.append({"id": self._next_offer_id(), "kind": "附庸",
+                               "A": ent_nation(overlord), "B": ent_nation(target),
+                               "asker": overlord, "turn": self.turn})
+        return True, f"{overlord} 邀请 {target} 称臣（附庸：上贡实际产出 {self.ORDINARY_TRIBUTE}%、无独立外交权），等对方接受"
+
+    def accept_vassalage(self, me: str, offer_id: int) -> tuple[bool, str]:
+        """接受称臣邀约（me = 未来的附庸）。"""
+        p = next((x for x in self.proposals if x["id"] == offer_id), None)
+        if p is None or p.get("kind") != "附庸":
+            return False, "没有这个附庸邀约"
+        if p.get("B") != me:
+            return False, "没有这个给你的邀约"
+        self.proposals.remove(p)
+        bad = self._vassal_block(me, p["asker"])
+        if bad:
+            return False, bad
+        self.vassals[me] = {"overlord": p["asker"], "kind": "ordinary",
+                            "tribute_percent": self.ORDINARY_TRIBUTE}
+        self.proclaim(f"🤝 {me} 向 {p['asker']} 称臣（附庸：上贡实际产出 "
+                      f"{self.ORDINARY_TRIBUTE}%、并入其外交实体）")
+        return True, f"已向 {p['asker']} 称臣（附庸）"
+
+    def submit_vassalage(self, subject: str, target: str) -> tuple[bool, str]:
+        """主动称臣：直接建立（main 的 submit 路径，对方无需再确认）。"""
+        bad = self._vassal_block(subject, target)
+        if bad:
+            return False, bad
+        self.vassals[subject] = {"overlord": target, "kind": "ordinary",
+                                 "tribute_percent": self.ORDINARY_TRIBUTE}
+        self.proclaim(f"🤝 {subject} 向 {target} 称臣（附庸：上贡实际产出 "
+                      f"{self.ORDINARY_TRIBUTE}%、并入其外交实体）")
+        return True, f"已向 {target} 称臣（附庸）"
+
+    def release_vassal(self, overlord: str, target: str) -> tuple[bool, str]:
+        """宗主释放普通附庸（和平时免费）。"""
+        v = self.vassals.get(target)
+        if v is None or v["overlord"] != overlord:
+            return False, f"{target} 不是你的附庸"
+        del self.vassals[target]
+        self.proclaim(f"🤝 {overlord} 释放附庸 {target}（恢复独立）")
+        return True, f"已释放附庸 {target}"
+
+    def independence_war(self, subject: str) -> tuple[bool, str]:
+        """唯一脱离途径：向宗主真实宣战（删附庸关系后按常规宣战）。"""
+        v = self.vassals.get(subject)
+        if v is None:
+            return False, f"{subject} 不是附庸"
+        overlord = v["overlord"]
+        del self.vassals[subject]
+        ok, msg = self.declare_war(subject, overlord)
+        if not ok:
+            # 宣战失败（休战等）→ 关系恢复
+            self.vassals[subject] = v
+            return False, f"独立战争无法开打：{msg}"
+        return True, f"{subject} 宣布独立，对宗主 {overlord} 宣战：{msg}"
+
     def _next_offer_id(self) -> int:
         self._offer_id += 1
         return self._offer_id
@@ -3784,6 +3999,9 @@ class World:
             return False, f"未知盟约类型：{kind}（可选：共同防御；联盟请用 bloc_found）"
         if a == b or a not in self.nations or b not in self.nations:
             return False, "双方必须是两个现存国家"
+        ok, why = self._diplo_authority(a)
+        if not ok:
+            return False, why
         if self.polity.get(b) == "huns":
             return False, f"{b} 是游牧政体，不接受盟约（别在它身上花外交费）"
         A, B = self.entity_of(a), self.entity_of(b)
@@ -3817,6 +4035,8 @@ class World:
             if me not in p.get("invitees", []):
                 return False, "没有这个给你的邀约"
             return self._accept_bloc_founding(p, me)
+        if p["kind"] == "附庸":
+            return self.accept_vassalage(me, offer_id)
         A, B = p.get("A"), p.get("B")
         if B is None or self.entity_of(me) != B:
             return False, "没有这个给你的邀约"
@@ -3896,6 +4116,9 @@ class World:
             return False, f"未知盟约类型：{kind}（可选：共同防御）"
         if a == b or a not in self.nations or b not in self.nations:
             return False, "双方必须是两个现存国家"
+        ok, why = self._diplo_authority(a)
+        if not ok:
+            return False, why
         A, B = self.entity_of(a), self.entity_of(b)
         if not self.has_pact("共同防御", A, B):
             return False, f"{self.entity_label(A)} 与 {self.entity_label(B)} 并无共同防御"
@@ -3925,6 +4148,9 @@ class World:
         发起方即盟主；战争期间不得缔结同盟（避免战时抱团脱战）。"""
         if a not in self.nations:
             return False, "发起方必须是现存国家"
+        ok, why = self._diplo_authority(a)
+        if not ok:
+            return False, why
         if self.at_war(a):
             return False, f"战争期间不能缔结同盟：{self._war_brief(a)}（先议和再谈结盟）"
         # ★ 休战（和约）**不拦**结盟（2026-10-07）：和约只拦"对休战对手宣战"，见 active_truce
@@ -4114,6 +4340,9 @@ class World:
         战争期间不能入盟（先议和）。"""
         if a not in self.nations:
             return False, "申请方必须是现存国家"
+        ok, why = self._diplo_authority(a)
+        if not ok:
+            return False, why
         if self.at_war(a):
             return False, f"战争期间不能缔结同盟：{self._war_brief(a)}（先议和再谈入盟）"
         bloc = self.bloc_by_name(bloc_name)
@@ -4124,25 +4353,27 @@ class World:
         if any(self.war_between(a, m) for m in bloc["members"]):
             return False, "你与该联盟成员正在交战，不能入盟（先议和）"
         v = self._new_vote("入盟", bloc["name"], a, {"candidate": a})
-        self.log(f"🗳 {a} 申请加入联盟「{bloc_name}」（投票#{v['id']}，赞成>反对通过，盟主可否决）",
+        self.log(f"🗳 {a} 申请加入联盟「{bloc_name}」（投票#{v['id']}，赞成>反对通过，未投算反对）",
                  phase="外交", nation=a)
         return True, (f"已向「{bloc_name}」申请入盟（投票#{v['id']}）：成员用 "
-                      f"vote {v['id']} yes/no/abstain 表态；赞成多于反对即通过（盟主投 no 可否决）")
+                      f"vote {v['id']} yes/no/abstain 表态（下一回合生效）；赞成多于反对即通过（未投算反对）")
 
     # ------------------------------------------------------------- 联盟投票
     def _new_vote(self, kind: str, bloc: str, proposer: str, payload: dict) -> dict:
         self._vote_id += 1
         v = {"id": self._vote_id, "kind": kind, "bloc": bloc, "proposer": proposer,
-             "payload": payload, "votes": {}, "turn": self.turn}
-        # 发起人默认投赞成票（入盟投票中候选人不投票）
-        if not (kind == "入盟" and payload.get("candidate") == proposer):
-            v["votes"][proposer] = True
+             "payload": payload, "votes": {}, "turn": self.turn,
+             # main：T 期发起、T+1 期投票、T+1 结算最前（cycle.start）统一计票。
+             "deadline": self.turn + 1}
         self.votes.append(v)
         return v
 
     def cast_vote(self, me: str, vote_id: int, choice) -> tuple[bool, str]:
-        """联盟成员表态：choice = True 赞成 / False 反对 / None 弃权（可改票）。
-        盟主投反对 = 一票否决，议案立即作废。"""
+        """联盟成员在**投票期**表态：True 赞成 / False 反对 / None 弃权（可改票）。
+
+        main 口径：T 期发起、T+1 期才能投（deadline）；投票不即时结算，统一在
+        下一回合结算最前的 cycle.start 计票。**发起人无默认票、盟主无否决权**。
+        """
         v = next((x for x in self.votes if x["id"] == vote_id), None)
         if v is None:
             return False, "没有这个投票（diplomacy 面板查看进行中的投票）"
@@ -4151,14 +4382,18 @@ class World:
             return False, "该投票不属于你所在的联盟"
         if v["kind"] == "入盟" and v["payload"].get("candidate") == me:
             return False, "入盟投票由现成员表决，申请人不投票"
-        if choice is False and self.bloc_chief(bloc) == me:
-            self._cancel_vote(v, f"盟主 {me} 一票否决")
-            return False, f"你以盟主身份否决了投票#{v['id']}（{v['kind']}）——议案立即作废"
+        if self.turn != v.get("deadline", v["turn"] + 1):
+            return False, (f"投票期是第 {v.get('deadline', v['turn'] + 1)} 回合"
+                           f"（本回合是第 {self.turn} 回合）：发起当期只登记，"
+                           "下一回合才能表态；结算最前统一计票")
         v["votes"][me] = choice
         label = "赞成" if choice is True else ("反对" if choice is False else "弃权")
         self.log(f"🗳 {me} 在「{v['bloc']}」投票#{v['id']}（{v['kind']}）：{label}",
                  phase="外交", nation=me)
-        return self._tally(v)
+        members = [m for m in bloc["members"] if m in self.nations]
+        yes, no, abst, pending = self._vote_counts(v, members)
+        return True, (f"已记票（赞成 {yes}/反对 {no}/弃权 {abst}/未投 {pending}）："
+                      f"第 {v.get('deadline', v['turn'] + 1)} 回合结算最前计票（未投算反对）")
 
     @staticmethod
     def _vote_counts(v: dict, members: list[str]) -> tuple[int, int, int, int]:
@@ -4195,9 +4430,13 @@ class World:
                       f"等其余成员表态")
 
     def _expire_votes(self) -> None:
-        """结算时处理逾期投票：未投 = 弃权，按 赞成 > 反对 定论（不再直接作废）。"""
+        """cycle.start 计票：deadline ≤ 当前回合的投票统一结算（main 口径）。
+
+        赞成 > 反对 通过；**未投自动算反对**；显式弃权（None）保留、不进分母；
+        发起人无默认票；盟主无否决权。
+        """
         for v in list(self.votes):
-            if self.turn <= v["turn"]:
+            if self.turn < v.get("deadline", v["turn"] + 1):
                 continue
             bloc = self.bloc_by_name(v["bloc"])
             if bloc is None:
@@ -4205,10 +4444,11 @@ class World:
                 continue
             members = [m for m in bloc["members"] if m in self.nations]
             yes, no, abst, pending = self._vote_counts(v, members)
+            no += pending               # 未投自动反对
             if yes > no:
-                self._pass_vote(v, members, yes, no, abst + pending)
+                self._pass_vote(v, members, yes, no, abst)
             else:
-                self._cancel_vote(v, "逾期未通过（未投的算弃权）")
+                self._cancel_vote(v, "未通过（未投的算反对）")
 
     def _execute_vote(self, v: dict) -> tuple[bool, str]:
         """投票通过后的实际执行。"""
@@ -4374,6 +4614,9 @@ class World:
         收成一个点**——打盟员 = 打联盟，全盟一起上。"""
         if a == b or a not in self.nations or b not in self.nations:
             return False, "双方必须是两个现存国家"
+        ok, why = self._diplo_authority(a)
+        if not ok:
+            return False, why
         if self.war_between(a, b):
             return False, "你们已经在交战"
         t = self.active_truce(a, b)      # 到期的顺手清掉；同属一个实体 ⇒ 和约已被联盟合并
@@ -4721,7 +4964,9 @@ class World:
             #   `prod_value` 这类钱账是**逐格浮点累加**的 ⇒ 累加顺序一变就差 1 ULP
             #   （`test_resume_mid_game_equals_straight_run` 抓的就是这种病）。
             "tiles": {f"{x},{y}": t for (x, y), t in self.tiles.items()},
-            "armies": self.armies, "next_army_seq": self.next_army_seq,
+            # ★ 野人**不进存档**（main 2026-11）：它们按需生成、由 `guard_once` 记"生过"。
+            "armies": [a for a in self.armies if a["owner"] != "野人"],
+            "next_army_seq": self.next_army_seq,
             "diplo_built": self.diplo_built,
             "nation_code": self.nation_code,
             "guard_once": [list(k) for k in sorted(self.guard_once)],
@@ -4747,15 +4992,18 @@ class World:
             "econ_intel": self.econ_intel,
             "plans": self.plans,
             "polity": self.polity,
+            "vassals": self.vassals,
             "extra_prompt": self.extra_prompt,
             "opening_guide": self.opening_guide,
             "peace_offers": self.peace_offers,
             "proposals": self.proposals,
             "offer_id": self._offer_id,
             "prices": self.prices,
-            "equilibrium": self.equilibrium,
-            "flow_in": self.flow_in,
-            "flow_out": self.flow_out,
+            "market_inv": self.market_inv,
+            "market_ref": self.market_ref,
+            "market_period": self.market_period,
+            "market_trades": self.market_trades,
+            "market_volume": [[list(k), v] for k, v in self.market_volume.items()],
             "grid_short": self.grid_short,
             "gold_carry": self.gold_carry,
             "energy_report": self.energy_report,
@@ -4877,9 +5125,11 @@ class World:
         w.proposals = data["proposals"]
         w._offer_id = data["offer_id"]
         w.prices = {g: float(data["prices"][g]) for g in TRADEABLE}
-        w.equilibrium = {g: float(data["equilibrium"][g]) for g in TRADEABLE}
-        w.flow_in = {g: int(data["flow_in"][g]) for g in TRADEABLE}
-        w.flow_out = {g: int(data["flow_out"][g]) for g in TRADEABLE}
+        w.market_inv = {g: int(data["market_inv"][g]) for g in TRADEABLE}
+        w.market_ref = {g: float(data["market_ref"][g]) for g in TRADEABLE}
+        w.market_period = int(data["market_period"])
+        w.market_trades = [dict(t) for t in data["market_trades"]]
+        w.market_volume = {tuple(k): int(v) for k, v in data["market_volume"]}
         w.history = data["history"]
         w.history_seen = data["history_seen"]
         # 电网/结算摘要也持久化：否则续档后第一回合 all 面板电力 0、上回合结算丢失
@@ -4912,7 +5162,7 @@ class World:
             x, y = map(int, k.split(","))
             w.tiles[(x, y)] = t
         w.guard_once = {tuple(k) for k in data["guard_once"]}
-        w._ensure_guardians()
+        # ★ 野人按需生成（main 2026-11）：读档不预铺、也不补齐——只要 guard_once。
         # ★ 2026-09-21 规则改版（灭国条件：领土尽失 → 市政厅尽失）对**老档**的迁移：
         #   老档里的国家一座市政厅都没有（那时不送），照新规则**第一次丢地就当场亡国**，
         #   哪怕它还握着二十块地——那不是新规则的意思，是它没赶上新开局。

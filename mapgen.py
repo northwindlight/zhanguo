@@ -1,34 +1,31 @@
 # -*- coding: utf-8 -*-
-"""地图生成：**蓝噪声 + 密度图调制**（2026-09-15 换掉逐格 i.i.d.）。
+"""地图生成：蓝噪声 + 密度图调制 + **连续高山/海洋的自然边界**（main 2026-11 算法）。
 
 ## 为什么换
 
 旧法 `tile_terrain(x,y) = roll_terrain(random.Random(f"{seed}:{x}:{y}"))`、资源同款
-⇒ **逐格独立抽 ⇒ 二维图是白噪声 / 泊松随机场**。两个后果（都有实测）：
-
-1. **没有空间结构、局部既结块又有孔洞**：森林不长在林带、山地不成山脉；
-   实测"一地金子"（最大连片矿簇 10.6 格）与大片空窗同时存在；
-2. **被复利放大**：起始 5 格"开什么牌"决定滚雪球（同坐标两张图老师消费差 4.4×）。
-
-新法两件套（用户 2026-09-15 拍板）：
+⇒ **逐格独立抽 ⇒ 二维图是白噪声 / 泊松随机场**：森林不长在林带、山地不成山脉，
+且"起步 5 格开什么牌"被复利放大。新法（2026-09-15 用户拍板）：
 
 - **密度图调制**：低频场（海拔 / 湿度）给**区域结构** ⇒ 该成片的成片（山脉、林带、沙带）；
-- **蓝噪声采样**：每格一个 rank，局部均匀 ⇒ 片内不结块、也不留孔洞。
+- **蓝噪声采样**：每格一个 rank，局部均匀 ⇒ 片内不结块、也不留孔洞；
+- **自然边界**（2026-11 main）：外缘用海岸值噪声 + 噪声形变超椭圆轮廓封一圈连通外海的
+  海洋与 ≤2 格厚的高山山脊，内部高峰、孤陆封山——矩形地图从此有海岸与山关。
 
 ## 三条不变量（测试盯着，别破）
 
 1. **确定性**：只由 `(seed, size)` 决定，同参数两次生成**逐格相同**；
    不许遍历裸 `set`/`dict`（跨 `PYTHONHASHSEED` 会分叉，`test_determinism` 会红）；
    不许用内置 `hash()`（它就是按 PYTHONHASHSEED 加盐的）——统一走 `_hash_int`（blake2b）。
-2. **全局分布 = 权重表**：地形各类**全局占比**按 `TERRAIN_WEIGHTS` 配额精确落位
-   （`_quotas` + "稀有类型先挑"，挑满即停，总数恰好 = size²），资源的**每格边缘分布**
-   按 `TERRAINS[terrain]` 逐字保持（抖动阈值法，见 `_dither`）
-   ⇒ `docs/地图生成与资源分布.md` 的期望/档位数字仍然成立。
+2. **可用陆地分布 = 权重表**：自然屏障先封闭整圈外缘、清除孤立陆地；余下五类地形按
+   `TERRAIN_WEIGHTS` 配额精确落位（`_quotas` + "稀有类型先挑"，挑满即停，总数
+   恰好 = size² − 屏障数），资源每格边缘分布按 `TERRAINS[terrain]` 逐字保持
+   （抖动阈值法，见 `_dither`）⇒ 《地图生成与资源分布》的期望/档位数字仍然成立。
 3. **契约**：地图现在是 `(seed, size)` 的函数（**不再是 `seed:x:y` 的逐格纯函数**）——
    同 seed 换 size 会是另一张图。`World.tile_terrain` / `World.tile_resources` 的
    签名与返回值都没变，调用点不用改。
 
-依赖：只用标准库（`hashlib` + `math`）。**不引 opensimplex / numpy**——本仓只依赖 openai。
+依赖：只用标准库（`hashlib` + `math`）。**不引 opensimplex / numpy**——本仓运行时零第三方依赖。
 """
 from __future__ import annotations
 
@@ -36,10 +33,18 @@ import hashlib
 import math
 
 from balance import (
+    MAPGEN_BLOCKED_SHARE,
     MAPGEN_BLUE_RADIUS,
+    MAPGEN_BOUNDARY_SCALE,
+    MAPGEN_BOUNDARY_WIDTH,
+    MAPGEN_COAST_DEPTH,
     MAPGEN_DRY,
     MAPGEN_FADE,
+    MAPGEN_HIGH_MOUNTAIN,
     MAPGEN_HILL,
+    MAPGEN_LAND_RADIUS,
+    MAPGEN_LAND_ROUNDNESS,
+    MAPGEN_LAND_WARP,
     MAPGEN_MTN,
     MAPGEN_OCT_E,
     MAPGEN_OCT_M,
@@ -49,8 +54,13 @@ from balance import (
     TERRAINS,
     TERRAIN_WEIGHTS,
 )
+from game import NAME_PREFIX, NAME_SUFFIX
 
 _U24 = 1 << 24
+
+# 资源的中文名 → main 内容 ID（只用于蓝噪声盐与差分对照；引擎内部仍用中文名）
+_RES_SALT = {"矿石": "native:ore", "黄金": "native:gold", "耕地": "native:farmland",
+             "石油": "native:oil", "木头": "native:wood"}
 
 
 def _hash_int(*parts) -> int:
@@ -175,8 +185,38 @@ def _ramp_down(v: float, edge: float) -> float:
     return min(1.0, max(0.0, (edge - v) / max(1e-6, MAPGEN_FADE)))
 
 
+def _norm(field: list[list[float]]) -> list[list[float]]:
+    """把一整个场线性拉到 [0,1]（按本图 min/max；图是有限的，故确定性）。"""
+    flat = [v for row in field for v in row]
+    lo, hi = min(flat), max(flat)
+    span = hi - lo if hi > lo else 1.0
+    return [[(v - lo) / span for v in row] for row in field]
+
+
+def name_grid(seed: int, size: int) -> list[list[str]]:
+    """整张图的地名表：`grid[y][x]`，整池不放回分配，纯 `(seed,size)` 的函数。
+
+    原词库 98×82 共 8036 种组合；按稳定哈希排序等价于一副由种子确定的牌，
+    名字本身作为同哈希时的固定次序（不用内置 hash、不依赖 set 遍历顺序）。
+    只有超出整个词库的大图才进入第二轮：北川、北川2、北川3……
+    """
+    pool = sorted(
+        {prefix + suffix for prefix in NAME_PREFIX for suffix in NAME_SUFFIX},
+        key=lambda name: (_hash_int(seed, "name-order", size, name), name),
+    )
+    count = len(pool)
+    grid = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            cycle, index = divmod(y * size + x, count)
+            row.append(pool[index] if cycle == 0 else f"{pool[index]}{cycle + 1}")
+        grid.append(row)
+    return grid
+
+
 class MapGen:
-    """一张图（地形 + 资源）的生成器。`MapGen(seed, size)` 一次算好，之后只读。"""
+    """一张图（地形 + 资源 + 地名）的生成器。`MapGen(seed, size)` 一次算好，之后只读。"""
 
     def __init__(self, seed: int, size: int):
         self.seed = int(seed)
@@ -184,10 +224,20 @@ class MapGen:
         self._terrain: list[list[str]] = [[None] * size for _ in range(size)]   # type: ignore
         self._res: list[list[dict[str, int]]] = [[None] * size for _ in range(size)]  # type: ignore
         self._build()
+        self._names = name_grid(self.seed, self.size)
+        self._where = {name: (x, y) for y, row in enumerate(self._names)
+                       for x, name in enumerate(row)}
 
     # ---- 对外 ----
     def terrain(self, x: int, y: int) -> str:
         return self._terrain[y][x]
+
+    def name(self, x: int, y: int) -> str:
+        return self._names[y][x]
+
+    def where(self, name: str):
+        """地名是唯一的，所以反查没有歧义；查不到返回 None。"""
+        return self._where.get(name)
 
     def resources(self, x: int, y: int) -> dict[str, int]:
         return dict(self._res[y][x])      # ★ 返回**副本**：调用方（`_new_tile`）拿到的是
@@ -215,8 +265,10 @@ class MapGen:
         moist = _norm(moist)
 
         # ② 蓝噪声 rank：地形一张，**每类资源各一张**（独立；见 ⑤ 的"必须独立"）
+        #    ★ 盐必须与 main 的内容 ID 一致（`res:native:ore` 等）——否则同一 (seed,size)
+        #      在两边生成出不同的资源图（逐格差分实测：地形/地名等价、资源只有盐不同）。
         mask = _blue_rank(self.seed, size, "terrain", MAPGEN_BLUE_RADIUS)
-        self._rmask = {r: _blue_rank(self.seed, size, f"res:{r}", MAPGEN_BLUE_RADIUS)
+        self._rmask = {r: _blue_rank(self.seed, size, f"res:{_RES_SALT[r]}", MAPGEN_BLUE_RADIUS)
                        for r in RESOURCES}
 
         # ③ 类型打分（密度图调制）：各类型对两张场的响应 ∈[0,1]
@@ -238,9 +290,11 @@ class MapGen:
         # ④ 按分落位：**稀有类型先挑**（山地→沙漠→森林→丘陵→平原兜底），
         #    ★ 无论分多低都取够配额（"最高的那一批"就是该类型）——
         #      核心区（分高）成片、配额内的外围由 rank 抖散到边界上。
-        #      配额由构造保证：挑满即停，剩下的全给平原。
         assign = [[None] * size for _ in range(size)]      # type: ignore
-        quota = _quotas(TERRAIN_WEIGHTS, size * size)
+        barriers = self._boundaries(elev)
+        for (x, y), kind in barriers.items():
+            assign[y][x] = kind
+        quota = _quotas(TERRAIN_WEIGHTS, size * size - len(barriers))
         types = list(TERRAIN_WEIGHTS)
         cells = [(x, y) for y in range(size) for x in range(size)]
         for t in sorted(types, key=lambda t: TERRAIN_WEIGHTS[t]):     # 最稀的先挑
@@ -270,16 +324,104 @@ class MapGen:
                 self._res[y][x] = {r: _dither(self._rmask[r][y][x], TERRAINS[ter][r])
                                    for r in RESOURCES}
 
+    def _boundaries(self, elevation):
+        """封闭外缘：用海或高山把整圈边界封死，只留一片连通的陆地。
 
-def _norm(field: list[list[float]]) -> list[list[float]]:
-    """把一整个场线性拉到 [0,1]（按本图 min/max；图是有限的，故确定性）。"""
-    flat = [v for row in field for v in row]
-    lo, hi = min(flat), max(flat)
-    span = hi - lo if hi > lo else 1.0
-    return [[(v - lo) / span for v in row] for row in field]
+        低频海岸场让内缘起伏（不是给矩形镶边）；海必须连通外海；
+        四连通陆地保证路网成立、不会靠对角挤过去。
+        """
+        size = self.size
+        sea, peak = "海洋", "高山"
+        field = [[_value_noise(self.seed, 'coast', x * MAPGEN_BOUNDARY_SCALE,
+                               y * MAPGEN_BOUNDARY_SCALE) for x in range(size)] for y in range(size)]
+        waves = _norm([[_value_noise(self.seed, 'rim', x * .19, y * .19)
+                        for x in range(size)] for y in range(size)])
+        rim = sorted(field[y][x] for y in range(size) for x in range(size)
+                     if min(x, y, size - 1 - x, size - 1 - y) == 0)
+        level = rim[len(rim) // 2]
+        result = {}
+        strength = {}
+        outer = set()
+        for y in range(size):
+            for x in range(size):
+                edge = min(x, y, size - 1 - x, size - 1 - y)
+                wave = waves[y][x]
+                width = max(1.0, size * MAPGEN_BOUNDARY_WIDTH * (.5 + wave))
+                low = field[y][x] <= level
+                coast = size * MAPGEN_COAST_DEPTH * max(0, (level - field[y][x]) / max(level, 1e-9))
+                if size >= 16:
+                    half = (size - 1) / 2
+                    nx = (x - half) / half + (_value_noise(self.seed, 'land-x', x * .08, y * .08) - .5) * MAPGEN_LAND_WARP
+                    ny = (y - half) / half + (_value_noise(self.seed, 'land-y', x * .08, y * .08) - .5) * MAPGEN_LAND_WARP
+                    radius = (abs(nx) ** MAPGEN_LAND_ROUNDNESS + abs(ny) ** MAPGEN_LAND_ROUNDNESS) ** (1 / MAPGEN_LAND_ROUNDNESS)
+                    limit = MAPGEN_LAND_RADIUS + (wave - .5) * .16
+                    border = edge == 0 or radius >= limit
+                else:
+                    border = edge < max(width, coast) and (low or edge < width)
+                if border:
+                    result[x, y] = sea if low else peak
+                    outer.add((x, y))
+                    strength[x, y] = (max(width, coast) - edge) / max(width, coast)
+                elif size >= 12 and elevation[y][x] >= MAPGEN_HIGH_MOUNTAIN:
+                    result[x, y] = peak
+                    strength[x, y] = .2 + 3 * (elevation[y][x] - MAPGEN_HIGH_MOUNTAIN)
+
+        rim_points = {p for p in result if min(*p, size - 1 - p[0], size - 1 - p[1]) == 0}
+        budget = max(len(rim_points), int(size * size * MAPGEN_BLOCKED_SHARE))
+        extra = sorted((p for p in result if p not in rim_points),
+                       key=lambda p: (-strength[p], p))
+        # 固定 20% 帽会把普通图挤回矩形围栏；小图保留紧凑外环，大图保留变形大陆轮廓。
+        if size < 16:
+            for p in extra[max(0, budget - len(rim_points)):]:
+                del result[p]
+        else:
+            # 山脊贴着大陆走，不往图幅矩形角落堆实心块。
+            distances = {(x, y): 0 for y in range(size) for x in range(size) if (x, y) not in result}
+            queue = sorted(distances)
+            for x, y in queue:
+                for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if 0 <= p[0] < size and 0 <= p[1] < size and p not in distances:
+                        distances[p] = distances[x, y] + 1
+                        queue.append(p)
+            for p in sorted(outer):
+                if min(*p, size - 1 - p[0], size - 1 - p[1]) == 0 or (
+                        result[p] == peak and distances.get(p, size) > 2):
+                    result[p] = sea
+
+        def component(start, candidates):
+            found = {start}
+            queue = [start]
+            for x, y in queue:
+                for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if p in candidates and p not in found:
+                        found.add(p)
+                        queue.append(p)
+            return found
+
+        water = {p for p, kind in result.items() if kind == sea}
+        while water:
+            group = component(min(water), water)
+            water.difference_update(group)
+            if not any(min(x, y, size - 1 - x, size - 1 - y) == 0 for x, y in group):
+                for p in sorted(group):
+                    del result[p]
+        land = {(x, y) for y in range(size) for x in range(size) if (x, y) not in result}
+        groups = []
+        while land:
+            group = component(min(land), land)
+            land.difference_update(group)
+            groups.append(group)
+        # 删掉孤立的碎地；绝不在外环上开洞（孤陆全封山）。
+        if groups:
+            largest = max(groups, key=lambda group: (len(group), tuple(sorted(group))))
+            for group in groups:
+                if group is not largest:
+                    for p in sorted(group):
+                        result[p] = peak
+        return result
 
 
-if __name__ == "__main__":      # 生成一图 + 计时（`python3 mapgen.py [size]`）
+if __name__ == "__main__":      # 生成一图 + 计时（`python mapgen.py [size]`）
     import sys
     import time
 
@@ -291,5 +433,5 @@ if __name__ == "__main__":      # 生成一图 + 计时（`python3 mapgen.py [si
         for y in range(sz):
             for x in range(sz):
                 cnt[g.terrain(x, y)] = cnt.get(g.terrain(x, y), 0) + 1
-        share = "  ".join(f"{t}{100 * cnt[t] / (sz * sz):.1f}%" for t in TERRAIN_WEIGHTS)
+        share = "  ".join(f"{t}{100 * cnt.get(t, 0) / (sz * sz):.1f}%" for t in TERRAINS)
         print(f"{sz}×{sz}：{dt:.2f}s   {share}")
