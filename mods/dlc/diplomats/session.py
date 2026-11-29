@@ -1,4 +1,5 @@
 """A country's normal turn ends before its visitors get their independent slots."""
+from functools import cached_property
 import json
 
 from clients import memory
@@ -10,6 +11,7 @@ from engine.session import SaveFormatError
 from mods.native.session import NativeSession
 from .client import DiplomatClient, DiplomatTurn
 from .config import require_nations
+from .library import DiplomatLibrary, library_path
 from .ranking import calculate
 from .office import AUDIENCE_LIMIT, CAPABILITY, positive_gold, text_field
 
@@ -105,6 +107,14 @@ class DiplomatSession(NativeSession):
         super().__init__(*args, **kwargs)
         self.diplomat_configs = {row['id']: row for row in self.cfg['diplomats']}
         self.diplomat_clients = {}
+
+    @cached_property
+    def library(self):
+        return DiplomatLibrary(library_path(self.cfg.get('diplomat_library')))
+
+    def publish_book(self, actor, title, category, text):
+        return self.library.publish(game=self._audit_stream, period=self.clock(), actor=actor,
+                                    author=self.diplomat_configs[actor]['name'], title=title, category=category, text=text)
 
     def _diplomat_models(self, records=None):
         return {ident: DiplomatClient(cfg, records.get(ident) if records is not None else None, ui=self.presentation)
@@ -331,6 +341,8 @@ class DiplomatSession(NativeSession):
         if action != 'query':
             data = receipt['data'] or {}
             note = receipt['message'] or (f'花费 {data["fee"]} 金' if 'fee' in data else '已记录')
+            if action == 'write_book' and receipt['ok']:
+                note = ('已收入图书馆' if data['published'] else '馆内已有同一部书') + f'《{data["title"]}》'
             emit(f'【纵横家】{client.cfg["name"]} · {action} · {note}')
 
     def _audience(self, turn, meeting, *, emit):

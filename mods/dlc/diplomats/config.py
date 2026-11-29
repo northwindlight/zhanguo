@@ -13,6 +13,10 @@ SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
 
 
 def normalize(cfg):
+    if 'diplomat_library' in cfg:
+        path = cfg['diplomat_library']
+        if not isinstance(path, str) or not path.strip() or '\x00' in path:
+            raise ConfigError('config.diplomat_library: 请输入图书馆文件路径')
     rows = cfg.get('diplomats', [])
     if not isinstance(rows, list):
         raise ConfigError('config.diplomats: 须为模型角色列表')

@@ -23,6 +23,8 @@ static class RuntimeChecks
                 Environment.SetEnvironmentVariable("ZHANGUO_DESKTOP_CONFIG","unwanted private config");
                 var host=paths.Host(Path.Combine(paths.DataRoot,"save with spaces"));
                 Require(!host.Environment.ContainsKey("ZHANGUO_DESKTOP_CONFIG"),"portable default inherited a private model config");
+                Require(host.Environment["ZHANGUO_DIPLOMAT_LIBRARY"]==Path.Combine(paths.DataRoot,"diplomat-library.sqlite3"),
+                    "portable games did not use one library alongside the install's user data");
                 Require(host.WorkingDirectory==paths.ContentRoot&&host.ArgumentList.Last().EndsWith("save with spaces"),"host lost a Unicode/space-containing path");
                 Require(paths.Host("output","explicit config").Environment["ZHANGUO_DESKTOP_CONFIG"]=="explicit config","explicit menu config was lost");
             }

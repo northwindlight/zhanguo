@@ -1,4 +1,5 @@
 """Offline careers and court audiences through the released host entry points."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
-from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, STRATEGY, TOOLS
+from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, LIBRARY_TOOLS, STRATEGY, TOOLS
 from mods.dlc.diplomats.office import letter_fee, town_centers
 from tests.test_orchestration import POLICY, reply
 from tests.test_player_clients import call
@@ -179,7 +180,7 @@ class TestDiplomats(TestCase):
             nonlocal zhang_calls
             zhang_calls += 1
             trace.append('zhang-turn')
-            self.assertEqual(set(tools), set(TOOLS))
+            self.assertEqual(set(tools), set(LIBRARY_TOOLS))
             return reply(call('letter', 'write_letter', target=QIN, text='核对边情'),
                          call('end', 'end_turn', summary='另约秦国'))
 
@@ -697,3 +698,99 @@ class TestDiplomats(TestCase):
             self.assertEqual([m['from'] for m in arrived['inbox']], [ZHANG, QIN])
             loaded.cycle()
             self.assertEqual(visits[-1], (predicted_arrival, CHU, arrived['notices']))
+
+    def test_library_publishes_in_normal_turn_and_future_games_read_it(self):
+        text = '修军屯，要先数清哪几支兵能免供。\n' * 450
+
+        def court(*_):
+            return reply(call('policy', 'plan', text='以本国产出安排建设'),
+                         call('end', 'end_turn', summary='办完当前国事并留存账目。'))
+
+        def author(messages, tools):
+            self.assertIn('write_book', tools)
+            self.assertIn('空闲时可以用 query(panel=library)', messages[0]['content'])
+            return reply(call('publish', 'write_book', title='军屯见闻', category='谋略', text=text),
+                         call('end', 'end_turn'))
+
+        def idle(*_):
+            return reply(call('end', 'end_turn'))
+
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / 'collection' / 'books.sqlite3'
+            cfg = {**config(), 'diplomat_library': str(file)}
+            first = self.start(cfg, {'zhou': court, 'su': author, 'zhang': idle})
+            self.assertFalse(file.exists())
+            first.cycle()
+            self.assertTrue(file.is_file())
+            self.assertEqual(first.diplomat_call('read', SU)['gold'], 200)
+            original_game = first.to_save()['host']['audit_stream']
+
+            future = GameHost.new({**cfg, 'seed': 175, 'diplomats': [
+                {**cfg['diplomats'][1], 'id': 'diplomat:gongsun', 'name': '公孙衍'},
+            ]})
+            reader_id = 'diplomat:gongsun'
+            reader = DiplomatTurn(future.session, future.diplomat_clients[reader_id], reader_id, ZHOU)
+            self.assertIn('library', reader.submit('query', {'panel': 'panels'})['data'])
+            catalogue = reader.submit('query', {'panel': 'library',
+                                               'arguments': {'category': '谋略', 'keyword': '免供'}})['data']
+            self.assertEqual(len(catalogue['books']), 1)
+            entry = catalogue['books'][0]
+            self.assertEqual((entry['title'], entry['author'], entry['game'], entry['period']),
+                             ('军屯见闻', '苏秦', original_game, 0))
+            self.assertGreater(entry['characters'], 4000)
+            self.assertNotEqual(future.to_save()['host']['audit_stream'], original_game)
+            body, offset = '', 0
+            while offset is not None:
+                page = reader.submit('query', {'panel': 'book',
+                                     'arguments': {'id': entry['id'], 'offset': offset, 'limit': 1700}})
+                self.assertTrue(page['ok'], page)
+                body += page['data']['text']
+                offset = page['data']['next_offset']
+            self.assertEqual(body, text)
+            self.assertFalse(future.player(ZHOU).submit('write_book', {'title': '越权', 'text': '尝试'})['ok'])
+            with self.assertRaises(ValueError):
+                future.player(ZHOU).query('query', {'panel': 'library'})
+
+            save = Path(directory) / 'future.json'
+            future.save(save)
+            resumed = GameHost.load(save, future.cfg)
+            reopened = DiplomatTurn(resumed.session, resumed.diplomat_clients[reader_id], reader_id, ZHOU)
+            self.assertEqual(reopened.submit('query', {'panel': 'library'})['data'], catalogue)
+
+            copy = first.to_save()
+            copy['modules']['native:diplomats'].pop('library_enabled')
+            old_save = Path(directory) / 'old.json'
+            old_save.write_text(json.dumps(copy), encoding='utf-8')
+            legacy = GameHost.load(old_save, cfg)
+            old_turn = DiplomatTurn(legacy.session, legacy.diplomat_clients[SU], SU, ZHOU)
+            self.assertNotIn('write_book', old_turn.tools)
+            self.assertFalse(old_turn.submit('query', {'panel': 'library'})['ok'])
+            self.assertFalse(old_turn.submit('write_book', {'title': '旧局', 'text': '旧局'})['ok'])
+
+    def test_shared_library_handles_concurrent_publication_and_paging(self):
+        cfg = config()
+        with TemporaryDirectory() as directory:
+            cfg['diplomat_library'] = str(Path(directory) / 'books.sqlite3')
+            shared = self.start(cfg, {name: lambda *_: reply(call('end', 'end_turn'))
+                                      for name in ('zhou', 'su', 'zhang')})
+            # Separate host objects use separate connections even when retrying the same saved campaign.
+            save = Path(directory) / 'session.json'
+            shared.save(save)
+            recovered = GameHost.load(save, cfg)
+            turns = [DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+                     for host in (shared, recovered)]
+            args = {'title': '列国笔记', 'category': '历史', 'text': '楚、秦战线的三次变化。'}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda turn: turn.submit('write_book', args), turns))
+            self.assertTrue(all(item['ok'] for item in results), results)
+            self.assertEqual(sorted(item['data']['published'] for item in results), [False, True])
+            self.assertEqual(results[0]['data']['id'], results[1]['data']['id'])
+            turn = turns[0]
+            second = turn.submit('write_book', {'title': '别册', 'text': '造船的见闻。'})
+            self.assertTrue(second['ok'], second)
+            page_one = turn.submit('query', {'panel': 'library', 'arguments': {'limit': 1}})['data']
+            self.assertEqual(page_one['books'][0]['title'], '别册')
+            page_two = turn.submit('query', {'panel': 'library',
+                                            'arguments': {'limit': 1, 'cursor': page_one['next_cursor']}})['data']
+            self.assertEqual(page_two['books'][0]['title'], '列国笔记')
+            self.assertIsNone(page_two['next_cursor'])

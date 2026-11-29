@@ -42,6 +42,7 @@ public sealed record DesktopRuntime(string ContentRoot,string DataRoot,string Py
             foreach(var key in new[]{"PYTHONHOME","PYTHONPATH","ZHANGUO_ROOT","ZHANGUO_PYTHON","ZHANGUO_DESKTOP_CONFIG","ZHANGUO_RESUME","ZHANGUO_UI_MODS"})
                 info.Environment.Remove(key);
             info.Environment["ZHANGUO_UI_MODS"]=Path.Combine(ContentRoot,"ui.toml");
+            info.Environment["ZHANGUO_DIPLOMAT_LIBRARY"]=Path.Combine(DataRoot,"diplomat-library.sqlite3");
         }
         if(config!=null)info.Environment["ZHANGUO_DESKTOP_CONFIG"]=config;
         if(resume!=null)info.Environment["ZHANGUO_RESUME"]=resume;

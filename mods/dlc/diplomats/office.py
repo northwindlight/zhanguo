@@ -54,6 +54,7 @@ class DiplomatOffice:
         self.roles = {}
         self.investigations = []
         self.ranking = None
+        self.library_enabled = False
 
     def _write(self):
         if active_unit.get() not in (None, CAPABILITY):
@@ -72,6 +73,7 @@ class DiplomatOffice:
 
     def initialize(self, configs):
         self._write()
+        self.library_enabled = True
         if configs:
             self._nation(ZHOU)
         self.people = {cfg['id']: {'name': cfg['name'], 'host': ZHOU, 'gold': cfg['start_gold'],
@@ -84,6 +86,9 @@ class DiplomatOffice:
                        for cfg in configs}
         for ident, person in self.people.items():
             self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室等待召见。', id=ident)
+
+    def has_library(self):
+        return self.library_enabled
 
     def register_court(self, actor, roles):
         self._write()
@@ -509,14 +514,20 @@ class DiplomatOffice:
         self._person(ident)['model_state'] = deepcopy(state)
 
     def to_save(self):
-        return deepcopy({'people': self.people, 'roles': self.roles,
-                         'investigations': self.investigations, 'ranking': self.ranking})
+        data = {'people': self.people, 'roles': self.roles,
+                'investigations': self.investigations, 'ranking': self.ranking}
+        if self.library_enabled:
+            data['library_enabled'] = True
+        return deepcopy(data)
 
     def restore(self, data):
         self._write()
-        if not isinstance(data, dict) or set(data) not in (
-                {'people', 'roles'}, {'people', 'roles', 'investigations', 'ranking'}):
+        complete = {'people', 'roles', 'investigations', 'ranking'}
+        if not isinstance(data, dict) or data.keys() not in (
+                {'people', 'roles'}, complete, complete | {'library_enabled'}):
             raise ValueError('Invalid diplomat save')
+        if 'library_enabled' in data and data['library_enabled'] is not True:
+            raise ValueError('Invalid diplomat library setting')
         data = deepcopy(data)
         legacy = 'investigations' not in data
         people, roles = data['people'], data['roles']
@@ -624,6 +635,7 @@ class DiplomatOffice:
                 raise ValueError('Invalid court delegation')
         self.people, self.roles = people, roles
         self.investigations, self.ranking = investigations, ranking
+        self.library_enabled = data.get('library_enabled', False)
 
     def _validate_redirects(self, journey):
         waiting, redirects = journey.get('letters_waiting', 0), journey.get('redirects', [])

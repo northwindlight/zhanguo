@@ -52,13 +52,20 @@ def propose_reform(turn, actor, text: str):
     return turn.call('propose_reform', actor, text)
 
 
+def write_book(turn, actor, title: str, text: str, category: str = '见闻'):
+    return turn.session.publish_book(actor, title, category, text)
+
+
 def end_turn(turn, actor, summary: str = ''):
     turn.ended = True
     return {'text': summary.strip() or '结束本期活动。'}
 
 
+QUERY_DESCRIPTION = 'state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+
+
 TOOLS = {tool.name: tool for tool in (
-    Tool('query', query, description='state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'),
+    Tool('query', query, description=QUERY_DESCRIPTION),
     Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金，支付后即入收件方信箱。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 写明目的、证据和对该国的收益。只有对方实际批准支付才到账。'),
     Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
@@ -67,6 +74,13 @@ TOOLS = {tool.name: tool for tool in (
     Tool('propose_reform', propose_reform, description='向驻在国君主或首辅免费送达改革建议，写明事实、执行顺序、代价和检验办法。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
+
+LIBRARY_TOOLS = {
+    **TOOLS,
+    'query': Tool('query', query, description=QUERY_DESCRIPTION
+                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读。'),
+    'write_book': Tool('write_book', write_book, description='将自己撰写的书稿署名收入纵横家图书馆。title 为书名，text 为完整书稿，category 可填历史、见闻、谋略或其他自定分类。刊藏后供本局和以后各局的纵横家阅读。'),
+}
 
 
 class DiplomatClient(LLMClient):
@@ -108,8 +122,12 @@ class DiplomatClient(LLMClient):
         return result
 
     def _system(self, player):
-        return (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
+        text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
                 '可用 query(panel=guide) 重读私人指南，query(panel=manual) 查本局规则。')
+        if player.library_enabled:
+            text += ('空闲时可以用 query(panel=library) 选书阅读，也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
+                     '馆藏是作者在各自对局中的记述，引用时注明出处，局势与行动以本局事实和回执为准。')
+        return text
 
     def _context(self, player, obs, batch, tools):
         return super()._context(player, obs, batch, tools, extra_input_tokens=GUIDE_TOKENS[self.guide_revision])
@@ -118,7 +136,7 @@ class DiplomatClient(LLMClient):
         return json.dumps(obs['facts'], ensure_ascii=False), None
 
     def _schemas(self, player):
-        return [tool.schema() for tool in TOOLS.values()]
+        return [tool.schema() for tool in player.tools.values()]
 
     def _arguments(self, arguments):
         return arguments
@@ -137,6 +155,8 @@ class DiplomatTurn:
         self.host = host
         self.period = session.clock()
         self.ended = False
+        self.library_enabled = self.call('has_library')
+        self.tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
         self.routes = self.call('routes', host)
 
     def call(self, method, *args):
@@ -197,7 +217,12 @@ class DiplomatTurn:
                 raise ValueError('letter_quote 需要 arguments.text')
             return {'fee': letter_fee(args['text']), 'gold': self._office('read')['gold']}
         if panel == 'panels':
-            return ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
+            panels = ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
+            return panels + ['library', 'book'] if self.library_enabled else panels
+        if self.library_enabled and panel == 'library':
+            return self.session.library.list_books(**args)
+        if self.library_enabled and panel == 'book':
+            return self.session.library.read_book(**args)
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')
@@ -210,9 +235,9 @@ class DiplomatTurn:
             with self.session.lock:
                 if self.ended or self.session.clock() != self.period:
                     raise ValueError('纵横家活动已经结束')
-                if not isinstance(action, str) or action not in TOOLS:
+                if not isinstance(action, str) or action not in self.tools:
                     raise ValueError('此动作不属于纵横家')
-                data = TOOLS[action].call(self, self.actor, arguments)
+                data = self.tools[action].call(self, self.actor, arguments)
         except (ValueError, TypeError) as exc:
             return {**base, 'ok': False, 'status': 'rejected', 'code': 'invalid_arguments', 'message': str(exc), 'data': None}
         return {**base, 'ok': True, 'status': 'effective', 'code': None, 'message': '', 'data': data}

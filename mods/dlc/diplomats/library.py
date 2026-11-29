@@ -1,0 +1,100 @@
+"""Permanent, local books shared across Zhanguo campaigns."""
+from contextlib import closing, contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS books (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    author TEXT NOT NULL,
+    game TEXT NOT NULL,
+    period INTEGER NOT NULL,
+    text TEXT NOT NULL
+)
+"""
+_BOOK_DETAILS = 'id, title, category, author, game, period, length(text) AS characters'
+
+
+def library_path(configured=None):
+    path = configured or os.environ.get('ZHANGUO_DIPLOMAT_LIBRARY')
+    if path:
+        return Path(path).expanduser().resolve()
+    data_root = os.environ.get('LOCALAPPDATA' if os.name == 'nt' else 'XDG_DATA_HOME')
+    return (Path(data_root) if data_root else Path.home() / '.local' / 'share') / 'zhanguo' / 'diplomat-library.sqlite3'
+
+
+def _visible_text(value, label, *, maximum=None, empty=False):
+    if not isinstance(value, str) or '\x00' in value or not (empty or value.strip()):
+        raise ValueError(f'{label}须填写有效文字')
+    if maximum is not None and len(value.strip()) > maximum:
+        raise ValueError(f'{label}最多 {maximum} 字')
+    return value.strip() if maximum is not None else value
+
+
+class DiplomatLibrary:
+    def __init__(self, path):
+        self.path = path
+
+    @contextmanager
+    def _open(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.row_factory = sqlite3.Row
+                db.execute(_SCHEMA)
+                yield db
+        except (OSError, sqlite3.Error) as exc:
+            raise ValueError('图书馆暂时无法访问') from exc
+
+    def publish(self, *, game, period, actor, author, title, category, text):
+        title = _visible_text(title, '书名', maximum=100)
+        category = _visible_text(category, '分类', maximum=30)
+        text = _visible_text(text, '书稿')
+        identity = json.dumps([game, actor, title, category, text], ensure_ascii=False, separators=(',', ':'))
+        ident = 'book:' + sha256(identity.encode('utf-8')).hexdigest()[:24]
+        with self._open() as db:
+            result = db.execute('''
+                INSERT INTO books (id, title, category, author, game, period, text)
+                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+            ''', (ident, title, category, author, game, period, text))
+            details = db.execute(f'SELECT {_BOOK_DETAILS} FROM books WHERE id = ?', (ident,)).fetchone()
+            return {**dict(details), 'published': result.rowcount == 1}
+
+    def list_books(self, *, keyword='', category='', cursor=None, limit=20):
+        keyword = _visible_text(keyword, '关键词', maximum=100, empty=True)
+        category = _visible_text(category, '分类', maximum=30, empty=True)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError('每页可查 1 至 50 本')
+        if cursor is not None and (type(cursor) is not int or not 1 <= cursor <= 2**63-1):
+            raise ValueError('cursor 须使用上页返回的 next_cursor')
+        with self._open() as db:
+            rows = db.execute(f'''
+                SELECT sequence, {_BOOK_DETAILS} FROM books
+                WHERE (? IS NULL OR sequence < ?) AND (? = '' OR category = ?)
+                    AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(author), lower(?)) > 0
+                        OR instr(lower(category), lower(?)) > 0 OR instr(lower(text), lower(?)) > 0)
+                ORDER BY sequence DESC LIMIT ?
+            ''', (cursor, cursor, category, category, keyword, keyword, keyword, keyword, keyword, limit+1)).fetchall()
+        next_cursor = rows[limit-1]['sequence'] if len(rows) > limit else None
+        return {'books': [{key: row[key] for key in row.keys() if key != 'sequence'} for row in rows[:limit]],
+                'next_cursor': next_cursor}
+
+    def read_book(self, *, id, offset=0, limit=2500):
+        if not isinstance(id, str) or not id:
+            raise ValueError('id 须使用图书目录返回的书号')
+        if type(offset) is not int or not 0 <= offset < 2**63-1 or type(limit) is not int or not 1 <= limit <= 8000:
+            raise ValueError('offset 须为非负整数，每次可读 1 至 8000 字')
+        with self._open() as db:
+            row = db.execute(f'''
+                SELECT {_BOOK_DETAILS}, substr(text, ?, ?) AS text FROM books WHERE id = ?
+            ''', (offset+1, limit, id)).fetchone()
+        if row is None:
+            raise ValueError('未找到这本书')
+        next_offset = offset + len(row['text'])
+        return {**dict(row), 'offset': offset, 'next_offset': next_offset if next_offset < row['characters'] else None}
