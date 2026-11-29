@@ -153,16 +153,20 @@ class DiplomatClient(LLMClient):
 class DiplomatTurn:
     api_version = API_VERSION
 
-    def __init__(self, session, client, actor, host):
+    def __init__(self, session, client, actor, host, *, report=None):
         self.session = session
         self.client = client
         self.actor = actor
         self.host = host
+        self._report = report
         self.period = session.clock()
         self.ended = False
         self.library_enabled = self.call('has_library')
         self.tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
         self.routes = self.call('routes', host)
+
+    def report_model(self, event, **fields):
+        return self._report(event, **fields) if self._report else False
 
     def call(self, method, *args):
         return self.session.diplomat_call(method, *args)

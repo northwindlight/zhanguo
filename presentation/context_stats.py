@@ -5,6 +5,7 @@ MODEL_PROTOCOLS = {'openai':'OpenAI Chat Completions','responses':'OpenAI Respon
 
 
 def model_role(text, role):
+    if role=='diplomat':return text('console.role_diplomat')
     if role=='minister':return text('console.role_minister')
     if role in ('monarch','governing_monarch'):return text('console.role_monarch')
     return ''

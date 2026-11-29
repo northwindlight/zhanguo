@@ -1,6 +1,7 @@
 """A country's normal turn ends before its visitors get their independent slots."""
 from functools import cached_property
 import json
+from time import monotonic
 
 from clients import memory
 from clients.provider import EndpointError
@@ -107,6 +108,7 @@ class DiplomatSession(NativeSession):
         super().__init__(*args, **kwargs)
         self.diplomat_configs = {row['id']: row for row in self.cfg['diplomats']}
         self.diplomat_clients = {}
+        self._watch_diplomats = False
 
     @cached_property
     def library(self):
@@ -161,10 +163,14 @@ class DiplomatSession(NativeSession):
     def _human_parallel(self, on_human, on_batch):
         return not self.diplomat_configs and super()._human_parallel(on_human, on_batch)
 
-    def cycle(self, **callbacks):
+    def cycle(self, *, watch_diplomats=False, **callbacks):
         period = self.clock()
         starting_actors = set(self.actors())
-        receipts = super().cycle(**callbacks)
+        self._watch_diplomats = watch_diplomats and callbacks.get('on_model') is not None
+        try:
+            receipts = super().cycle(**callbacks)
+        finally:
+            self._watch_diplomats = False
         captors = {}
         for event in self.world.intelligence.records()['events']:
             if event.kind != 'occupation':
@@ -329,7 +335,9 @@ class DiplomatSession(NativeSession):
         return False
 
     def _play_actor(self, actor, *, emit, **callbacks):
+        started = monotonic()
         receipts = super()._play_actor(actor, emit=emit, **callbacks)
+        court_seconds = monotonic() - started
         if actor not in self.actors():
             return receipts
         state = self.player(actor).action_state()
@@ -338,22 +346,43 @@ class DiplomatSession(NativeSession):
         private = any(client.kind == 'human' for client in self.clients.values())
         for ident in self.diplomat_call('visitors', actor):
             if self.diplomat_call('begin', ident, actor):
-                self._diplomat_slot(ident, actor, emit=None if private else emit)
+                self._diplomat_slot(ident, actor, emit=None if private else emit,
+                                    watch=self._watch_diplomats and not private, court_seconds=court_seconds)
         return receipts
 
-    def _diplomat_slot(self, ident, host, *, emit):
+    def _diplomat_slot(self, ident, host, *, emit, watch, court_seconds):
         client = self.diplomat_clients[ident]
-        turn = DiplomatTurn(self, client, ident, host)
-        if emit:
+        started = monotonic()
+
+        def report(event, **fields):
+            return self.report_model(host, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
+
+        turn = DiplomatTurn(self, client, ident, host, report=report if watch else None)
+        options = {}
+        if watch:
+            report('start', host=host, court_seconds=court_seconds)
+            options = {
+                'on_result': lambda action, arguments, receipt: report(
+                    'receipt', action=action, arguments=arguments, receipt=receipt),
+                'on_call': lambda step, receipts: report('batch', step=step, receipts=receipts),
+            }
+        elif emit:
             emit(f'【纵横家】{client.cfg["name"]} · {self.roster[host]["name"]} · 活动 · {client.cfg["model"]}')
+            options['on_result'] = lambda _, __, receipt: self._diplomat_receipt(emit, client, receipt)
+
         try:
-            client.play(turn, on_result=(lambda _, __, receipt: self._diplomat_receipt(emit, client, receipt)) if emit else None)
-        except EndpointError:
-            if emit:
-                emit(f'【纵横家】{client.cfg["name"]} 的模型请求失败，本期结束。')
+            client.play(turn, **options)
+        except (EndpointError, TimeoutError):
+            text = f'【纵横家】{client.cfg["name"]} 的模型请求失败，本期结束。'
+            if watch:
+                report('text', text=text)
+            elif emit:
+                emit(text)
         finally:
             turn.ended = True
             self.diplomat_call('remember', ident, client.to_save())
+            if watch:
+                report('finish', seconds=monotonic() - started)
 
     @staticmethod
     def _diplomat_receipt(emit, client, receipt):

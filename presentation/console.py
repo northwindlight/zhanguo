@@ -80,6 +80,11 @@ class ConsoleUI(ReceiptPresentation):
         args=arguments if isinstance(arguments,dict) else {}
         caption=self.call_caption(action,args,actor,receipt)
         result=self.receipt_body(action,args,receipt,actor)
+        data=receipt.get('data')
+        if action=='write_letter' and receipt['ok'] and isinstance(data,dict) and type(data.get('message')) is int:
+            # National letters return a dispatch ID; the observer has the original text.
+            body=args.get('text')
+            if isinstance(body,str) and body.strip():result+='\n'+self.format({'text':body.strip()})
         actor_name=names.get(actor,actor)
         deferred=receipt.get('automatic') in ('production_queue','auto_trades','diplomacy_finish')
         line_key='console.settlement_line' if deferred else 'console.action_line'

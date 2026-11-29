@@ -260,6 +260,67 @@ class TestDiplomats(TestCase):
             console.set_panel.assert_called_once()
             console.clear_panel.assert_not_called()
 
+    def test_observer_displays_diplomat_calls_and_logs_full_receipts(self):
+        cfg = {**config(), 'planning_workers': 4}
+        letter = '请核对边市常价。' * 120 + '此为函件最后一句。'
+        speech = '我已查清钱袋余额。'
+        thought = '先核对余额，再寄信。'
+        calls = 0
+
+        def palace(*_):
+            return reply(call('plan', 'plan', text='修好周室电网。'),
+                         call('end', 'end_turn', summary='周室今日国事完毕。'))
+
+        def su(*_):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {**reply(call('cash', 'query', panel='state'),
+                                call('letter', 'write_letter', target=QIN, text=letter)),
+                        'content': speech, 'reasoning_content': thought}
+            return reply(call('end', 'end_turn', summary='下回合等待秦国回信。'))
+
+        host = self.start(cfg, {'zhou': palace, 'su': su,
+                                'zhang': lambda *_: reply(call('go', 'travel', target=QIN))})
+        console = Mock(panel_on=True, queue=Queue())
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', console):
+            observer = Observer(host, Path(directory) / 'journal.md', ordered_turns=True)
+            host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
+                       head=observer.context_head, on_call=observer.on_call, on_model=observer.model_event,
+                       on_actor_done=observer.end_ordered_actor)
+            terminal = '\n'.join(entry.args[0] for entry in console.write.call_args_list)
+            journal = observer.path.read_text()
+            for text in (terminal, journal):
+                self.assertLess(text.index('✓ 周 行动结束'), text.index('第 0 回合 · 苏秦（驻周） 行动'))
+                self.assertIn('[纵横家] 苏秦 · 模型 su · 协议 OpenAI Chat Completions', text)
+                first_call = '◈ [纵横家] 苏秦 第 1 次调用'
+                query_receipt = '[纵横家] [0·行动] 苏秦 ◇ query panel=state'
+                self.assertLess(text.index('🗣 [纵横家] 苏秦 ' + speech), text.index(first_call))
+                self.assertLess(text.index(first_call), text.index(query_receipt))
+                self.assertIn('金币：200', text)
+                self.assertIn('[纵横家] [0·行动] 苏秦 ◇ 写信 目标=秦', text)
+                self.assertIn('回合小结：下回合等待秦国回信。', text)
+                self.assertLess(text.index('✓ 苏秦 行动结束'), text.index('第 0 回合 · 张仪（驻周） 行动'))
+                self.assertIn('[纵横家] [0·行动] 张仪 ◇ 前往一国 目标=秦', text)
+            self.assertNotIn('此为函件最后一句。', terminal)
+            self.assertIn('此为函件最后一句。', journal)
+            self.assertIn('💭 [纵横家] 苏秦 ' + thought, observer.thoughts.read_text())
+            self.assertNotIn(thought, journal)
+            self.assertNotIn('【纵横家】苏秦 ·', journal)
+
+    def test_court_payment_does_not_use_the_peace_reparations_label(self):
+        host = self.start(config(), {name: lambda *_: reply() for name in ('zhou', 'su', 'zhang')})
+        turn = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)
+        self.assertTrue(turn.submit('travel', {'target': QIN})['ok'])
+        balance = host.world.resources.balance(ZHOU, 'native:gold')
+        args = {'action': 'pay', 'diplomat': ZHANG, 'amount': 30}
+        receipt = host.player(ZHOU).submit('court', args)
+        rendered = host.ui.console.action(0, ZHOU, 'court', args, receipt, {ZHOU: '周', ZHANG: '张仪'})
+        self.assertIn('支付资助 张仪 30金 → ❌ 该纵横家目前不在本国', rendered)
+        self.assertNotIn('本方赔款', rendered)
+        self.assertEqual(host.ui.console.label('content', 'pay'), '本方赔款')
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), balance)
+
     def test_request_acceptance_travel_ends_slot_even_if_destination_acts_later(self):
         cfg = config()
         invocations = []

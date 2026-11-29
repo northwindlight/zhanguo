@@ -80,16 +80,19 @@ class Observer:
         # (period,actor) 作键：同一国跨回合连续行动时也要重新打抬头。
         self.current_actor=None;self.started_at=0;self.show_thinking='brief';self.last_thinking=''
         self.model_contexts={};self.consultations={}
+        self.diplomat_hosts={}
         self.settlement_period=None
         # 完整思考另存一份：日志只保留结论和回执，免得一局几千行全是内心戏。
         self.thoughts=Path(journal_path).with_suffix('.thoughts.md')
-    def names(self):return {a:r['name'] for a,r in self.host.roster.items()}
+    def names(self):
+        return {**{a:r['name'] for a,r in self.host.roster.items()},
+                **{a:c.cfg['name'] for a,c in getattr(self.host,'diplomat_clients',{}).items()}}
     def role_marker(self,actor,period=None):
         info=self.model_contexts.get(actor)
         if info is None or info['period']!=(self.host.clock() if period is None else period):return ''
         return model_role(self.ui.text,info['role'])
     def actor_label(self,actor):
-        name=self.host.roster[actor]['name']
+        name=self.names()[actor]
         role=self.role_marker(actor)
         return f'{role} {name}' if role else name
     def parallel_progress(self,remaining):
@@ -126,7 +129,9 @@ class Observer:
         identity=self.ui.text('console.model_identity',actor=label,model=info['model'] or 'LLM',protocol=protocol)
         heading=identity+'\n'+info['text'].replace('🧠 '+actor+' ','🧠 '+label+' ',1)
         if self.ordered_turns:
-            if journal:to_journal(self.path,heading)
+            if journal:
+                if actor in self.diplomat_hosts:self.line(heading)
+                else:to_journal(self.path,heading)
         elif journal:panel_note(self.path,heading,head=True)
         elif CONSOLE is not None and CONSOLE.panel_on:CONSOLE.set_panel(head=heading)
     def audience_event(self,actor,fields):
@@ -179,6 +184,22 @@ class Observer:
         elif event=='receipt':self.result(actor,fields['action'],fields['arguments'],fields['receipt'])
         elif event=='batch':self.on_call(actor,fields['step'],fields['receipts'])
         elif event=='audience':self.audience_event(actor,fields)
+        elif event=='diplomat':self.diplomat_event(**fields)
+
+    def diplomat_event(self,actor,event,fields):
+        if event=='start':
+            host=fields['host']
+            if self.current_actor==(self.host.clock(),host):
+                self.flush(host)
+                self.action_events(host)
+                self.actor_finish(host,fields['court_seconds'])
+            self.diplomat_hosts[actor]=host
+            self.actor_start(actor)
+        elif event=='finish':
+            self.flush(actor)
+            self.actor_finish(actor,fields['seconds'])
+            self.diplomat_hosts.pop(actor)
+        else:self.model_event(actor,event,fields)
 
     def snapshot(self):
         method=getattr(self.host,'observer_snapshot',None)
@@ -199,7 +220,7 @@ class Observer:
             to_journal(self.path,text)
             return
         # Preserve speech and reasoning in the journal; reasoning may be folded on screen.
-        for actor in self.host.roster:
+        for actor in self.names():
             name=self.actor_label(actor)
             for icon in ('🗣','💭','🧠','⚠','⏳'):
                 text=text.replace(icon+' '+actor+' ',icon+' '+name+' ',1)
@@ -231,7 +252,10 @@ class Observer:
         self.current_actor=key;self.started_at=time.monotonic()
         clear=getattr(CONSOLE,'clear_panel',None)
         if callable(clear) and not self.ordered_turns:clear()
-        self.line('\n'+self.ui.text('console.actor_start',actor=self.names().get(actor,actor),period=self.host.clock()))
+        names=self.names();label=names.get(actor,actor)
+        host=self.diplomat_hosts.get(actor)
+        if host is not None:label=self.ui.text('console.diplomat_at',actor=label,host=names[host])
+        self.line('\\n'+self.ui.text('console.actor_start',actor=label,period=self.host.clock()))
     def actor_finish(self,actor,seconds=None):
         if not self.current_actor or self.current_actor[1]!=actor:return
         if seconds is None:seconds=time.monotonic()-self.started_at
@@ -262,7 +286,8 @@ class Observer:
         role=self.role_marker(actor,receipt.get('period'))
         self.pending.setdefault(actor,[]).append((action,arguments,receipt,role))
         automatic_march=receipt.get('automatic')=='march_orders'
-        if self.host.clients[actor].kind=='rule' or automatic_march:
+        client=self.host.clients.get(actor)
+        if getattr(client,'kind',None)=='rule' or automatic_march:
             self.flush(actor)
             self.action_events(actor if self.ordered_turns else None)
             if automatic_march or deferred or self.ordered_turns:return
@@ -294,7 +319,7 @@ class Observer:
         self.line(self.ui.text('console.call',actor=self.actor_label(actor),count=step+1));self.flush(actor)
         self.action_events(actor if self.ordered_turns else None)
         if not _commands(self.host,self):self.stop_requested=True
-        if self.ordered_turns:return
+        if self.ordered_turns or actor in self.diplomat_hosts:return
         if any(r.get('action')=='end_turn' and r.get('ok') for r in receipts):self.actor_finish(actor)
         else:
             # Control can end without an explicit end_turn, e.g. a council transition.
@@ -626,6 +651,7 @@ def run(argv=None):
             observer.parallel_panel=None
             host.cycle(on_result=observer.result,emit=observer.model_output,
                        head=observer.context_head,on_call=observer.on_call,on_model=observer.model_event,
+                       **({'watch_diplomats':True} if has_diplomats else {}),
                        **({'on_actor_done':observer.end_ordered_actor,'on_action_progress':observer.parallel_progress}
                           if ordered_turns else {}))
             # A completed cycle is durable before any observer formatting runs.

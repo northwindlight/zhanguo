@@ -153,8 +153,9 @@ def build(runtime):
         _merge(captions, module.CAPTIONS, '抬头')
         _merge(panels, module.PANELS, '面板')
     if 'native:diplomats' in runtime.capabilities:
-        from mods.dlc.diplomats import office
+        from mods.dlc.diplomats import office, presentation
         tools.extend(office.tools(runtime))
+        _merge(captions, presentation.CAPTIONS, '抬头')
     if 'native:query' in runtime.capabilities:
         tools.append(query.build(runtime, [tool for tool in tools if isinstance(tool, Tool)]))
     tools, actions, command_map = commands.wrap(runtime, tools)
