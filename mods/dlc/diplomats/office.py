@@ -53,6 +53,7 @@ class DiplomatOffice:
         self.people = {}
         self.roles = {}
         self.invited_at = {}
+        self.pending_peer_letters = []
         self.investigations = []
         self.ranking = None
         self.library_enabled = False
@@ -97,10 +98,11 @@ class DiplomatOffice:
 
     def advance_visitors(self, captors):
         self._write()
+        period = self._period()
+        self._deliver_peer_letters(period)
         alive = self._alive()
         if not alive:
             return
-        period = self._period()
         refuge = ZHOU if ZHOU in alive else alive[0]
         def successor(nation, default):
             seen = set()
@@ -255,6 +257,18 @@ class DiplomatOffice:
         person['inbox'].append(message)
         del person['inbox'][:-HISTORY_LIMIT]
 
+    def _deliver_peer_letters(self, period):
+        pending = []
+        for entry in self.pending_peer_letters:
+            if entry['message']['period'] >= period:
+                pending.append(entry)
+                continue
+            peer = self.people[entry['target']]
+            message = entry['message']
+            self._receive_mail(peer, message)
+            self._record_letter(peer, message['from'], 'received', message['text'])
+        self.pending_peer_letters = pending
+
     def _record_letter(self, person, correspondent, direction, text):
         peer = self.people.get(correspondent)
         identity = ({'diplomat': correspondent, 'name': peer['name']} if peer is not None
@@ -402,12 +416,13 @@ class DiplomatOffice:
         else:
             message = {'period': self._period(), 'from': ident, 'sender': person['name'],
                        'kind': 'letter', 'text': text}
-            self._receive_mail(peer, message)
-            self._record_letter(peer, ident, 'received', text)
+            self.pending_peer_letters.append({'target': target, 'message': message})
         self._record_letter(person, target, 'sent', text)
         self._history(person, 'letter', target=target, amount=fee, text=text)
-        return {'target': target, 'message': message if peer is None else deepcopy(message),
-                'fee': fee, 'gold': person['gold']}
+        result = {'target': target, 'message': deepcopy(message), 'fee': fee, 'gold': person['gold']}
+        if peer is not None:
+            result['arrival'] = message['period'] + 1
+        return result
 
     def request_funds(self, ident, amount, text):
         self._write()
@@ -518,13 +533,15 @@ class DiplomatOffice:
             data['library_enabled'] = True
         if self.invited_at:
             data['invited_at'] = self.invited_at
+        if self.pending_peer_letters:
+            data['pending_peer_letters'] = self.pending_peer_letters
         return deepcopy(data)
 
     def restore(self, data):
         self._write()
         complete = {'people', 'roles', 'investigations', 'ranking'}
         if not isinstance(data, dict) or (data.keys() != {'people', 'roles'} and not
-                complete <= data.keys() <= complete | {'library_enabled', 'invited_at'}):
+                complete <= data.keys() <= complete | {'library_enabled', 'invited_at', 'pending_peer_letters'}):
             raise ValueError('Invalid diplomat save')
         if 'library_enabled' in data and data['library_enabled'] is not True:
             raise ValueError('Invalid diplomat library setting')
@@ -634,14 +651,35 @@ class DiplomatOffice:
                     or set(evidence) != {'complete', 'income', 'letters'} or type(evidence['complete']) is not bool
                     or any(not isinstance(evidence[key], list) for key in ('income', 'letters'))):
                 raise ValueError('Invalid diplomat evidence')
+        pending_peer_letters = self._validate_pending_peer_letters(data.get('pending_peer_letters', []), people)
         for actor, values in roles.items():
             self.call('native:nation-inspection', 'get', actor)
             if not isinstance(values, list) or values not in ([], ['monarch'], ['minister', 'monarch']):
                 raise ValueError('Invalid court delegation')
         self.people, self.roles = people, roles
         self.invited_at = invited_at
+        self.pending_peer_letters = pending_peer_letters
         self.investigations, self.ranking = investigations, ranking
         self.library_enabled = data.get('library_enabled', False)
+
+    def _validate_pending_peer_letters(self, entries, people):
+        if not isinstance(entries, list):
+            raise ValueError('Invalid pending diplomat letters')
+        period = self._period()
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {'target', 'message'}:
+                raise ValueError('Invalid pending diplomat letter')
+            target, message = entry['target'], entry['message']
+            if (not isinstance(target, str) or target not in people or not isinstance(message, dict)
+                    or set(message) != {'period', 'from', 'sender', 'kind', 'text'}):
+                raise ValueError('Invalid pending diplomat mail')
+            source = message['from']
+            if (not isinstance(source, str) or source not in people or source == target
+                    or message['sender'] != people[source]['name'] or message['kind'] != 'letter'
+                    or type(message['period']) is not int or not 0 <= message['period'] <= period):
+                raise ValueError('Invalid pending diplomat letter sender or period')
+            text_field(message['text'])
+        return entries
 
     def _validate_redirects(self, journey):
         waiting, redirects = journey.get('letters_waiting', 0), journey.get('redirects', [])
