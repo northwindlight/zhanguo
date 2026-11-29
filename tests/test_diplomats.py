@@ -4,15 +4,17 @@ from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
+from queue import Queue
 import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
+from mp_run import Observer
 from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, LIBRARY_TOOLS, STRATEGY, TOOLS
 from mods.dlc.diplomats.library import _INSERT_BOOK, _SCHEMA
 from mods.dlc.diplomats.office import letter_fee, town_centers
@@ -135,6 +137,7 @@ class TestDiplomats(TestCase):
     def test_approved_monarch_audience_precedes_policy_and_resumes_minister(self):
         cfg = config(ministers=True)
         trace = []
+        console = Mock(panel_on=True, queue=Queue())
         policy_written = False
         su_calls = zhang_calls = king_audiences = 0
 
@@ -146,6 +149,11 @@ class TestDiplomats(TestCase):
                              (9 - round_number, 8 - round_number, other_left))
             self.assertIn(f'第 {round_number}/8 轮', notice['message'])
             self.assertIn(f'对方还可发言 {other_left} 次', notice['message'])
+
+        def check_footer(speaker, number):
+            panel = console.set_panel.call_args.kwargs
+            self.assertIn(f'第 {number}/8 轮', panel['head'])
+            self.assertIn(f'{speaker}正在发言', panel['note'])
 
         def minister(messages, tools):
             trace.append('minister')
@@ -165,6 +173,10 @@ class TestDiplomats(TestCase):
             trace.append('king-audience')
             king_audiences += 1
             check_counts(messages, king_audiences, 8 - king_audiences)
+            check_footer('周君主', king_audiences)
+            last = console.write.call_args.args[0]
+            self.assertIn(f'第 {king_audiences}/8 轮 · 苏秦（纵横家）发言', last)
+            self.assertIn('把预算收拢到一项可查验的改革。', last)
             facts = json.loads(messages[-1]['content'])['facts']
             self.assertIn(POLICY['direction'], facts['policy']['text'])
             return reply(call('answer', 'audience_reply', text='这一项确有收益。', award=3 if king_audiences == 1 else 0))
@@ -173,6 +185,7 @@ class TestDiplomats(TestCase):
             nonlocal su_calls
             su_calls += 1
             check_counts(messages, su_calls, 9 - su_calls)
+            check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
             self.assertEqual(tools, ['audience_reply'])
             facts = json.loads(messages[-1]['content'])['facts']
@@ -191,7 +204,14 @@ class TestDiplomats(TestCase):
         self.assertIsNot(host.diplomat_clients[SU].state, host.diplomat_clients[ZHANG].state)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertTrue(turn.submit('request_audience', {'role': 'monarch', 'text': '欲谈当期国策'})['ok'])
-        results = host.cycle()
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', console):
+            observer = Observer(host, Path(directory) / 'journal.md')
+            results = host.cycle(on_model=observer.model_event)
+            speeches = [entry.args[0] for entry in console.write.call_args_list
+                        if entry.args[0].startswith('【密谈】')]
+            self.assertEqual(len(speeches), 16)
+            self.assertIn('第 8/8 轮 · 周君主发言', speeches[-1])
+            self.assertNotIn('把预算收拢', observer.path.read_text())
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
         self.assertEqual((su_calls, king_audiences, zhang_calls), (8, 8, 1))
         self.assertEqual(trace[:4], ['minister', 'king-policy', 'minister', 'su-audience'])
@@ -215,6 +235,30 @@ class TestDiplomats(TestCase):
             changed['diplomats'].pop()
             with self.assertRaisesRegex(SaveFormatError, '名单'):
                 GameHost.load(save, changed)
+
+    def test_parallel_footer_shows_only_global_progress_models_and_usage(self):
+        host = self.start(config(ministers=True),
+                          {name: lambda *_: reply() for name in ('zhou', 'king', 'su', 'zhang')})
+        host.clients[ZHOU].state.usage = {'hit': 100, 'miss': 100, 'out_tokens': 20}
+        host.clients[ZHOU].monarch.state.usage = {'hit': 0, 'miss': 100, 'out_tokens': 10}
+        host.diplomat_clients[SU].state.usage = {'hit': 100, 'miss': 0, 'out_tokens': 5}
+        console = Mock(panel_on=True)
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', console):
+            observer = Observer(host, Path(directory) / 'journal.md', ordered_turns=True)
+            observer.parallel_progress(3)
+            footer = console.set_panel.call_args.kwargs['head']
+            self.assertIn('未完成 3 国 · 全局缓存命中率 50.0% · 输入 400 tokens · 输出 35 tokens', footer)
+            self.assertIn('周 首辅 zhou / 君主 king', footer)
+            self.assertIn('秦、楚、齐 规则 AI', footer)
+            fields = {'period': 1, 'round': 1, 'limit': 8, 'speaker': '周君主',
+                      'court': '周君主', 'visitor': '苏秦（纵横家）'}
+            observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'waiting'})
+            observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'spoken', 'text': '请问有何见解。'})
+            observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'close'})
+            self.assertIn('第 1/8 轮 · 周君主发言', console.write.call_args.args[0])
+            self.assertIn('请问有何见解。', console.write.call_args.args[0])
+            console.set_panel.assert_called_once()
+            console.clear_panel.assert_not_called()
 
     def test_request_acceptance_travel_ends_slot_even_if_destination_acts_later(self):
         cfg = config()
@@ -359,13 +403,15 @@ class TestDiplomats(TestCase):
                              call('too-early', 'end_turn', summary='尝试跳过未处理的接见首辅待办。'))
             if 'private-meeting' not in trace:
                 return reply(call('accept', 'court', action='accept', diplomat=SU))
-            self.assertIn('密议方案仅在本次留存', json.dumps(messages, ensure_ascii=False))
+            if host.clock() == 0:
+                self.assertIn('密议方案仅在本次留存', json.dumps(messages, ensure_ascii=False))
             return reply(call('invite', 'court', action='invite', diplomat=ZHANG, role='minister', text='请来面议'),
                          call('end', 'end_turn', summary='会谈结束后办完本期国事。'))
 
         def su(messages, tools):
-            self.assertEqual(tools, ['audience_reply'])
-            return reply(call('answer', 'audience_reply', text='愿同首辅核对账册'))
+            if tools == ['audience_reply']:
+                return reply(call('answer', 'audience_reply', text='愿同首辅核对账册'))
+            return reply(call('end', 'end_turn'))
 
         def zhang(messages, tools):
             if tools == ['decide_invitation']:
@@ -384,7 +430,11 @@ class TestDiplomats(TestCase):
         results = host.cycle()
         self.assertTrue(any(r['actor'] == ZHOU and r['code'] == 'unanswered_audience' for r in results))
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
-        self.assertEqual(trace, ['private-meeting', 'refused', 'regular-slot'])
+        denied = next(r for r in results if r['action'] == 'court' and not r['ok'])
+        self.assertIn('开局首回合', denied['message'])
+        self.assertEqual(trace, ['private-meeting', 'regular-slot'])
+        host.cycle()
+        self.assertEqual(trace, ['private-meeting', 'regular-slot', 'refused', 'regular-slot'])
         self.assertEqual(host.clients[ZHOU].requests, [0])
         self.assertNotIn('密议方案仅在本次留存', json.dumps(host.player(ZHOU).query('news'), ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['history'][-1]['action'], 'decline_invitation')
@@ -490,20 +540,26 @@ class TestDiplomats(TestCase):
         trace = []
 
         def minister(*_):
-            return reply(call('ask', 'ask_monarch', reason='制定开局国策'),
-                         call('end', 'end_turn', summary='已经完成本期需要的国事。'))
+            orders = [call('ask', 'ask_monarch', reason='制定国策')]
+            if host.clock() == 1:
+                orders.append(call('second', 'court', action='invite', diplomat=ZHANG, text='再请一位'))
+            return reply(*orders, call('end', 'end_turn', summary='已经完成本期需要的国事。'))
 
         def monarch(messages, tools):
             if tools == ['audience_reply']:
                 trace.append('monarch-audience')
                 return reply(call('reply', 'audience_reply', text='按所陈方案制定国策。', done=True))
             self.assertIn('court', tools)
+            if host.clock() == 0:
+                return reply(call('policy', 'plan', **POLICY))
             return reply(call('letter', 'court', action='letter', diplomat=SU, text='欢迎随时来谈'),
                          call('gift', 'court', action='gift', diplomat=SU, amount=10),
                          call('summon', 'court', action='invite', diplomat=SU, text='请苏秦面谈'),
                          call('policy', 'plan', **POLICY))
 
         def su(messages, tools):
+            if host.clock() == 0:
+                return reply(call('end', 'end_turn'))
             if tools == ['decide_invitation']:
                 self.assertEqual(json.loads(messages[-1]['content'])['role'], '君主')
                 self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
@@ -516,12 +572,51 @@ class TestDiplomats(TestCase):
 
         host = self.start(config(ministers=True), {'zhou': minister, 'king': monarch, 'su': su,
                             'zhang': lambda *_: reply(call('end', 'end_turn'))})
+        self.assertEqual(host.player(ZHOU).query('diplomat_status')['invitations_remaining'], 0)
         host.cycle()
+        self.assertEqual(host.player(ZHOU).query('diplomat_status')['invitations_remaining'], 1)
+        results = host.cycle()
+        denied = next(row for row in results if row['actor'] == ZHOU and row['action'] == 'court')
+        self.assertFalse(denied['ok'])
+        self.assertIn('君主与首辅共用', denied['message'])
         self.assertEqual(trace, ['accepted', 'su-audience', 'monarch-audience'])
-        self.assertEqual(host.clients[ZHOU].requests, [0])
+        self.assertEqual(host.clients[ZHOU].requests, [0, 1])
         person = host.diplomat_call('read', SU)
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('letter', ZHOU), ('gift', ZHOU)])
+
+    def test_declined_summons_consumes_the_quota_and_reloads_at_the_next_boundary(self):
+        cfg = config()
+
+        def court(*_):
+            return reply(call('plan', 'plan', text='维持周王室国策。'),
+                         call('end', 'end_turn', summary='本回合已结束国事。'))
+
+        def visitor(messages, tools):
+            if tools == ['decide_invitation']:
+                return reply(call('decline', 'decide_invitation', accept=False))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': court, 'su': visitor, 'zhang': visitor})
+        host.cycle()
+        palace = host.player(ZHOU)
+        invitation = {'action': 'invite', 'diplomat': SU}
+        self.assertFalse(palace.submit('court', {**invitation, 'text': '字' * 4001})['ok'])
+        self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 1)
+        self.assertEqual(palace.submit('court', invitation)['data']['meeting'], 'declined')
+        self.assertEqual(host.diplomat_call('read', SU)['last_period'], 0)
+        self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 0)
+        self.assertFalse(palace.submit('court', {**invitation, 'diplomat': ZHANG})['ok'])
+
+        host.cycle()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            loaded = GameHost.load(path, cfg)
+            self.assertEqual(loaded.to_save()['modules']['native:diplomats']['invited_at'], {ZHOU: 1})
+            palace = loaded.player(ZHOU)
+            self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 1)
+            self.assertEqual(palace.submit('court', {**invitation, 'diplomat': ZHANG})['data']['meeting'], 'declined')
 
     def test_legacy_diplomats_get_the_full_guide_once_including_after_resume(self):
         cfg = config()

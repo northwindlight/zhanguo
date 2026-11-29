@@ -10,8 +10,10 @@ import inspect
 import json
 import os
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import tempfile
 import threading
+from time import monotonic
 import uuid
 import hashlib
 from .player import wire
@@ -413,7 +415,8 @@ class Session:
         their effects only become visible after the turn is resolved."""
         pass
 
-    def cycle(self,*,on_result=None,emit=None,head=None,on_call=None,on_stream=None,on_batch=None,on_human=None,on_model=None):
+    def cycle(self,*,on_result=None,emit=None,head=None,on_call=None,on_stream=None,on_batch=None,
+              on_human=None,on_model=None,on_actor_done=None,on_action_progress=None):
         if self.victory_event is not None:raise ValueError('Game has ended with a victory event')
         self.scheduled();receipts=[];self._boundary=False
         self._callbacks=on_result;self._emit=emit;self._model_observer=on_model
@@ -421,13 +424,16 @@ class Session:
             if self._human_parallel(on_human,on_batch):
                 receipts.extend(self._cycle_human_parallel(emit,head,on_call,on_stream,on_batch,on_human))
             elif self._parallel_action(on_batch,on_human):
-                receipts.extend(self._cycle_parallel(emit,head,on_call,on_stream))
+                receipts.extend(self._cycle_parallel(emit,head,on_call,on_stream,
+                    on_actor_done=on_actor_done,on_action_progress=on_action_progress))
             else:
                 for actor in self.turn_order():
+                    started=monotonic()
                     initial=self.player(actor)
                     if initial.action_state()['can_act'] and self.before_actor(initial) and on_batch:on_batch(actor,None)
                     receipts.extend(self._play_actor(actor,emit=emit,head=head,on_call=on_call,
                                                      on_batch=on_batch,on_human=on_human,on_stream=on_stream))
+                    if on_actor_done:on_actor_done(actor,monotonic()-started)
             self.before_settlement()
             self.world.resolve_turn();self.world.phase='行动'
             if self._scenario:
@@ -570,10 +576,10 @@ class Session:
         for actor in actors:groups.setdefault(find(actor),[]).append(actor)
         return list(groups.values())
 
-    def _cycle_parallel(self,emit,head,on_call,on_stream):
+    def _cycle_parallel(self,emit,head,on_call,on_stream,*,on_actor_done=None,on_action_progress=None):
         """并发等待、串行入账；可能互相干扰的国家按行动顺序成组串行。
 
-        回执按 turn_order 归并；结算仍只执行一次。"""
+        回执按 turn_order 归并；结算仍只执行一次。传入 on_actor_done 时，观战回调也按国家整段展示。"""
         from concurrent.futures import ThreadPoolExecutor
         actors=list(self.turn_order())
         if not actors:return []
@@ -586,26 +592,82 @@ class Session:
             def invoke(*args,**kwargs):
                 with lock:return fn(*args,**kwargs)
             return invoke
-        emit,head,on_call,on_stream=guard(emit),guard(head),guard(on_call),guard(on_stream)
-        results={}
+        ordered=on_action_progress is not None or on_actor_done is not None and len(groups)>1
+        queues={actor:SimpleQueue() for actor in actors} if ordered else {}
+        finished={actor:threading.Event() for actor in actors} if on_action_progress else {}
+        next_progress=0
+        worker=threading.local()
+        cancelled=threading.Event()
+
+        def enqueue(callback):
+            if callback is None:return None
+            def invoke(*args,**kwargs):
+                queues[worker.actor].put((callback,args,kwargs))
+            return invoke
+
+        dispatch=enqueue if queues else guard
+        emit,head,on_call,on_stream=map(dispatch,(emit,head,on_call,on_stream))
+        originals=self._callbacks,self._model_observer,self._emit
+        if queues:self._callbacks,self._model_observer,self._emit=map(enqueue,originals)
+
         def run(group):
             out={}
             for actor in group:
-                # 行动开始前工作（自动军令推进等）会直接改世界，必须与会话锁
-                # 保护的写入互斥，不能让两个并行组同时推进。
+                if cancelled.is_set():break
+                worker.actor=actor
+                started=monotonic()
+                # 自动军令等行动开始工作仍与各国动作串行入账。
                 with self.lock:
                     initial=self.player(actor)
                     if initial.action_state()['can_act']:self.before_actor(initial)
                 out[actor]=self._play_actor(actor,emit=emit,head=head,
-                    on_call=on_call,on_batch=None,on_human=None,
-                    **({'on_stream':on_stream} if on_stream else {}))
+                    on_call=on_call,on_batch=None,on_human=None,on_stream=on_stream)
+                elapsed=monotonic()-started
+                if finished:finished[actor].set()
+                if queues:queues[actor].put((None,(elapsed,),{}))
+                elif on_actor_done:on_actor_done(actor,elapsed)
             return out
-        if len(groups)==1 and len(groups[0])>1:
-            # 全体互相干扰：按行动顺序在主线程跑完，避免无谓线程切换。
-            results.update(run(groups[0]))
-        else:
-            with ThreadPoolExecutor(max_workers=min(len(groups),self._worker_limit())) as pool:
-                for output in pool.map(run,groups):results.update(output)
+
+        def wake_on_failure(future,group):
+            if future.cancelled() or future.exception() is not None:
+                for actor in group:queues[actor].put((None,(),{}))
+
+        def refresh_progress():
+            nonlocal next_progress
+            now=monotonic()
+            if on_action_progress and now>=next_progress:
+                next_progress=now+.4
+                on_action_progress(sum(not event.is_set() for event in finished.values()))
+
+        results={}
+        try:
+            if not queues and len(groups)==1 and len(actors)>1:
+                results.update(run(groups[0]))
+            else:
+                refresh_progress()
+                with ThreadPoolExecutor(max_workers=min(len(groups),self._worker_limit())) as pool:
+                    futures=[pool.submit(run,group) for group in groups]
+                    try:
+                        if queues:
+                            for group,future in zip(groups,futures):
+                                future.add_done_callback(lambda done,group=group:wake_on_failure(done,group))
+                            # 工作线程只排队，不在持有世界锁时等待观战终端。
+                            for actor in actors:
+                                while True:
+                                    refresh_progress()
+                                    try:callback,args,kwargs=queues[actor].get(timeout=.4)
+                                    except Empty:continue
+                                    if callback is None:
+                                        if args and on_actor_done:on_actor_done(actor,*args)
+                                        break
+                                    callback(*args,**kwargs)
+                        for future in futures:results.update(future.result())
+                        if on_action_progress:on_action_progress(0)
+                    finally:
+                        cancelled.set()
+                        for future in futures:future.cancel()
+        finally:
+            self._callbacks,self._model_observer,self._emit=originals
         receipts=[]
         for actor in actors:receipts.extend(results.get(actor,()))
         return receipts

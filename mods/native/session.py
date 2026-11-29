@@ -227,7 +227,7 @@ class NativeSession(NativeObserver,GridSession):
                     # Publish them before callbacks; combat/withdrawal events
                     # still drain through the ordinary settlement stages.
                     for event in self.world.military.drain_events():
-                        event['details']={**event.get('details',{}),'phase':'action'}
+                        event['details']={**event.get('details',{}),'phase':'action','action_actor':player.actor}
                         self.world.intelligence.emit(**event)
             record_action=getattr(self.clients.get(player.actor),'record_action',None)
             if game_action and receipt is not None and record_action:

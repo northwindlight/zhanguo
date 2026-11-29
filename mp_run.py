@@ -58,13 +58,15 @@ def make_world(cfg,force_new,save_path):
 
 
 class Observer:
-    def __init__(self,host,journal_path,*,resume=False):
+    def __init__(self,host,journal_path,*,resume=False,ordered_turns=False):
         required=('add','records','announce','send','board')
         describe=getattr(host,'management',None)
         available=describe() if callable(describe) else tuple(name for name in required if callable(getattr(host,name,None)))
         missing=[name for name in required if name not in available]
         if missing:raise ValueError('当前发行版不支持终端管理接口：'+', '.join(missing))
         self.host,self.path=host,Path(journal_path)
+        self.ordered_turns=ordered_turns
+        self.parallel_panel=None
         self.ui=host.ui
         records=host.records()
         self.event=max([0,*[row['id'] for row in records['events']]]) if resume else 0
@@ -90,29 +92,84 @@ class Observer:
         name=self.host.roster[actor]['name']
         role=self.role_marker(actor)
         return f'{role} {name}' if role else name
+    def parallel_progress(self,remaining):
+        if CONSOLE is None or not CONSOLE.panel_on:return
+        models={}
+        clients=[]
+        for actor,client in self.host.clients.items():
+            if actor not in self.host.roster:continue
+            model=getattr(client,'cfg',{}).get('model') or '规则 AI'
+            monarch=getattr(client,'monarch',None)
+            if monarch is not None:
+                model=f'首辅 {model} / 君主 {monarch.cfg["model"]}'
+                clients.append(monarch)
+            clients.append(client)
+            models.setdefault(model,[]).append(self.host.roster[actor]['name'])
+        clients.extend(getattr(self.host,'diplomat_clients',{}).values())
+        hit=miss=output=0
+        for client in clients:
+            usage=getattr(getattr(client,'state',None),'usage',{}).copy()
+            hit+=usage.get('hit',0)
+            miss+=usage.get('miss',0)
+            output+=usage.get('out_tokens',0)
+        inputs=hit+miss
+        rate=f'{hit/inputs:.1%}' if inputs else '—'
+        heading=(f'未完成 {remaining} 国 · 全局缓存命中率 {rate} · 输入 {inputs:,} tokens · 输出 {output:,} tokens\n'
+                 +' · '.join(f'{"、".join(names)} {model}' for model,names in models.items()))
+        if heading!=self.parallel_panel:
+            CONSOLE.set_panel(head=heading)
+            self.parallel_panel=heading
+
     def show_model_context(self,actor,info,*,journal=True):
         protocol=MODEL_PROTOCOLS.get(info['protocol'],info['protocol'])
         label=self.actor_label(actor)
         identity=self.ui.text('console.model_identity',actor=label,model=info['model'] or 'LLM',protocol=protocol)
         heading=identity+'\n'+info['text'].replace('🧠 '+actor+' ','🧠 '+label+' ',1)
-        if journal:panel_note(self.path,heading,head=True)
+        if self.ordered_turns:
+            if journal:to_journal(self.path,heading)
+        elif journal:panel_note(self.path,heading,head=True)
         elif CONSOLE is not None and CONSOLE.panel_on:CONSOLE.set_panel(head=heading)
+    def audience_event(self,actor,fields):
+        stage=fields['stage']
+        panel=not self.ordered_turns and CONSOLE is not None and CONSOLE.panel_on
+        if stage=='close':
+            if panel:
+                CONSOLE.clear_panel()
+                context=self.model_contexts.get(actor)
+                if context is not None:self.show_model_context(actor,context,journal=False)
+            return
+        heading=f'【密谈】{fields["court"]}与{fields["visitor"]} · 第 {fields["period"]} 国事回合'
+        speaker=fields['speaker']
+        if stage=='consent':
+            status=f'等待 {speaker} 答复召见'
+        else:
+            heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
+            if stage=='spoken':
+                echo_line(f'{heading} · {speaker}发言\n{fields["text"]}')
+                return
+            status=f'{speaker}正在发言，等待模型答复'
+        if panel:
+            CONSOLE.clear_panel()
+            CONSOLE.set_panel(head=heading,note=status)
+        else:
+            echo_line(f'{heading} · {status}')
     def model_event(self,actor,event,fields):
         if event=='context':
             self.actor_start(actor)
             if fields['role']=='monarch':
                 if self.pending.get(actor):self.flush(actor)
                 self.consultations[actor]=self.model_contexts.get(actor)
-                if CONSOLE is not None:CONSOLE.clear_panel()
+                if not self.ordered_turns and CONSOLE is not None:CONSOLE.clear_panel()
             self.model_contexts[actor]=fields
             self.show_model_context(actor,fields)
         elif event=='resume' and actor in self.consultations:
             context=self.consultations.pop(actor)
             if context is not None:
                 self.model_contexts[actor]=context
-                if CONSOLE is not None:CONSOLE.clear_panel()
+                if not self.ordered_turns and CONSOLE is not None:CONSOLE.clear_panel()
                 self.show_model_context(actor,context,journal=False)
         elif event=='request':
+            if self.ordered_turns:return
             role=self.model_contexts[actor]['role']
             key='console.model_deliberating' if role=='monarch' else 'console.model_waiting'
             text=self.ui.text(key,actor=self.actor_label(actor),**fields)
@@ -121,6 +178,7 @@ class Observer:
         elif event=='text':self.model_output(fields['text'])
         elif event=='receipt':self.result(actor,fields['action'],fields['arguments'],fields['receipt'])
         elif event=='batch':self.on_call(actor,fields['step'],fields['receipts'])
+        elif event=='audience':self.audience_event(actor,fields)
 
     def snapshot(self):
         method=getattr(self.host,'observer_snapshot',None)
@@ -161,32 +219,36 @@ class Observer:
             return
         if text.startswith('⏳') and '正在等待模型' in text:
             # 每次模型往返一行，纯进度噪声：只进状态面板，不进日志。
+            if self.ordered_turns:return
             if CONSOLE is not None and CONSOLE.panel_on:CONSOLE.set_panel(note=text)
             else:echo_line(text)
             return
-        if text.startswith(('⚠','🧠','⏳')):panel_note(self.path,text)
+        if text.startswith(('⚠','🧠','⏳')):self.notice(text)
         else:self.line(text)
     def actor_start(self,actor):
         key=(self.host.clock(),actor)
         if key==self.current_actor:return
         self.current_actor=key;self.started_at=time.monotonic()
         clear=getattr(CONSOLE,'clear_panel',None)
-        if callable(clear):clear()
+        if callable(clear) and not self.ordered_turns:clear()
         self.line('\n'+self.ui.text('console.actor_start',actor=self.names().get(actor,actor),period=self.host.clock()))
-    def actor_finish(self,actor):
+    def actor_finish(self,actor,seconds=None):
         if not self.current_actor or self.current_actor[1]!=actor:return
-        self.line(self.ui.text('console.actor_finish',actor=self.names().get(actor,actor),seconds=time.monotonic()-self.started_at))
+        if seconds is None:seconds=time.monotonic()-self.started_at
+        self.line(self.ui.text('console.actor_finish',actor=self.names().get(actor,actor),seconds=seconds))
         self.current_actor=None
     def context_head(self,text):
         for actor,name in self.names().items():
             if text.startswith('🧠 '+actor+' '):self.actor_start(actor)
             text=text.replace('🧠 '+actor+' ','🧠 '+name+' ',1)
-        panel_note(self.path,text,head=True)
+        self.notice(text,head=True)
     def line(self,text):
         # 规则全量、行情全量这类长回执在日志里只留开头，完整内容仍在回执与审计里。
         clipped=text if len(text)<=2000 else text[:2000]+f'\n…（回执共 {len(text)} 字，已截断）'
         to_journal(self.path,clipped);echo_line(text)
-    def notice(self,text,head=False):panel_note(self.path,text,head)
+    def notice(self,text,head=False):
+        if self.ordered_turns:self.line(text)
+        else:panel_note(self.path,text,head)
     def result(self,actor,action,arguments,receipt):
         deferred=receipt.get('automatic') in ('production_queue','auto_trades','diplomacy_finish')
         if deferred:
@@ -194,7 +256,7 @@ class Observer:
             if self.settlement_period!=period:
                 self.settlement_period=period
                 clear=getattr(CONSOLE,'clear_panel',None)
-                if callable(clear):clear()
+                if callable(clear) and not self.ordered_turns:clear()
                 self.line(self.ui.text('console.settlement_start',period=period))
         else:self.actor_start(actor)
         role=self.role_marker(actor,receipt.get('period'))
@@ -202,9 +264,8 @@ class Observer:
         automatic_march=receipt.get('automatic')=='march_orders'
         if self.host.clients[actor].kind=='rule' or automatic_march:
             self.flush(actor)
-            self.action_events()
-            if automatic_march:return
-            if deferred:return
+            self.action_events(actor if self.ordered_turns else None)
+            if automatic_march or deferred or self.ordered_turns:return
             if action=='end_turn' and receipt['ok']:self.actor_finish(actor)
             try:
                 if not self.host.player(actor).action_state().get('can_act'):self.actor_finish(actor)
@@ -231,21 +292,28 @@ class Observer:
     def on_call(self,actor,step,receipts):
         self.actor_start(actor)
         self.line(self.ui.text('console.call',actor=self.actor_label(actor),count=step+1));self.flush(actor)
-        self.action_events()
+        self.action_events(actor if self.ordered_turns else None)
         if not _commands(self.host,self):self.stop_requested=True
+        if self.ordered_turns:return
         if any(r.get('action')=='end_turn' and r.get('ok') for r in receipts):self.actor_finish(actor)
         else:
             # Control can end without an explicit end_turn, e.g. a council transition.
             try:
                 if not self.host.player(actor).action_state().get('can_act'):self.actor_finish(actor)
             except Exception:pass
-    def action_events(self):
+    def end_ordered_actor(self,actor,seconds):
+        self.flush(actor)
+        self.action_events(actor)
+        self.actor_finish(actor,seconds)
+
+    def action_events(self,actor=None):
         # Leave the general cursor untouched: an older announcement may still
         # be waiting for the boundary while a newer capture is shown now.
         for event in self.host.records()['events']:
             detail=event.get('details')
             if (event['id']>self.event and event['id'] not in self.action_events_seen
-                    and isinstance(detail,dict) and detail.get('phase')=='action'):
+                    and isinstance(detail,dict) and detail.get('phase')=='action'
+                    and (actor is None or detail.get('action_actor',detail.get('owner'))==actor)):
                 self.line(self.ui.console.event(event,self.names()))
                 self.action_events_seen.add(event['id'])
 
@@ -518,7 +586,10 @@ def run(argv=None):
         message=ui.text('console.start_failed',error=exc) if ui else f'配置 / 启动失败：{exc}'
         print(message,file=sys.stderr);return 2
     ui=host.ui
-    try:observer=Observer(host,journal_path,resume=not new)
+    ordered_turns=(getattr(host,'planning_workers',0)>1
+                   and prepared.runtime.distribution['Id'] in ('native','experimental')
+                   and not any(client.kind=='human' for client in host.clients.values()))
+    try:observer=Observer(host,journal_path,resume=not new,ordered_turns=ordered_turns)
     except (ValueError,OSError) as exc:
         print(ui.text('console.start_failed',error=exc),file=sys.stderr);return 2
     if sys.stdin.isatty():
@@ -552,8 +623,11 @@ def run(argv=None):
                 time.sleep(.1)
             if observer.stop_requested:break
             observer.show_overview()
+            observer.parallel_panel=None
             host.cycle(on_result=observer.result,emit=observer.model_output,
-                       head=observer.context_head,on_call=observer.on_call,on_model=observer.model_event)
+                       head=observer.context_head,on_call=observer.on_call,on_model=observer.model_event,
+                       **({'on_actor_done':observer.end_ordered_actor,'on_action_progress':observer.parallel_progress}
+                          if ordered_turns else {}))
             # A completed cycle is durable before any observer formatting runs.
             # Display failures must not roll back already settled world state.
             host.save(save_path)

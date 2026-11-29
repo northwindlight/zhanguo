@@ -122,7 +122,8 @@ class DiplomatSession(NativeSession):
                 for ident, cfg in self.diplomat_configs.items()}
 
     def diplomat_call(self, method, *args, **kwargs):
-        return self.runtime.object_call(self.world, CAPABILITY, method, *args, **kwargs)
+        with self.lock:
+            return self.runtime.object_call(self.world, CAPABILITY, method, *args, **kwargs)
 
     def start(self):
         require_nations(self.cfg)
@@ -156,9 +157,6 @@ class DiplomatSession(NativeSession):
                 library_enabled=office.get('library_enabled', False))
         except (TypeError, ValueError, KeyError) as exc:
             raise SaveFormatError('纵横家模型状态无效') from exc
-
-    def _parallel_action(self, on_batch, on_human):
-        return not self.diplomat_configs and super()._parallel_action(on_batch, on_human)
 
     def _human_parallel(self, on_human, on_batch):
         return not self.diplomat_configs and super()._human_parallel(on_human, on_batch)
@@ -256,18 +254,36 @@ class DiplomatSession(NativeSession):
         host = player.actor
         client = self.diplomat_clients[ident]
         turn = DiplomatTurn(self, client, ident, host)
-        emit = self._emit if not any(c.kind == 'human' for c in self.clients.values()) else None
-        consent = verb == 'accept' or self._invite_consent(turn, data)
-        if not consent:
-            self.diplomat_call('take_audience', ident, host, consent=False)
-            return {**receipt, 'data': {**data, 'meeting': 'declined'},
-                    'message': '纵横家拒绝召见，保留本回合活动。'}
+        watching = not any(c.kind == 'human' for c in self.clients.values())
+        emit = self._emit if watching else None
+        visitor = f'{client.cfg["name"]}（纵横家）'
+        court = f'{self.roster[host]["name"]}{ROLE_NAMES[role]}'
+
+        def report(stage, *, speaking=None, **fields):
+            if watching:
+                self.report_model(host, 'audience', {
+                    'stage': stage, 'period': turn.period, 'visitor': visitor,
+                    'court': court, 'limit': AUDIENCE_LIMIT,
+                    'speaker': visitor if speaking == 'diplomat' else court, **fields,
+                })
+
+        if verb == 'invite':
+            report('consent', speaking='diplomat')
+            try:
+                consent = self._invite_consent(turn, data)
+            finally:
+                report('close')
+            if not consent:
+                self.diplomat_call('take_audience', ident, host, consent=False)
+                return {**receipt, 'data': {**data, 'meeting': 'declined'},
+                        'message': '纵横家拒绝召见，保留本回合活动。'}
+
         def meet():
             meeting = self.diplomat_call('take_audience', ident, host)
             if meeting is None:
                 return None
             try:
-                return self._audience(turn, meeting, emit=emit)
+                return self._audience(turn, meeting, report=report, emit=emit)
             finally:
                 self.diplomat_call('remember', ident, client.to_save())
 
@@ -349,7 +365,7 @@ class DiplomatSession(NativeSession):
                 note = ('已收入图书馆' if data['published'] else '馆内已有同一部书') + f'《{data["title"]}》'
             emit(f'【纵横家】{client.cfg["name"]} · {action} · {note}')
 
-    def _audience(self, turn, meeting, *, emit):
+    def _audience(self, turn, meeting, *, report, emit):
         role = meeting['role']
         national = self.clients[turn.host]
         court = national.monarch if role == 'monarch' and hasattr(national, 'monarch') else national
@@ -370,9 +386,12 @@ class DiplomatSession(NativeSession):
         interrupted = False
         try:
             for round_number in range(1, AUDIENCE_LIMIT + 1):
+                report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, visitor_context, transcript,
                                  round_number=round_number, court=False)
                 transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
+                report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
+                report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
                                round_number=round_number, court=True, closing=visiting['done'])
                 statement = {'speaker': role, 'text': answer['text']}
@@ -385,10 +404,13 @@ class DiplomatSession(NativeSession):
                         statement['payment'] = {'ok': True, 'amount': payment['amount']}
                         visitor_context['wallet'] += payment['amount']
                 transcript.append(statement)
+                report('spoken', speaking=role, round=round_number, text=answer['text'])
                 if visiting['done'] or answer['done']:
                     break
-        except (EndpointError, ValueError, TypeError):
+        except (EndpointError, TimeoutError, ValueError, TypeError):
             interrupted = True
+        finally:
+            report('close')
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
         if emit:
             result = '接见中断' if interrupted else '接见结束'

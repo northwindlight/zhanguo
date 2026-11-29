@@ -52,6 +52,7 @@ class DiplomatOffice:
         self.call = call
         self.people = {}
         self.roles = {}
+        self.invited_at = {}
         self.investigations = []
         self.ranking = None
         self.library_enabled = False
@@ -85,7 +86,7 @@ class DiplomatOffice:
                                   'notices': []}
                        for cfg in configs}
         for ident, person in self.people.items():
-            self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室等待召见。', id=ident)
+            self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室，下回合起可主动召见。', id=ident)
 
     def has_library(self):
         return self.library_enabled
@@ -177,6 +178,7 @@ class DiplomatOffice:
 
     def status(self, actor):
         return {'roles': list(self.roles.get(actor, ())),
+                'invitations_remaining': int(self._period() > 0 and self.invited_at.get(actor) != self._period()),
                 'contacts': [{'id': ident, 'name': person['name']} for ident, person in self.people.items()],
                 'investigations': [{key: deepcopy(value) for key, value in row.items()
                                    if key != 'evidence' or row['ready'] <= self._period()}
@@ -198,13 +200,19 @@ class DiplomatOffice:
         self._nation(actor)
         person = self._person(diplomat, actor)
         if action == 'invite':
+            period = self._period()
+            if period == 0:
+                raise ValueError('开局首回合不能主动召见纵横家，下回合起可召见。')
+            if self.invited_at.get(actor) == period:
+                raise ValueError('本国本回合已主动召见过一名纵横家，君主与首辅共用此额度。')
             if person['audience'] is not None:
                 raise ValueError('已有请见待办，请先处理')
-            if person['last_period'] >= self._period():
+            if person['last_period'] >= period:
                 raise ValueError('该纵横家本回合已活动')
             data = {'role': self._role(actor, role), 'accepted': False, 'kind': 'invitation',
                     'text': text_field(text or '朝廷邀请你面谈。')}
             person['audience'] = data
+            self.invited_at[actor] = period
         elif action in ('accept', 'decline'):
             existing = person['audience']
             if not existing or existing['kind'] != 'request' or existing['accepted']:
@@ -518,13 +526,15 @@ class DiplomatOffice:
                 'investigations': self.investigations, 'ranking': self.ranking}
         if self.library_enabled:
             data['library_enabled'] = True
+        if self.invited_at:
+            data['invited_at'] = self.invited_at
         return deepcopy(data)
 
     def restore(self, data):
         self._write()
         complete = {'people', 'roles', 'investigations', 'ranking'}
-        if not isinstance(data, dict) or data.keys() not in (
-                {'people', 'roles'}, complete, complete | {'library_enabled'}):
+        if not isinstance(data, dict) or (data.keys() != {'people', 'roles'} and not
+                complete <= data.keys() <= complete | {'library_enabled', 'invited_at'}):
             raise ValueError('Invalid diplomat save')
         if 'library_enabled' in data and data['library_enabled'] is not True:
             raise ValueError('Invalid diplomat library setting')
@@ -532,10 +542,15 @@ class DiplomatOffice:
         legacy = 'investigations' not in data
         people, roles = data['people'], data['roles']
         investigations, ranking = data.get('investigations', []), data.get('ranking')
+        invited_at = data.get('invited_at', {})
         if not isinstance(investigations, list) or ranking is not None and not isinstance(ranking, list):
             raise ValueError('Invalid diplomat investigations or ranking')
         if not isinstance(people, dict) or not isinstance(roles, dict):
             raise ValueError('Invalid diplomat records')
+        if not isinstance(invited_at, dict) or any(
+                actor not in roles or type(period) is not int or not 0 <= period <= self._period()
+                for actor, period in invited_at.items()):
+            raise ValueError('Invalid diplomat invitation periods')
         for ident, row in people.items():
             if not isinstance(ident, str) or not ident.startswith('diplomat:') or not isinstance(row, dict):
                 raise ValueError('Invalid diplomat identity')
@@ -634,6 +649,7 @@ class DiplomatOffice:
             if not isinstance(values, list) or values not in ([], ['monarch'], ['minister', 'monarch']):
                 raise ValueError('Invalid court delegation')
         self.people, self.roles = people, roles
+        self.invited_at = invited_at
         self.investigations, self.ranking = investigations, ranking
         self.library_enabled = data.get('library_enabled', False)
 
@@ -681,9 +697,10 @@ class DiplomatMod(GameMod):
 
     def rule_sections(self, world=None):
         return (RuleSection('纵横家往来',
-            'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、待办和本国调查。'
+            'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
             'court 可赠金、寄信、处理请见。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
-            '次回合得资金来源和真实书信。接见在国事期间进行。首辅结束回合前先处理请见首辅的待办。',
+            '次回合得资金来源和真实书信。接见在国事期间进行。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
+            '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。首辅结束回合前先处理请见首辅的待办。',
             keywords=('纵横家','court','spy','接见'), system=True),)
 
     def player_api(self, world):

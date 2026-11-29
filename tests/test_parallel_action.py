@@ -113,6 +113,49 @@ class TestParallelActionPeriod(unittest.TestCase):
         self.assertEqual(recorder.done[0],order[1])   # 短延迟的先完成
         self.assertEqual(recorder.done[-1],order[0])  # 长延迟的后完成
 
+    def test_ordered_output_keeps_later_countries_buffered_during_parallel_action(self):
+        h, _ = self.host_llm(workers=3)
+        h.session.action_conflicts = lambda _: ()
+        order = list(h.turn_order())
+        visible = []
+        progress = []
+        foreground_started = threading.Event()
+        background_done = threading.Event()
+
+        def display(actor, label):
+            self.assertIs(threading.current_thread(), threading.main_thread())
+            visible.append((actor, label))
+            if (actor, label) == (order[0], 'start'):
+                foreground_started.set()
+
+        def play(player, *, emit, head, on_call, **_):
+            actor = player.actor
+            emit(actor, 'start')
+            self.assertTrue(foreground_started.wait(timeout=5))
+            if actor == order[0]:
+                self.assertTrue(background_done.wait(timeout=5))
+            player.report_model('example', note='model event')
+            player.call_api('native:government', 'plan', {'text': '并发回合测试'})
+            receipt = player.submit('end_turn', {'summary': '已完成并发回合'})
+            on_call(0, [receipt])
+            if actor == order[1]:
+                self.assertEqual(visible, [(order[0], 'start')])
+                background_done.set()
+            return [receipt]
+
+        for client in h.clients.values():
+            client.play = play
+        results = h.cycle(emit=display,
+                          on_model=lambda actor, *_: display(actor, 'model'),
+                          on_result=lambda actor, action, *_: display(actor, action),
+                          on_call=lambda actor, *_: display(actor, 'call'),
+                          on_actor_done=lambda actor, _: display(actor, 'done'),
+                          on_action_progress=progress.append)
+        self.assertEqual(visible, [(actor, label) for actor in order
+                                   for label in ('start', 'model', 'plan', 'end_turn', 'call', 'done')])
+        self.assertEqual([row['actor'] for row in results], order)
+        self.assertEqual((progress[0], progress[-1]), (len(order), 0))
+
     def test_presentation_backpressure_falls_back_to_serial(self):
         h,recorder=self.host(workers=2)
         batches=[]
