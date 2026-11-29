@@ -1,10 +1,12 @@
 """Opt-in monarch/minister turns over the real session and mock endpoints."""
+import json
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from clients import context as ctx
 from clients.llm import assert_paired
 from clients.provider import EndpointError
 from engine.config import ConfigError, require_ready
@@ -160,8 +162,10 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('memory_search',self.monarch.tools[0])
         brief=self.monarch.requests[0][-1]['content']
         self.assertIn('共享看板',self.monarch.requests[0][0]['content'])
-        self.assertIn('"quantity":5',brief)
-        self.assertIn('当前国策',brief)
+        self.assertNotIn('"quantity":5',brief)
+        self.assertIn('【国策规划】',brief)
+        log_reply=next(message['content'] for message in self.monarch.requests[1] if message.get('tool_call_id')=='log')
+        self.assertIn('数量：5',log_reply)
         for secret in ('外国私有国策','首辅的私有正文','首辅的私有思考'):
             self.assertNotIn(secret,str(self.monarch.requests))
         for secret in ('君主的私有正文','君主的私有思考'):
@@ -170,6 +174,40 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual([row['model'] for row in host.audit if row['actor']==QIN and row['action']=='plan'],['monarch-b'])
         for state in (client.state,client.monarch.state):
             assert_paired(state.replay[-1]['messages'])
+
+    def test_resume_cleans_embedded_logs_without_losing_replay_or_pagination(self):
+        options=cfg();options['ctx_window']=600000
+        host=GameHost.new(options)
+        client=host.clients[QIN]
+        receipt={'actor':QIN,'period':0,'ok':True,'message':'回执正文'+'木'*2000}
+        for _ in range(60):client.record_action('economy',{'action':'buy','resource':'wood'},receipt,None)
+        rows=[json.dumps(row,ensure_ascii=False,separators=(',',':')) for row in client.action_log]
+        heads=('Actions and receipts from the term: 60 latest shown out of 60. Use control_history to page through the entire term.',
+               '【本国行动日志】共 60 条，以下附最近 60 条。用 action_log 分页查阅全部。')
+        for state, heading in zip((client.state,client.monarch.state),heads):
+            content='\n'.join(['保留原看板',heading,*rows,'保留后续消息'])
+            state.replay.append({'turn':0,'messages':[{'role':'user','content':content},
+                                                     {'role':'assistant','content':'保留回答'}]})
+
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'session.json';host.save(path);host=GameHost.load(path,options)
+        client=host.clients[QIN]
+        self.assertGreater(client.monarch.state.replay[0]['_tokens'],100000)
+        self.minister.responses=[reply(call('ask','ask_monarch',reason='开局定调')),
+                                 reply(call('end','end_turn',summary='按新国策完成行动'))]
+        self.monarch.responses=[reply(call('audit','action_log',after=59,limit=1)),reply(call('policy','plan',**POLICY))]
+        host.cycle()
+        self.assertEqual(client.action_log[59]['receipt'],receipt)
+        for state in (client.state,client.monarch.state):
+            replay=state.replay[0]
+            self.assertEqual(replay['messages'][0]['content'],'保留原看板\n保留后续消息')
+            self.assertEqual(replay['messages'][1]['content'],'保留回答')
+            self.assertEqual(replay['_tokens'],ctx.messages_tokens(replay['messages']))
+        initial_request=self.monarch.requests[0]
+        self.assertLess(ctx.est_tokens(initial_request[-1]['content']),15000)
+        self.assertIn('action_log(after=20)',initial_request[-1]['content'])
+        self.assertNotIn('回执正文',str(initial_request))
+        self.assertIn('回执正文',str(self.monarch.requests[1]))
 
     def test_twenty_rounds_quota_and_gate_survive_save_and_reload(self):
         options=cfg();host=GameHost.new(options)
@@ -203,7 +241,9 @@ class TestOrchestration(unittest.TestCase):
             self.monarch.responses=[reply(call('p','plan',**POLICY))]
             host.cycle()
             self.assertEqual(host.player(QIN).query('government')['plan']['valid_until'],19)
-            self.assertIn('"valid_until": 9',self.monarch.requests[-1][-1]['content'])
+            brief=self.monarch.requests[-1][-1]['content']
+            self.assertIn('【国策规划】',brief)
+            self.assertEqual(brief.count(POLICY['direction']),1)
 
     def test_planner_failure_and_exhaustion_do_not_create_a_policy_or_end_turn(self):
         host=GameHost.new(cfg());player=host.player(QIN);client=host.clients[QIN]
@@ -290,8 +330,9 @@ class TestOrchestration(unittest.TestCase):
         resumed=host.cycle()
         handover=self.minister.requests[-2][-1]['content']
         self.assertIn('【首辅接手】',handover)
-        self.assertIn('【任内行动和回执】',handover)
-        self.assertIn('"quantity":5',handover)
+        self.assertIn('control_history',handover)
+        self.assertIn('第 5 回合：君主任内第 5 回合买木',handover)
+        self.assertNotIn('"quantity":5',handover)
         for private in ('只给君主重播的正文','只给君主重播的思考'):
             self.assertNotIn(private,handover)
         history=next(r['data'] for r in resumed if r['action']=='control_history')

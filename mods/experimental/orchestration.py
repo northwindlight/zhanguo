@@ -1,8 +1,8 @@
 """One LLM seat, with consultation and consent-based temporary rule."""
 from copy import deepcopy
 from dataclasses import dataclass
-import json
 import math
+import re
 
 from clients import context as ctx
 from clients.config import CONTEXT_FIELDS
@@ -16,7 +16,17 @@ HELP_LIMIT = 3
 MONARCH_STEPS = 20
 CONTROL_TURNS = 5
 LOG_PAGE = 40
+HANDOVER_SUMMARY_CHARS = 240
 POLICY_SECTIONS = ('direction','economy','diplomacy','military','intelligence')
+
+# These headings identify the action snapshots embedded in old player turns.
+LEGACY_LOG_HEADINGS = tuple(re.compile(pattern) for pattern in (
+    r'【本国行动日志】共 \d+ 条，以下附最近 (\d+) 条。用 action_log 分页查阅全部。',
+    r'【任内行动和回执】共 \d+ 条，附最近 (\d+) 条。用 control_history 分页查阅全部。',
+    r'National action log: (\d+) latest records shown out of \d+\. Use action_log to page through the complete log\.',
+    r'Actions and receipts from the term: (\d+) latest shown out of \d+\. Use control_history to page through the entire term\.',
+))
+LEGACY_LOG_ROW = re.compile(r'\{"id":\d+,"period":\d+,"action":')
 
 
 @dataclass(frozen=True)
@@ -74,26 +84,42 @@ def log_page(ui, records, after=0, limit=LOG_PAGE):
     return {'records':items,'next_after':cursor,'has_more':cursor<len(records)}
 
 
-def log_brief(client, tail, image, tool_tokens, records, heading):
-    window = ctx.make_plan(client.cfg).budget or 96000
-    used = ctx.est_tokens(tail)+tool_tokens+ctx.SAFETY_TOKENS
-    if image:used += image.get('estimated_tokens', 2048)
-    budget = max(0, min(window//2, window-used))
-    lines = []
-    for row in reversed(records):
-        line = json.dumps(row, ensure_ascii=False, separators=(',', ':'))
-        budget -= ctx.est_tokens(line)+1
-        if budget < 0:break
-        lines.append(line)
-    tail += '\n'+client.ui.text(heading,shown=len(lines),total=len(records))
-    if lines:tail += '\n'+'\n'.join(reversed(lines))
-    return tail, image
+def strip_legacy_log(text):
+    lines = text.split('\n')
+    kept = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        heading = next((match for pattern in LEGACY_LOG_HEADINGS if (match := pattern.fullmatch(line))), None)
+        if heading:
+            end = index + 1 + int(heading[1])
+            if end <= len(lines) and all(LEGACY_LOG_ROW.match(row) and row.endswith('}')
+                                         for row in lines[index+1:end]):
+                index = end
+                continue
+        kept.append(line)
+        index += 1
+    return '\n'.join(kept)
+
+
+def clean_legacy_replay(state):
+    for record in state.replay:
+        changed = False
+        for message in record['messages']:
+            content = message.get('content')
+            if message.get('role') != 'user' or not isinstance(content, str):continue
+            cleaned = strip_legacy_log(content)
+            if cleaned != content:
+                message['content'] = cleaned
+                changed = True
+        if changed:record['_tokens'] = ctx.messages_tokens(record['messages'])
 
 
 class MonarchClient(LLMClient):
     def __init__(self, cfg, state, ui, actions, publish, backend):
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='monarch')
         self.action_log = actions
+        self._legacy_replay = state is not None
         self.publish = publish
         self.term = None
 
@@ -148,6 +174,12 @@ class MonarchClient(LLMClient):
 
     def _cache_key(self,player):return player.actor+'/monarch'
 
+    def _prepare(self, player):
+        super()._prepare(player)
+        if self._legacy_replay:
+            clean_legacy_replay(self.state)
+            self._legacy_replay = False
+
     def _schemas(self, player):
         schemas = [tool for tool in player.actions(read_only=self.term is None)
                    if tool['function']['name'] not in ('plan','explain_plan','memory_search')]
@@ -164,13 +196,14 @@ class MonarchClient(LLMClient):
 
     def _tail(self, obs, batch, tool_tokens):
         tail, image = super()._tail(obs, batch, tool_tokens)
-        plan = obs['facts'].get('government', {}).get('plan')
-        policy = json.dumps(plan, ensure_ascii=False)
         if self.term:
-            tail += '\n\n'+self.ui.text('orchestration.governing_brief',plan=policy,**self.term.describe())
+            tail += '\n\n'+self.ui.text('orchestration.governing_brief',**self.term.describe())
         else:
-            tail += '\n\n'+self.ui.text('orchestration.brief',plan=policy,reason=self.reason)
-        return log_brief(self,tail,image,tool_tokens,self.action_log,'orchestration.log_head')
+            tail += '\n\n'+self.ui.text('orchestration.brief',reason=self.reason)
+        total = len(self.action_log)
+        if total:
+            tail += '\n'+self.ui.text('orchestration.log_hint',total=total,after=max(0,total-LOG_PAGE))
+        return tail, image
 
     def _policy_text(self, arguments):
         required = {*POLICY_SECTIONS,'gdp_growth_pct'}
@@ -231,6 +264,7 @@ class OrchestratedClient(LLMClient):
                 raise SaveFormatError('Invalid orchestration client state')
         state = LLMState.from_save(restored['minister']) if restored is not None else None
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='minister')
+        self._legacy_replay = restored is not None
         self.record_coordination = record_coordination
         self.persist_requests = persist_requests
         self.requests = deepcopy(restored['requests']) if restored is not None else []
@@ -286,6 +320,12 @@ class OrchestratedClient(LLMClient):
 
     def _continue_prompt(self):return self.ui.text('orchestration.minister_continue')
 
+    def _prepare(self, player):
+        super()._prepare(player)
+        if self._legacy_replay:
+            clean_legacy_replay(self.state)
+            self._legacy_replay = False
+
     def _exchange(self, player, assistant, replies):
         # Consent requires a subsequent model response after the offer receipt.
         if self._pending_control:self._control_offer_seen = True
@@ -305,7 +345,17 @@ class OrchestratedClient(LLMClient):
         tail += '\n\n'+self._budget_text(self._budget(obs['period']))
         if self._handover and obs['period']==self._handover.end+1:
             tail += '\n\n'+self.ui.text('orchestration.handover_brief',**self._handover.describe())
-            return log_brief(self,tail,image,tool_tokens,self._handover_actions(),'orchestration.handover_log')
+            summaries = {}
+            for row in self._handover_actions():
+                receipt = row['receipt']
+                if row['action']!='end_turn' or not receipt.get('ok'):continue
+                summary = (receipt.get('data') or {}).get('text')
+                if not isinstance(summary, str) or not summary.strip():continue
+                summary = ' '.join(summary.split())
+                if len(summary)>HANDOVER_SUMMARY_CHARS:summary = summary[:HANDOVER_SUMMARY_CHARS]+'…'
+                summaries[row['period']] = summary
+            for period, summary in sorted(summaries.items()):
+                tail += '\n'+self.ui.text('orchestration.handover_summary',period=period,summary=summary)
         return tail,image
 
     def _handover_actions(self):return [row for row in self.action_log if self._handover.covers(row['period'])]
