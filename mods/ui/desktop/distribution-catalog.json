@@ -45,6 +45,20 @@
             "experimental"
           ],
           "enabled": false
+        },
+        "diplomats": {
+          "name": "纵横家",
+          "short_name": "纵横家",
+          "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
+          "version": "1.0.0",
+          "clients": [
+            "llm"
+          ],
+          "editions": [
+            "native",
+            "experimental"
+          ],
+          "enabled": false
         }
       },
       "rule_versions": [
@@ -160,6 +174,20 @@
           "name": "君主与首辅",
           "short_name": "君臣编排",
           "description": "为模型国家指定独立君主。首辅负责日常行动，君主颁布国策，经首辅同意可直接执政五回合。",
+          "version": "1.0.0",
+          "clients": [
+            "llm"
+          ],
+          "editions": [
+            "native",
+            "experimental"
+          ],
+          "enabled": false
+        },
+        "diplomats": {
+          "name": "纵横家",
+          "short_name": "纵横家",
+          "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
           "version": "1.0.0",
           "clients": [
             "llm"

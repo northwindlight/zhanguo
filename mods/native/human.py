@@ -20,7 +20,7 @@ LABELS = {
     'accept_peace':'接受议和','reject_peace':'拒绝议和','propose_vassalage':'提出附庸','release_vassal':'释放附庸',
     'independence_war':'独立战争','submit_vassalage':'称臣','vote':'投票',
     'bloc_found':'创建联盟','bloc_join':'申请入盟','bloc_leave':'退出联盟','bloc_dissolve':'解散联盟',
-    'bloc_transfer':'移交盟主','bloc_rename':'联盟改名','end_turn':'结束回合',
+    'bloc_transfer':'移交盟主','bloc_rename':'联盟改名','court':'纵横家往来','end_turn':'结束回合',
 }
 GROUPS = {action: group for group, _, actions in COMMANDS for action in actions}
 
@@ -54,7 +54,10 @@ class HumanAPI:
             raise ValueError('此真人操作不可用')
         if not isinstance(arguments, dict):raise ValueError('操作参数须为对象')
         args = deepcopy(arguments)
-        if 'action' in args:raise ValueError('不能覆盖操作种类')
+        if operation=='court':
+            if args.get('action') not in ('pay','decline_funds','gift','letter'):
+                raise ValueError('真人朝廷操作为处理资助、赠金或写信')
+        elif 'action' in args:raise ValueError('不能覆盖操作种类')
         if operation in ('move','attack','retreat'):
             # The UI keeps the original checked set; only this target's legal
             # known subset is submitted, once, to the existing batch validator.

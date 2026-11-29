@@ -145,6 +145,8 @@ class Controller:
     def model_line(self,line):
         """模型回合的上下文/思考/正文流与等待/重试活动行，实时转发给桌面。"""
         if self.human_api is not None or not isinstance(line,str):return
+        if line.startswith('【纵横家】'):
+            self.send('notice',message=line);return
         try:
             for mode,kind,prefix,middle,suffix in self._probe().values():
                 if not line.startswith(prefix):continue

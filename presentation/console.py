@@ -143,7 +143,8 @@ class ConsoleUI(ReceiptPresentation):
             body=self.text('console.gift_received',values=self.resources({payload['resource']:payload['quantity']},gold_short=False))
         else:body=payload.get('text') if isinstance(payload,dict) else payload
         if body is None:body=self.format(payload,names)
-        return self.text('console.message',period=row['sampled'],source=names.get(row['source'],row['source']),
+        source=payload['sender'] if row.get('kind')=='diplomat-letter' else names.get(row['source'],row['source'])
+        return self.text('console.message',period=row['sampled'],source=source,
             target=names.get(row['target'],row['target']),payload=body)
     def board(self,rows):
         return '\n'.join(self.text('console.board',**row) if 'land' in row

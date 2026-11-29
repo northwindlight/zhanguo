@@ -22,7 +22,10 @@ class IntelligenceAPI:
         return self.world.intelligence.submit(actor, target, 'spy')
 
     def intel(self, actor, kind=None):
-        if kind is not None and kind not in ('letter', 'gift', 'map', 'spy', 'observer-letter'):
+        kinds = ('letter', 'gift', 'map', 'spy', 'observer-letter')
+        if self.world.runtime.dlc_enabled('diplomats'):
+            kinds += ('diplomat-letter',)
+        if kind is not None and kind not in kinds:
             raise ValueError('未知情报类别')
         return tuple(m for m in self.world.intelligence.messages(actor) if kind is None or m.kind == kind)
 

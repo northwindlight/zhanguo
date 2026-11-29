@@ -74,6 +74,27 @@ public partial class Desktop
                 throw new Exception("宿主未装配君主与首辅 DLC");
             _menu.ValidateVisibleLayout();await Screenshot(stem+"-orchestration.png");
             await PointerClick(StartupControl<CheckButton>("Dlc_model_orchestration"));
+            await PointerClick(StartupControl<CheckButton>("Dlc_diplomats"));
+            await PointerClick(StartupControl<Button>("AddDiplomat"));
+            var firstDiplomat=StartupControl<LineEdit>("DiplomatName0");
+            firstDiplomat.Text="苏秦";firstDiplomat.EmitSignal(LineEdit.SignalName.TextChanged,firstDiplomat.Text);
+            await PointerClick(StartupControl<Button>("AddDiplomat"));
+            var secondDiplomat=StartupControl<LineEdit>("DiplomatName1");
+            secondDiplomat.Text="张仪";secondDiplomat.EmitSignal(LineEdit.SignalName.TextChanged,secondDiplomat.Text);
+            if(StartupControl<SpinBox>("DiplomatGold0").Value!=30)throw new Exception("纵横家默认本金显示错误");
+            StartupControl<SpinBox>("DiplomatGold1").Value=17;
+            var diplomatModel=StartupControl<OptionButton>("DiplomatProfile1");
+            diplomatModel.Select(1);diplomatModel.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
+            var diplomats=_menu.BuildConfig(out error,out string? diplomatConfig)?["diplomats"]?.AsArray();
+            if(diplomatConfig==null||diplomats?.Count!=2||diplomats[0]?["name"]?.ToString()!="苏秦"
+                ||diplomats[0]?["opencode_session"]==null||diplomats[1]?["provider"]?.ToString()!="gemini"
+                ||diplomats[0]?["start_gold"]?.GetValue<int>()!=30||diplomats[1]?["start_gold"]?.GetValue<int>()!=17)
+                throw new Exception("两名纵横家没有各自生成模型配置："+error);
+            var diplomatValidation=await DesktopSetup.Call(_runtime,new JsonObject { ["action"]="validate",["config"]=diplomatConfig });
+            if(diplomatValidation["dlc"]?["diplomats"]?["enabled"]?.GetValue<bool>()!=true)
+                throw new Exception("宿主未装配纵横家 DLC");
+            _menu.ValidateVisibleLayout();await Screenshot(stem+"-diplomats.png");
+            await PointerClick(StartupControl<CheckButton>("Dlc_diplomats"));
             foreach(var client in _menu.FindChildren("NationClient","OptionButton",true,false).Cast<OptionButton>().Where(c=>c.IsVisibleInTree()))
                 for(int i=0;i<client.ItemCount;i++)if(client.GetItemId(i)==1)throw new Exception("未注册的简易客户端仍可选");
             var layouts=new JsonArray();
@@ -135,7 +156,7 @@ public partial class Desktop
             _host!.StandardInput.WriteLine("{\"command\":\"disconnect\"}");
             await WaitFor(()=>_host.HasExited,"验收宿主未退出",30);
             File.WriteAllText(path+".json",new JsonObject {
-                ["edition_selection"]=true,["real_feature_switches"]=true,["model_preflight"]=true,["registered_clients"]=true,["model_orchestration"]=true,["dlc_selection"]=true,
+                ["edition_selection"]=true,["real_feature_switches"]=true,["model_preflight"]=true,["registered_clients"]=true,["model_orchestration"]=true,["dlc_selection"]=true,["diplomats_setup"]=true,
                 ["save_copy_upgrade"]=true,["originals_unchanged"]=true,["audit_preserved"]=true,["routes_preserved"]=true,
                 ["scripts_preserved"]=true,["resume_uses_save_rules"]=true,["actual_game_rules"]=true,["layouts"]=layouts }.ToJsonString());
             GD.Print("STARTUP_GUI_OK "+path);GetTree().Quit();

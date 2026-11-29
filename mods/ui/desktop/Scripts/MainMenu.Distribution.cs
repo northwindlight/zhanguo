@@ -70,6 +70,7 @@ public partial class MainMenu
         }
         var monarch=new OptionButton { Name="MonarchProfile",TooltipText="为选择沿用本局默认的模型国家指定君主。" };
         dlc.AddChild(monarch);_monarchPickers.Add(monarch);monarch.ItemSelected+=i=>{_monarchProfile=(int)i;_hint.Text="";RefreshEditionControls();};
+        BuildDiplomatEditor(dlc);
         var summary=new Label { Name="EditionSummary",AutowrapMode=TextServer.AutowrapMode.WordSmart,Modulate=new Color("b7c9ae") };
         summary.AddThemeFontSizeOverride("font_size",14);parent.AddChild(summary);_editionSummaries.Add(summary);
         RefreshEditionControls(false);
@@ -103,6 +104,7 @@ public partial class MainMenu
             foreach(var profile in _profiles)pick.AddItem("默认君主："+profile.Name);
             pick.Select(_monarchProfile);pick.Visible=OrchestrationEnabled;
         }
+        RefreshDiplomatEditors();
         string features=string.Join(" · ",EditionFeatures.Select(p=>p.Value!["name"]+(_featureSelection[p.Key]?" 开":" 关")));
         string dlc=string.Join(" · ",EditionDlc.Where(p=>_dlcSelection.Contains(p.Key)).Select(p=>p.Value!["name"]!.ToString()));
         foreach(var summary in _editionSummaries)
@@ -144,6 +146,7 @@ public partial class MainMenu
         var dlc=SelectedDlc();
         if(config.ContainsKey("dlc")&&!JsonNode.DeepEquals(config["dlc"],dlc)){error="附加JSON的 DLC 与上方选择不一致。";return false;}
         if(dlc.Count>0)config["dlc"]=dlc;
+        if(!ApplyDiplomats(config,ref error))return false;
         if(OrchestrationEnabled)
         {
             foreach(var nation in config["nations"]!.AsArray())

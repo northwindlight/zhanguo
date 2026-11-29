@@ -188,7 +188,7 @@ class PlayerCapture:
                 for field in ('building_instances','buildings','building_labels'):tile[field]=deepcopy(original[field])
             self.add('complete','本国建筑落成',building['label']+'竣工，下期起按规则运营',stage,position,source=f'building/{building["id"]}')
         for message in state['facts']['intel']:
-            if message['id'] not in self.message_ids and message['kind'] in ('letter','observer-letter'):
+            if message['id'] not in self.message_ids and message['kind'] in ('letter','observer-letter','diplomat-letter'):
                 source=message['source'];home=self.home()
                 origin=next(([b['x'],b['y']] for b in self.previous['scene']['buildings'] if b['owner']==source and b['kind']=='native:town-hall'),home)
                 self.add('letter','信件送达 · 投递示意',message['payload']['text'],self.previous,home,source=f'message/{message["id"]}',

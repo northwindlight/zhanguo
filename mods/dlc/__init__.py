@@ -2,6 +2,7 @@
 from engine.config import ConfigError
 
 ORCHESTRATION = 'model_orchestration'
+DIPLOMATS = 'diplomats'
 ORCHESTRATION_VERSION = '1.0.0'
 _LEGACY_ORCHESTRATION_VERSION = '1.0.0'
 CATALOG = {
@@ -10,6 +11,14 @@ CATALOG = {
         'short_name': '君臣编排',
         'description': '为模型国家指定独立君主。首辅负责日常行动，君主颁布国策，经首辅同意可直接执政五回合。',
         'version': ORCHESTRATION_VERSION,
+        'clients': ['llm'],
+        'editions': ['native', 'experimental'],
+    },
+    DIPLOMATS: {
+        'name': '纵横家',
+        'short_name': '纵横家',
+        'description': '无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。',
+        'version': '1.0.0',
         'clients': ['llm'],
         'editions': ['native', 'experimental'],
     },
@@ -43,6 +52,10 @@ def install(distribution, cfg):
     enabled = selection(cfg, distribution['Id'])
     if enabled:
         distribution['DLC'] = enabled
+    if DIPLOMATS in enabled:
+        distribution['Members'].append('../dlc/diplomats/mod.toml')
+        distribution['RequiredState'].append('diplomats')
+        distribution['Session']['Entry'] = 'mods.dlc.diplomats.session:DiplomatSession'
 
 
 def canonical_dependencies(manifest):

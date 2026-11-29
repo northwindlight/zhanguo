@@ -15,6 +15,11 @@ def tools(runtime):
     if unit is None:
         return ()
     cfg = unit.mod.declaration['Intelligence']
+    kinds = ['letter', 'gift', 'map', 'spy', 'observer-letter']
+    diplomat_mail = ''
+    if runtime.dlc_enabled('diplomats'):
+        kinds.append('diplomat-letter')
+        diplomat_mail = ' kind=diplomat-letter 单独筛选纵横家来信。'
 
     def send_letter(world, actor, target: str, text: str):
         return runtime.player_api(world, 'native:intelligence').letter(actor, target, text)
@@ -57,8 +62,8 @@ def tools(runtime):
         Action('spy', spy, owner='native:intelligence', api=('spy',), groups=('communication.spy',),
              description=f'派间谍刺探别国，费用{cfg["SpyFee"]}金，延迟{cfg["SpyDelay"]}周期在 intel 返回有日期的库存、已知地图、外交和兵种数量，不泄露军队位置与编号。'),
         Tool('intel', intel, owner='native:intelligence', api=('intel',), read_only=True, fact=True, panel=True,
-             parameters={'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': ['letter', 'gift', 'map', 'spy', 'observer-letter']}}, 'additionalProperties': False},
-             description='本国收到的信件、物资通知、共享地图、间谍情报和神秘人来信；可用 kind=letter/gift/map/spy/observer-letter 筛选，省略查全部。注意 sampled 日期，不把旧情报当当前事实。'),
+             parameters={'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': kinds}}, 'additionalProperties': False},
+             description='本国收到的信件、物资通知、共享地图、间谍情报和神秘人来信；可用 kind=letter/gift/map/spy/observer-letter 筛选，省略查全部。注意 sampled 日期，不把旧情报当当前事实。'+diplomat_mail),
         Tool('news', news, owner='native:intelligence', api=('news',), read_only=True, fact=True, panel=True,
              description='本国可见的最近10周期近讯、外交、战况和观察者公告；旧事件保存于存档旁的历史归档；player_events(cursor) 可只取游标后的新增事件。'),
         Tool('dispatches', dispatches, owner='native:intelligence', api=('dispatches',), read_only=True, fact=True, panel=True,

@@ -19,6 +19,9 @@ ACTOR=Schema({'name':Field((str,)), 'client':Field((str,)),
 def require_ready(cfg,*,runtime):
     from clients.config import require_model_fields
     require_model_fields(cfg,clients=runtime.distribution.get('ClientFactories',{}))
+    if runtime.dlc_enabled(dlc.DIPLOMATS):
+        from mods.dlc.diplomats.config import require_ready as require_diplomats
+        require_diplomats(cfg)
 
 
 def normalize(cfg,*,runtime,overrides,features=QUEUE_FEATURES):
@@ -68,4 +71,10 @@ def normalize(cfg,*,runtime,overrides,features=QUEUE_FEATURES):
     if len(humans)>1:raise ConfigError('config.nations: 当前只支持单机一位真人')
     if humans and humans[0].get('appearance')!='initial':
         raise ConfigError('config.nations: 真人须在开局登场')
-    return configure_components(cfg,entries,runtime=runtime,overrides=overrides,path='config.nations',fields=SCENARIO.fields)
+    cfg=configure_components(cfg,entries,runtime=runtime,overrides=overrides,path='config.nations',fields=SCENARIO.fields)
+    if runtime.dlc_enabled(dlc.DIPLOMATS):
+        from mods.dlc.diplomats.config import normalize as normalize_diplomats
+        return normalize_diplomats(cfg)
+    if 'diplomats' in cfg:
+        raise ConfigError('config.diplomats: 须先启用「纵横家」DLC')
+    return cfg

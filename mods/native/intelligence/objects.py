@@ -221,19 +221,7 @@ class Intelligence:
                 self._call('native:resource-exchange','exchange',d.target,{}, {d.resource:d.quantity})
                 payload={'resource':d.resource,'quantity':d.quantity}
             elif d.kind=='map':payload={'tiles':deepcopy(map_snapshot['tiles']),'sampled_order':map_snapshot['order']}
-            else:
-                stocks=self._call('native:resource-inspection','snapshot',d.target)
-                units=self._call('native:army','snapshot',d.target);counts={}
-                for u in units:counts[u.kind]=counts.get(u.kind,0)+1
-                relation=self._call('native:diplomacy','snapshot',d.target)
-                payload={'inventory':{s.id:s.amount for s in stocks},'unit_counts':counts,'tiles':self._map(d.target),
-                         'alliances':[{'id':b.id,'name':b.name,'members':list(b.members),'chief':b.chief} for b in relation.alliances],
-                         'wars':[{'id':w.id,'attackers':list(w.attackers),'defenders':list(w.defenders)} for w in relation.wars]}
-                if self._world is not None and 'economy:queries' in self._world.runtime.capabilities:
-                    balance=self._call('economy:queries','balance',d.target)
-                    payload['economy']=wire(balance.latest_turn)
-                    snap=self._call('native:buildings','snapshot')
-                    payload['buildings_total']=sum(1 for b in snap.instances if any(s.id==b.site and s.owner==d.target for s in snap.sites))
+            else:payload=self.spy_snapshot(d.target, include_reports=True)
             sampled=map_snapshot['sampled'] if d.kind=='map' else self._period()+1
             message=Message(d.id,d.target if d.kind=='spy' else d.owner,target,d.kind,sampled,payload)
             self._remember(message)
@@ -250,9 +238,28 @@ class Intelligence:
         keep=set(same[-limit:])
         self._messages=[m for m in self._messages if m.target!=message.target or m.kind!=message.kind or m.id in keep]
 
-    def _map(self, owner):
+    def spy_snapshot(self, owner, *, include_reports=False):
+        stocks=self._call('native:resource-inspection','snapshot',owner)
+        counts={}
+        for unit in self._call('native:army','snapshot',owner):
+            counts[unit.kind]=counts.get(unit.kind,0)+1
+        relation=self._call('native:diplomacy','snapshot',owner)
+        snap=self._call('native:buildings','snapshot')
+        payload={'inventory':{s.id:s.amount for s in stocks},'unit_counts':counts,'tiles':self._map(owner,snap),
+                 'alliances':[{'id':b.id,'name':b.name,'members':list(b.members),'chief':b.chief} for b in relation.alliances],
+                 'wars':[{'id':w.id,'attackers':list(w.attackers),'defenders':list(w.defenders)} for w in relation.wars]}
+        if self._world is not None and 'economy:queries' in self._world.runtime.capabilities:
+            owned={site.id for site in snap.sites if site.owner==owner}
+            payload['buildings_total']=sum(b.site in owned for b in snap.instances)
+            if include_reports:
+                balance=self._call('economy:queries','balance',owner)
+                payload['economy']=wire(balance.latest_turn)
+        return payload
+
+    def _map(self, owner, snapshot=None):
         # Maps are national surveys, not copies of the alliance's shared view.
-        snap=self._call('native:buildings','snapshot');by_site={}
+        snap=snapshot if snapshot is not None else self._call('native:buildings','snapshot')
+        by_site={}
         for b in snap.instances:by_site.setdefault(b.site,[]).append(b)
         owned=[s for s in snap.sites if s.owner==owner];positions={s.position for s in owned}
         for site in owned:
@@ -293,6 +300,23 @@ class Intelligence:
         message=Message(self._next_dispatch,'observer',owner,'observer-letter',self._period(),{'sender':'神秘人','text':text})
         self._next_dispatch+=1;self._remember(message)
         return self.emit('observer-letter', '神秘人来信：'+text, parties=(owner,))
+    def receive_diplomat_letter(self, owner, source, name, text):
+        self._write()
+        self._call('native:nation-inspection','get',owner)
+        if not self._valid_diplomat_letter(source, {'sender':name, 'text':text}):
+            raise ValueError('Invalid diplomat letter')
+        message=Message(self._next_dispatch,source,owner,'diplomat-letter',self._period(),{'sender':name,'text':text})
+        self._next_dispatch+=1;self._remember(message)
+        self.emit('diplomat-letter',f'纵横家 {name} 来信：{text}',parties=(owner,),details={'sender':source,'message':message.id})
+        return message.id
+
+    def _valid_diplomat_letter(self,source,payload):
+        from mods.dlc import DIPLOMATS
+        return (self._world is not None and self._world.runtime.dlc_enabled(DIPLOMATS)
+                and isinstance(source,str) and source.startswith('diplomat:')
+                and isinstance(payload,dict) and set(payload)=={'sender','text'}
+                and all(isinstance(value,str) and value.strip() for value in payload.values()))
+
     def messages(self, owner):return tuple(freeze(m) for m in self._messages if m.target==owner)
     def events(self, owner):return tuple(replace(e,recipients=(),details=deepcopy(e.details)) for e in self._events if owner in e.recipients and e.period>=max(0,self._period()-10))
     def pending(self, owner):return tuple(d for d in self._pending+self._transit if d.owner==owner)
@@ -372,9 +396,11 @@ class Intelligence:
             m=Message(**deepcopy(row));integer(m.id,1);integer(m.sampled)
             if m.kind=='observer-letter':
                 if m.source!='observer' or not isinstance(m.payload,dict) or m.payload.get('sender')!='神秘人' or not isinstance(m.payload.get('text'),str):raise ValueError('Invalid observer letter')
+            elif m.kind=='diplomat-letter':
+                if not self._valid_diplomat_letter(m.source,m.payload):raise ValueError('Invalid diplomat letter')
             else:self._call('native:nation-inspection','get',m.source)
             self._call('native:nation-inspection','get',m.target)
-            if m.kind not in ('letter','gift','map','spy','observer-letter') or not isinstance(m.payload,dict):raise ValueError('Invalid message payload')
+            if m.kind not in ('letter','gift','map','spy','observer-letter','diplomat-letter') or not isinstance(m.payload,dict):raise ValueError('Invalid message payload')
             messages.append(m)
         if len({m.id for m in messages})!=len(messages):raise ValueError('Duplicate message')
         events=[]

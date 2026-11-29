@@ -1,0 +1,25 @@
+[Mod]
+Id = "native:diplomats"
+Version = "1.0.0"
+Entry = "mods.dlc.diplomats.office:DiplomatMod"
+Requires = ["native:nations", "native:buildings", "native:resources", "native:intelligence"]
+
+After = ["native:nations", "native:government", "native:intelligence"]
+
+[State]
+Owns = ["diplomats"]
+
+[Capabilities]
+Provides = ["native:diplomats"]
+Needs = ["native:nation-inspection", "native:buildings", "native:gold", "native:government", "native:intelligence"]
+
+[Interfaces]
+"native:nation-inspection" = ["ids", "get"]
+"native:buildings" = ["snapshot"]
+"native:gold" = ["balance", "credit", "consume"]
+"native:government" = ["period"]
+"native:intelligence" = ["emit", "receive_diplomat_letter", "spy_snapshot"]
+
+[PlayerAPI]
+Methods = ["court", "status"]
+ReadOnly = ["status"]

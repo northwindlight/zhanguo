@@ -411,14 +411,52 @@ public partial class Desktop
                 $"{(operation=="build"?$"{(S(args["kind"])=="native:castle"?$"{data["level"]}级 · ":"")}本期末落成":"本期可征额度 "+S(data["quota"]))}\n实际材料：{Resources(data["costs"])}";
         });
     }
+    private void RenderDiplomatContacts(JsonArray contacts)
+    {
+        HumanText("联系纵横家",true);
+        var rows=contacts.OfType<JsonObject>().ToArray();
+        var recipient=new OptionButton { ClipText=true,SizeFlagsHorizontal=SizeFlags.ExpandFill };
+        foreach(var row in rows)recipient.AddItem(S(row["name"]));
+        _humanContent.AddChild(recipient);
+        var letter=new TextEdit { PlaceholderText="信件或赠金说明",CustomMinimumSize=new Vector2(0,82) };
+        _humanContent.AddChild(letter);
+        HumanButton("寄信 · 5 金起，每满 10 字加 1 金",()=>
+            SubmitHuman("court",new JsonObject {["action"]="letter",["diplomat"]=S(rows[recipient.Selected]["id"]),["text"]=letter.Text}),"intelligence",true);
+        var gold=new SpinBox { MinValue=1,MaxValue=1000000,Step=1,Value=20,Suffix="金",UpdateOnTextChanged=true,SelectAllOnFocus=true };
+        _humanContent.AddChild(gold);
+        HumanButton("赠金",()=>{
+            var target=rows[recipient.Selected];long amount=(long)gold.Value;string memo=letter.Text;
+            ConfirmHuman("赠金",$"向{S(target["name"])}送出 {amount} 金。",()=>
+                SubmitHuman("court",new JsonObject {["action"]="gift",["diplomat"]=S(target["id"]),["amount"]=amount,["text"]=memo}));
+        },"market",true);
+    }
+
     private void RenderHumanIntel()
     {
+        if(HumanFacts["diplomat_status"]?["contacts"] is JsonArray contacts&&contacts.Count>0)
+            RenderDiplomatContacts(contacts);
+        if(HumanFacts["diplomat_status"]?["visitors"] is JsonArray visitors&&visitors.Count>0)
+        {
+            HumanText("驻在本国的纵横家",true);
+            foreach(var visitor in visitors)
+            {
+                string name=S(visitor?["name"]),id=S(visitor?["id"]);
+                HumanText(name);
+                if(visitor?["funds"] is not JsonObject funds)continue;
+                long amount=funds["amount"]!.GetValue<long>();
+                HumanText($"请求 {amount} 金 · {S(funds["text"])}");
+                HumanButton($"支付 {amount} 金",()=>ConfirmHuman("资助纵横家",$"从本国国库支付 {amount} 金给{name}。",
+                    ()=>SubmitHuman("court",new JsonObject {["action"]="pay",["diplomat"]=id,["amount"]=amount})),"market",true);
+                HumanButton("拒绝资助",()=>SubmitHuman("court",new JsonObject {["action"]="decline_funds",["diplomat"]=id}),"intelligence",true);
+            }
+        }
         HumanText("已取得的报告与来信",true);
         foreach(var message in HumanFacts["intel"]!.AsArray().Reverse())
         {
             var m=message!;_readIntel.Add(I(m["id"]));string kind=S(m["kind"]);var payload=m["payload"]!;
-            HumanText($"{NationLabel(S(m["source"]))} · 第 {I(m["sampled"])+1} 期 · {kind switch { "map"=>"地图","spy"=>"间谍报告","gift"=>"赠礼",_=>"来信" }}",true);
-            if(kind is "letter" or "observer-letter")HumanText(S(payload["text"]));
+            string source=kind=="diplomat-letter"?S(payload["sender"]):NationLabel(S(m["source"]));
+            HumanText($"{source} · 第 {I(m["sampled"])+1} 期 · {kind switch { "map"=>"地图","spy"=>"间谍报告","gift"=>"赠礼","diplomat-letter"=>"纵横家来信",_=>"来信" }}",true);
+            if(kind is "letter" or "observer-letter" or "diplomat-letter")HumanText(S(payload["text"]));
             else if(kind=="gift")HumanText($"收到 {HumanLabel(S(payload["resource"]))} ×{payload["quantity"]}");
             else
             {
@@ -454,6 +492,8 @@ public partial class Desktop
         if(_humanSubmittedOperation=="demolish")return $"{(Yes(d?["completed"])?"已拆除":"已撤销施工")} {HumanLabel(S(d?["kind"]))} #{d?["id"]}\n实际返还：{Resources(d?["refunds"])}";
         if(_humanSubmittedOperation=="auto_trade")return $"{HumanLabel(S(d?["resource"]))}自动交易设置已保存；{(Yes(d?["enabled"])?"本国结束行动时按条件执行":"已暂停")}。";
         if(_humanSubmittedOperation=="borrow")return $"已借入 {Quantity(d?["principal"])} 金 · 当前应还 {Quantity(d?["due"])} 金 · 剩余 {d?["remaining"]} 回合。";
+        if(_humanSubmittedOperation=="court")return S(d?["kind"]) switch {
+            "letter"=>$"已寄信 · 支付 {d?["fee"]} 金","gift"=>$"已赠送 {d?["amount"]} 金",_=>d?["amount"]!=null?$"已资助 {d["amount"]} 金":"已处理资助请求。" };
         if(_humanSubmittedOperation=="remove_auto_trade")return "自动交易已删除。";
         if(_humanSubmittedOperation=="buy_map")return $"地图已取得：{NationLabel(S(d?["target"]))} · 第 {I(d?["sampled"])+1} 期 · {d?["tiles"]} 格 · 支付 {d?["price"]} 金";
         if(_humanSubmittedOperation is "move" or "attack" or "retreat" or "disband")return title+"："+(S(d?["message"]) is {Length:>0} text?text:"实际结果已在地图与驻军面板同步")+
