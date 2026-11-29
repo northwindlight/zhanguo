@@ -1,5 +1,6 @@
 """Shared model-facing argument normalizers for every tool/action."""
 from engine.coordinates import coordinates
+from engine.state import unit_context
 
 from mods.native.targets import nation_list, nation_reference
 
@@ -16,6 +17,13 @@ def place_ref(world, actor, value):
     if point is None:
         return value
     return f'{point[0]} {point[1]}'
+
+
+def contact_reference(world, actor, value):
+    if not world.runtime.dlc_enabled('diplomats') or not isinstance(value, str):
+        return nation_reference(world, actor, value)
+    with unit_context(None):
+        return world.runtime.object_call(world, 'native:diplomats', 'resolve_contact', value)
 
 
 DEFAULT_NORMALIZERS = {

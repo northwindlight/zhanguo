@@ -43,7 +43,11 @@ class ConsoleUI(ReceiptPresentation):
             for key,item in value.items():
                 label=self.label('field',key)
                 if label==key:label=self.label('content',key)
-                body=str(item) if key in ('text','summary','source','old','new','output','message','reason','content') and isinstance(item,str) else self.format(item,names,depth+1)
+                verbatim = key in ('text','summary','source','old','new','output','message','reason','content')
+                if isinstance(item,str) and (verbatim or key=='id' and item.startswith('diplomat:')):
+                    body=item
+                else:
+                    body=self.format(item,names,depth+1)
                 rows.append(f'{indent}{label}：'+ ('\n'+body if isinstance(item,(dict,list)) and '\n' in body else body))
             return '\n'.join(rows) or '—'
         if isinstance(value,list):

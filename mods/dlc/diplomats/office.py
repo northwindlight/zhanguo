@@ -7,6 +7,7 @@ from engine.runtime import GameMod, RuleSection, Tool
 from mods.dlc import DIPLOMAT_COURT_DESCRIPTION
 from engine.state import active_unit
 from .config import ZHOU
+from .targets import resolve_reference
 
 CAPABILITY = 'native:diplomats'
 TOWN_HALL = 'native:town-hall'
@@ -33,8 +34,12 @@ def positive_gold(amount):
     return amount
 
 
-def letter_fee(text):
-    return 5 + len(text_field(text)) // 10
+def letter_fee(text='', *, length=None):
+    if length is None:
+        length = len(text_field(text))
+    elif type(length) is not int or not 1 <= length <= TEXT_LIMIT:
+        raise ValueError(f'正文长度须为 1–{TEXT_LIMIT} 字')
+    return 5 + length // 10
 
 
 def town_centers(snapshot):
@@ -157,12 +162,25 @@ class DiplomatOffice:
             person['notices'].append({'kind': 'travel_mail', 'period': period, 'count': waiting,
                                       'text': f'你在徒步途中收到 {waiting} 封来信，现已抵达，可查阅个人信箱。'})
 
+    def _country_names(self):
+        return {actor: self.call('native:nation-inspection', 'get', actor).name for actor in self._alive()}
+
+    def resolve_diplomat(self, value):
+        return resolve_reference(value, {ident: person['name'] for ident, person in self.people.items()},
+                                 kind='纵横家', query='diplomat_status 的 contacts')
+
+    def resolve_contact(self, value):
+        contacts = {**self._country_names(), **{ident: person['name'] for ident, person in self.people.items()}}
+        return resolve_reference(value, contacts, kind='目标',
+                                 query='foreign（国家）或 diplomat_status 的 contacts（纵横家）')
+
     def _person(self, ident, host=None):
         if not isinstance(ident, str) or ident not in self.people:
             raise ValueError('请选择有效的纵横家 ID')
         person = self.people[ident]
         if host is not None and host != person['host']:
-            raise ValueError('该纵横家目前不在本国')
+            raise ValueError(f'该纵横家目前不在本国。{person["name"]}（{ident}）未列在本国访客中，'
+                             '请查 diplomat_status 的 visitors 确认当前驻留。')
         return person
 
     def _notice(self, category, person, host, message, **details):
@@ -182,22 +200,23 @@ class DiplomatOffice:
         return role
 
     def status(self, actor):
-        return {'roles': list(self.roles.get(actor, ())),
-                'invitations_remaining': int(self._period() > 0 and self.invited_at.get(actor) != self._period()),
+        return {'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
+                              'funds': deepcopy(p['funds'])}
+                             for ident, p in self.people.items() if p['host'] == actor],
                 'contacts': [{'id': ident, 'name': person['name']} for ident, person in self.people.items()],
+                'roles': list(self.roles.get(actor, ())),
+                'invitations_remaining': int(self._period() > 0 and self.invited_at.get(actor) != self._period()),
                 'investigations': [{key: deepcopy(value) for key, value in row.items()
                                    if key != 'evidence' or row['ready'] <= self._period()}
                                   for row in self.investigations if row['investigator'] == actor],
                 'ranking': None if self.ranking is None else [
                     {**row, 'ratings': [
                         vote if vote['country'] == actor else {key: value for key, value in vote.items() if key != 'reason'}
-                        for vote in row['ratings']]} for row in deepcopy(self.ranking)],
-                'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
-                              'funds': deepcopy(p['funds'])}
-                             for ident, p in self.people.items() if p['host'] == actor]}
+                        for vote in row['ratings']]} for row in deepcopy(self.ranking)]}
 
     def court(self, actor, action, diplomat, *, role='', amount=0, text=''):
         self._write()
+        diplomat = self.resolve_diplomat(diplomat)
         if action in ('gift', 'letter'):
             return self.send_from_court(actor, diplomat, action, amount, text)
         if action == 'spy':
@@ -210,8 +229,13 @@ class DiplomatOffice:
                 raise ValueError('开局首回合不能主动召见纵横家，下回合起可召见。')
             if self.invited_at.get(actor) == period:
                 raise ValueError('本国本回合已主动召见过一名纵横家，君主与首辅共用此额度。')
-            if person['audience'] is not None:
-                raise ValueError('已有请见待办，请先处理')
+            existing = person['audience']
+            if existing and existing['kind'] == 'request' and not existing['accepted']:
+                handler = '首辅' if 'minister' in self.roles[actor] else '朝廷'
+                raise ValueError(f'{person["name"]}已请求接见。请由{handler}用 court(action=accept) 同意'
+                                 '或用 court(action=decline) 拒绝。')
+            if existing:
+                raise ValueError(f'{person["name"]}已有接见安排，请查 diplomat_status 的 visitors。')
             if person['last_period'] >= period:
                 raise ValueError('该纵横家本回合已活动')
             data = {'role': self._role(actor, role), 'accepted': False, 'kind': 'invitation',
@@ -296,6 +320,17 @@ class DiplomatOffice:
         person['evidence']['letters'].append({
             'period': self._period(), **identity, 'direction': direction, 'text': text,
         })
+
+    def court_letter_quote(self, actor, target, text='', *, length=None):
+        self._nation(actor)
+        ident = self.resolve_diplomat(target)
+        if length is None:
+            length = len(text_field(text))
+        fee = letter_fee(length=length)
+        cash = self.call(GOLD, 'balance', actor)
+        return {'target': ident, 'name': self.people[ident]['name'], 'length': length, 'fee': fee,
+                'currency': GOLD, 'cash': cash, 'can_send': cash >= fee,
+                'arrival': self._period() + 1, 'send_with': 'court(action=letter)'}
 
     def send_from_court(self, actor, ident, action, amount, text):
         self._write()
@@ -382,6 +417,7 @@ class DiplomatOffice:
 
     def quote(self, ident, target):
         person = self._person(ident)
+        target = resolve_reference(target, self._country_names(), kind='国家', query='contacts')
         self._nation(target)
         routes = self.routes(person['host'])
         if target not in routes:
@@ -394,6 +430,7 @@ class DiplomatOffice:
         self._write()
         p = self._person(ident)
         quote = self.quote(ident, target)
+        target = quote['target']
         if mode == 'walk':
             if not quote['can_walk']:
                 raise ValueError('可负担车马费用，徒步用于资金不足时离境')
@@ -423,6 +460,7 @@ class DiplomatOffice:
     def write_letter(self, ident, target, text):
         self._write()
         person = self._person(ident)
+        target = self.resolve_contact(target)
         if target == ident:
             raise ValueError('不能给自己寄信')
         if target not in self.people:
@@ -755,7 +793,8 @@ class DiplomatMod(GameMod):
     def rule_sections(self, world=None):
         return (RuleSection('纵横家往来',
             'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
-            'court 可赠金、寄信、处理请见。纵横家相关书信在下一回合开始时送达。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
+            'contacts 可用于远程联系，visitors 才是本国访客。court 可用纵横家姓名、短 ID 或完整 ID；'
+            '信费可查 query(panel=quote,action=letter,target=纵横家)。纵横家相关书信在下一回合开始时送达。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
             '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
             '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。首辅结束回合前先处理请见首辅的待办。',
             keywords=('纵横家','court','spy','接见'), system=True),)

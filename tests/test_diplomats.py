@@ -326,6 +326,76 @@ class TestDiplomats(TestCase):
             self.assertNotIn(thought, journal)
             self.assertNotIn('【纵横家】苏秦 ·', journal)
 
+    def test_diplomat_references_quotes_and_court_errors_use_canonical_targets(self):
+        cfg = config(ministers=True)
+        zhang_id = 'diplomat:zhang-yi'
+        cfg['diplomats'][1]['id'] = zhang_id
+        cfg['diplomats'].append({'id': 'diplomat:qin-advisor', 'name': '秦', **profile('advisor')})
+
+        def minister(*_):
+            return reply(call('ask', 'ask_monarch', reason='制定国策'),
+                         call('end', 'end_turn', summary='周室本回合已完成国事。'))
+
+        def idle(messages, tools):
+            if tools == ['decide_invitation']:
+                return reply(call('refuse', 'decide_invitation', accept=False))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': minister, 'king': lambda *_: reply(call('policy', 'plan', **POLICY)),
+                                'zhang': idle, 'su': idle, 'advisor': idle})
+        palace = host.player(ZHOU)
+        params = {'panel': 'quote', 'action': 'letter', 'text': '  ' + '字' * 10 + '  '}
+        balance = host.world.resources.balance(ZHOU, 'native:gold')
+        for target in ('张仪', 'zhang-yi', 'Zhang_Yi', '张仪（diplomat:zhang-yi）', 'DIPLOMAT/zhang yi'):
+            result = palace.submit('query', {**params, 'target': target})
+            self.assertTrue(result['ok'], result)
+            quote = result['data']
+            self.assertEqual((quote['target'], quote['length'], quote['fee'], quote['cash'], quote['arrival']),
+                             (zhang_id, 10, 6, balance, 1))
+            rendered = host.ui.console.action(0, ZHOU, 'query', {**params, 'target': target}, result,
+                                              {ZHOU: '周', zhang_id: '张仪'})
+            self.assertIn('张仪（diplomat:zhang-yi）', rendered)
+            self.assertIn('court(action=letter)', rendered)
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), balance)
+        ambiguous = palace.submit('query', {**params, 'target': '秦'})
+        self.assertFalse(ambiguous['ok'], ambiguous)
+        self.assertIn('scenario:qin', ambiguous['message'])
+        self.assertIn('diplomat:qin-advisor', ambiguous['message'])
+        ordinary = palace.submit('query', {**params, 'target': QIN})
+        self.assertEqual(ordinary['data']['target'], QIN)
+        self.assertNotIn('send_with', ordinary['data'])
+
+        status = palace.submit('query', {'panel': 'diplomat_status'})
+        rendered = host.ui.console.action(0, ZHOU, 'query', {'panel': 'diplomat_status'}, status,
+                                          {ZHOU: '周', zhang_id: '张仪', SU: '苏秦'})
+        self.assertIn('ID：diplomat:zhang-yi', rendered)
+        self.assertIn('名称：张仪', rendered)
+        self.assertLess(rendered.index('本国访客'), rendered.index('可通信名录'))
+
+        letter = palace.submit('court', {'action': 'letter', 'diplomat': '张仪', 'text': '字' * 10})
+        self.assertTrue(letter['ok'], letter)
+        self.assertEqual((letter['data']['diplomat'], letter['data']['fee']), (zhang_id, 6))
+        spy = palace.submit('intelligence', {'action': 'spy', 'target': 'Zhang Yi'})
+        self.assertTrue(spy['ok'], spy)
+        self.assertEqual(spy['data']['diplomat'], zhang_id)
+        host.cycle()
+
+        palace = host.player(ZHOU)
+        unknown = palace.court_as_monarch({'action': 'invite', 'diplomat': 'diplomat:zhang-no'})
+        self.assertFalse(unknown['ok'])
+        self.assertIn('diplomat_status 的 contacts', unknown['message'])
+        self.assertIn(zhang_id, unknown['message'])
+        guest = DiplomatTurn(host.session, host.diplomat_clients[zhang_id], zhang_id, ZHOU)
+        self.assertTrue(guest.submit('request_audience', {'role': 'monarch', 'text': '想核实行情'})['ok'])
+        pending = palace.court_as_monarch({'action': 'invite', 'diplomat': '张仪'})
+        self.assertFalse(pending['ok'])
+        self.assertIn('请由首辅用 court(action=accept)', pending['message'])
+        self.assertTrue(palace.submit('court', {'action': 'decline', 'diplomat': '张仪'})['ok'])
+        summon = palace.court_as_monarch({'action': 'invite', 'diplomat': 'zhang-yi'})
+        self.assertTrue(summon['ok'], summon)
+        self.assertEqual((summon['data']['diplomat'], summon['data']['role'], summon['data']['meeting']),
+                         (zhang_id, 'monarch', 'declined'))
+
     def test_court_payment_does_not_use_the_peace_reparations_label(self):
         host = self.start(config(), {name: lambda *_: reply() for name in ('zhou', 'su', 'zhang')})
         turn = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)

@@ -416,7 +416,9 @@ def command(host,line,observer):
     elif first in ('send','寄信','寄','写信','神秘信'):
         target,_,text=body.partition(' ')
         names=observer.names()
-        actor=target if target in names else next((a for a,name in names.items() if name==target),None)
+        resolve=getattr(host,'resolve_recipient',None)
+        if callable(resolve):actor=resolve(target)
+        else:actor=target if target in names else next((a for a,name in names.items() if name==target),None)
         diplomat=actor in getattr(host,'diplomat_clients',{})
         if not diplomat and actor not in host.actors():raise ValueError(text_ui('console.missing_country'))
         text=_body(text)

@@ -22,10 +22,12 @@ class IntelligenceAPI:
 
     def spy(self, actor, target):
         world = self.world
-        if world.runtime.dlc_enabled('diplomats') and isinstance(target, str) and target.startswith('diplomat:'):
+        if world.runtime.dlc_enabled('diplomats'):
             # The player action gate already bound the issuing nation.
             with unit_context(None):
-                return world.runtime.object_call(world, 'native:diplomats', 'investigate', actor, target)
+                target = world.runtime.object_call(world, 'native:diplomats', 'resolve_contact', target)
+                if target.startswith('diplomat:'):
+                    return world.runtime.object_call(world, 'native:diplomats', 'investigate', actor, target)
         return self.world.intelligence.submit(actor, target, 'spy')
 
     def intel(self, actor, kind=None):

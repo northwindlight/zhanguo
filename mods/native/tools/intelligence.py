@@ -1,5 +1,6 @@
 """Intelligence toolcalls: letters, gifts, spies, intel, news, dispatches and countries."""
 from engine.runtime import Action, Tool
+from .arguments import contact_reference
 
 
 def _num(value):
@@ -60,6 +61,7 @@ def tools(runtime):
         Action('share_map', share_map, owner='native:intelligence', api=('map',), groups=('communication.map',),
              description='把本国可见地图发给别国；结算采样，下一周期对方在 intel 收到带日期情报。盟友免基础费用，不能给自己发图。'),
         Action('spy', spy, owner='native:intelligence', api=('spy',), groups=('communication.spy',),
+             normalizers={'target': contact_reference},
              description=f'派间谍刺探别国，费用{cfg["SpyFee"]}金，延迟{cfg["SpyDelay"]}周期在 intel 返回有日期的库存、已知地图、外交和兵种数量，不泄露军队位置与编号。'),
         Tool('intel', intel, owner='native:intelligence', api=('intel',), read_only=True, fact=True, panel=True,
              parameters={'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': kinds}}, 'additionalProperties': False},

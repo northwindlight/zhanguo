@@ -203,7 +203,11 @@ class DiplomatSession(NativeSession):
     def player(self, actor):
         return DiplomatPlayer(self, super().player(actor))
 
+    def resolve_recipient(self, reference):
+        return self.diplomat_call('resolve_contact', reference)
+
     def send(self, actor, text):
+        actor = self.resolve_recipient(actor)
         if actor in self.diplomat_clients:
             return self.diplomat_call('send_from_observer', actor, text)
         return super().send(actor, text)
@@ -233,6 +237,11 @@ class DiplomatSession(NativeSession):
         if action == 'court' and isinstance(arguments, dict) and player.action_state()['can_act']:
             client = self.clients.get(player.actor)
             verb = arguments.get('action')
+            if 'diplomat' in arguments:
+                try:
+                    arguments['diplomat'] = self.diplomat_call('resolve_diplomat', arguments['diplomat'])
+                except ValueError as exc:
+                    return self._rejection(player, action, str(exc), 'invalid_diplomat')
             minister = self._chief_marshal(player.actor)
             if verb == 'invite':
                 role = 'minister' if minister and not getattr(player, 'summoning_as_monarch', False) else 'monarch'

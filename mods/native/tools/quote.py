@@ -4,6 +4,7 @@ from engine.runtime import Tool
 from engine.state import unit_context
 
 from ..locations import site_arguments
+from .arguments import contact_reference
 
 
 def _read(fn, *args, **kwargs):
@@ -92,8 +93,12 @@ def tools(runtime):
         if action == 'letter':
             if not target:
                 raise ValueError('信件预览需要 target（国家名或国家级 ID）')
-            length = text_length if text_length is not None else len(text or '')
             try:
+                if runtime.dlc_enabled('diplomats') and target.startswith('diplomat:'):
+                    data = _read(runtime.object_call, world, 'native:diplomats', 'court_letter_quote',
+                                 actor, target, text, length=text_length)
+                    return {'action': 'letter', **data}
+                length = text_length if text_length is not None else len(text or '')
                 data = _read(world.intelligence.letter_fee, actor, target, text, length=length)
                 data['action'] = 'letter'
                 data['cash'] = data.get('budget', {}).get(data.get('currency'), 0)
@@ -110,7 +115,7 @@ def tools(runtime):
              description='本国地块的建设与征兵候选、实际价格变化、要求、材料缺口和本期额度；只读，不扣款，不查询他国或未知地块。'),) if build_planning or army_planning else ()
     return planning+(
         Tool('quote', quote, owner='native:buildings', read_only=True, panel=True, hidden=True,
-             adapter=site_arguments, content_parameters=('kind',),
+             adapter=site_arguments, content_parameters=('kind',), normalizers={'target': contact_reference},
              parameters={'type': 'object', 'properties': {
                  'action': {'type': 'string', 'enum': ['build', 'recruit', 'letter', 'borrow']},
                  'site': {'type': 'string', 'description': '地名、坐标串或 名字(x, y)'},
@@ -166,6 +171,11 @@ def _quote(data, args, actor, ctx):
     if action == 'letter':
         if data.get('error'):
             return '【信件预览】不可：' + ctx.label('receipt', data['error'])
+        if data.get('send_with'):
+            state = '可寄' if data['can_send'] else '国库金币不足'
+            return (f'【信件预览】→{data["name"]}（{data["target"]}）｜{data["length"]} 字｜'
+                    f'费用 {ctx.money(data["fee"])}｜国库 {ctx.money(data["cash"])}｜{state}｜'
+                    f'第 {data["arrival"]} 回合送达｜请用 {data["send_with"]}')
         return (f'【信件预览】→{ctx.name(data.get("target"), ctx._names)}｜{data.get("length")} 字｜'
                 f'费用 {data.get("fee")}｜现金 {data.get("cash")}｜'
                 f'{"可发" if data.get("can_send") else "现金不足"}')
