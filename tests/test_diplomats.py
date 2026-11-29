@@ -134,6 +134,15 @@ class TestDiplomats(TestCase):
         policy_written = False
         su_calls = zhang_calls = king_audiences = 0
 
+        def check_counts(messages, round_number, other_left):
+            notice = json.loads(messages[-1]['content'])['meeting']
+            self.assertEqual((notice['round'], notice['round_limit']), (round_number, 8))
+            self.assertEqual((notice['your_remaining_including_this'],
+                              notice['your_remaining_after_this'], notice['other_remaining']),
+                             (9 - round_number, 8 - round_number, other_left))
+            self.assertIn(f'第 {round_number}/8 轮', notice['message'])
+            self.assertIn(f'对方还可发言 {other_left} 次', notice['message'])
+
         def minister(messages, tools):
             trace.append('minister')
             if not policy_written:
@@ -151,6 +160,7 @@ class TestDiplomats(TestCase):
                 return reply(call('policy', 'plan', **POLICY))
             trace.append('king-audience')
             king_audiences += 1
+            check_counts(messages, king_audiences, 8 - king_audiences)
             facts = json.loads(messages[-1]['content'])['facts']
             self.assertIn(POLICY['direction'], facts['policy']['text'])
             return reply(call('answer', 'audience_reply', text='这一项确有收益。', award=3 if king_audiences == 1 else 0))
@@ -158,6 +168,7 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             nonlocal su_calls
             su_calls += 1
+            check_counts(messages, su_calls, 9 - su_calls)
             trace.append('su-audience')
             self.assertEqual(tools, ['audience_reply'])
             facts = json.loads(messages[-1]['content'])['facts']
@@ -207,13 +218,17 @@ class TestDiplomats(TestCase):
         def court(messages, tools):
             if 'audience_reply' in tools:
                 invocations.append('court-audience')
-                return reply(call('reply', 'audience_reply', text='愿闻其详。', done=True))
+                notice = json.loads(messages[-1]['content'])['meeting']
+                self.assertEqual((notice['your_remaining_including_this'],
+                                  notice['your_remaining_after_this'], notice['other_remaining']), (1, 0, 0))
+                self.assertIn('对方已请求结束', notice['message'])
+                return reply(call('reply', 'audience_reply', text='愿闻其详。'))
             return reply(call('policy', 'plan', text='整顿国库'), call('accept', 'court', action='accept', diplomat=SU),
                          call('end', 'end_turn', summary='今日国事已办完。'))
         def su(messages, tools):
             if 'audience_reply' in tools:
                 invocations.append('su-audience')
-                return reply(call('reply', 'audience_reply', text='可整治荒废市政。'))
+                return reply(call('reply', 'audience_reply', text='可整治荒废市政。', done=True))
             invocations.append('su-normal')
             return reply(call('audience', 'request_audience', role='monarch', text='欲献治国之策'),
                          call('end', 'end_turn'))

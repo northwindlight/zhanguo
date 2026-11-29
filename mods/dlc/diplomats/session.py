@@ -28,9 +28,22 @@ DIPLOMAT_REPLY = Tool('audience_reply', audience_reply, description='当面发�
 COURT_REPLY = Tool('audience_reply', court_reply, description='当面发言。text 最多 1200 字；可用 award 从国库批准支付整数金币。done 为真表示结束接见。')
 
 
-def reply(client, system, context, transcript, *, court):
+def reply(client, system, context, transcript, *, round_number, court, closing=False):
     tool = COURT_REPLY if court else DIPLOMAT_REPLY
-    request = {'facts': context, 'public_transcript': transcript}
+    after_this = 0 if closing else AUDIENCE_LIMIT - round_number
+    other_left = 0 if closing else after_this + (0 if court else 1)
+    status = {
+        'round': round_number,
+        'round_limit': AUDIENCE_LIMIT,
+        'your_remaining_including_this': after_this + 1,
+        'your_remaining_after_this': after_this,
+        'other_remaining': other_left,
+        'message': (f'会谈第 {round_number}/{AUDIENCE_LIMIT} 轮。你还可发言 {after_this + 1} 次（含本次），'
+                    f'本次后还可发言 {after_this} 次。对方还可发言 {other_left} 次。'),
+    }
+    if closing:
+        status['message'] += '对方已请求结束，本次是最后一次答复。'
+    request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
     msg, stats = client._chat_turn(
         [{'role': 'system', 'content': system},
          {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
@@ -340,10 +353,12 @@ class DiplomatSession(NativeSession):
         transcript = []
         interrupted = False
         try:
-            for _ in range(AUDIENCE_LIMIT):
-                visiting = reply(turn.client, visitor_system, visitor_context, transcript, court=False)
+            for round_number in range(1, AUDIENCE_LIMIT + 1):
+                visiting = reply(turn.client, visitor_system, visitor_context, transcript,
+                                 round_number=round_number, court=False)
                 transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
-                answer = reply(court, court_system, context, transcript, court=True)
+                answer = reply(court, court_system, context, transcript,
+                               round_number=round_number, court=True, closing=visiting['done'])
                 statement = {'speaker': role, 'text': answer['text']}
                 if answer['award']:
                     try:
