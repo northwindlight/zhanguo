@@ -121,9 +121,13 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), stock - 6)
         self.assertFalse(turn.submit('query', {'panel': 'memory_search', 'arguments': {'query': 'secret'}})['ok'])
         self.assertFalse(turn.submit('military', {'action': 'move'})['ok'])
+        host.send(ZHOU, '只在朝廷信箱里可见的书信')
         snapshot = turn.submit('query', {'panel': 'host'})['data']
-        self.assertEqual(snapshot, {'country': ZHOU, 'sampled': 0, **host.world.intelligence.spy_snapshot(ZHOU)})
-        self.assertEqual(set(snapshot), {'country', 'sampled', 'inventory', 'unit_counts', 'tiles', 'alliances', 'wars', 'buildings_total'})
+        self.assertIn('【周首辅面板 · 第 0 回合当下】', snapshot)
+        self.assertIn(f'周国库现有{stock - 6}金', snapshot)
+        self.assertIn('【军需面板', snapshot)
+        self.assertNotIn('只在朝廷信箱里可见的书信', snapshot)
+        self.assertNotIn('个人面板', snapshot)
         for panel in ('government', 'intel', 'player_state', 'report', 'map_knowledge'):
             self.assertFalse(turn.submit('query', {'panel': panel})['ok'])
         self.assertFalse(turn.submit('query', {'panel': 'host', 'arguments': {'target': QIN}})['ok'])
@@ -185,8 +189,13 @@ class TestDiplomats(TestCase):
             last = console.write.call_args.args[0]
             self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
-            facts = json.loads(messages[-1]['content'])['facts']
-            self.assertIn(POLICY['direction'], facts['policy']['text'])
+            self.assertEqual(len(messages), 3)
+            board = messages[1]['content']
+            self.assertIn(POLICY['direction'], board)
+            self.assertIn('【军需面板', board)
+            self.assertIn(f'周国库现有{initial_treasury - (3 if king_audiences > 1 else 0)}金', board)
+            self.assertNotIn('个人面板', board)
+            self.assertNotIn('只给周朝廷读的信', board)
             return reply(call('answer', 'audience_reply', text='这一项确有收益。', award=3 if king_audiences == 1 else 0))
 
         def su(messages, tools):
@@ -196,8 +205,17 @@ class TestDiplomats(TestCase):
             check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
             self.assertEqual(tools, ['audience_reply'])
-            facts = json.loads(messages[-1]['content'])['facts']
-            self.assertIn(POLICY['direction'], facts['policy']['text'])
+            self.assertEqual(len(messages), 4)
+            board, personal = (row['content'] for row in messages[1:3])
+            self.assertIn(POLICY['direction'], board)
+            self.assertIn(f'周国库现有{initial_treasury - (3 if su_calls > 1 else 0)}金', board)
+            self.assertIn('按现有设施满负荷运转估算', board)
+            self.assertIn('2装备', board)
+            self.assertNotIn('只给周朝廷读的信', board)
+            self.assertIn('【苏秦个人面板', personal)
+            self.assertIn(f'你个人的钱袋现在有{203 if su_calls > 1 else 200}金', personal)
+            if su_calls > 1:
+                self.assertIn('收到周支付的3金', personal)
             return reply(call('suggest', 'audience_reply', text='把预算收拢到一项可查验的改革。'))
 
         def zhang(messages, tools):
@@ -210,6 +228,10 @@ class TestDiplomats(TestCase):
 
         host = self.start(cfg, {'zhou': minister, 'king': king, 'su': su, 'zhang': zhang})
         self.assertIsNot(host.diplomat_clients[SU].state, host.diplomat_clients[ZHANG].state)
+        initial_treasury = host.world.resources.balance(ZHOU, 'native:gold')
+        site = host.world.territory.owned(ZHOU)[0].tile.id
+        host.world.buildings.seed(site, 'native:equipment-factory')
+        host.send(ZHOU, '只给周朝廷读的信')
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertTrue(turn.submit('request_audience', {'role': 'monarch', 'text': '欲谈当期国策'})['ok'])
         with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', console):
@@ -306,11 +328,13 @@ class TestDiplomats(TestCase):
                 query_receipt = '[纵横家] [0·行动] 苏秦 ◇ query panel=state'
                 self.assertLess(text.index('🗣 [纵横家] 苏秦 ' + speech), text.index(first_call))
                 self.assertLess(text.index(first_call), text.index(query_receipt))
-                self.assertIn('金币：200', text)
                 self.assertIn('[纵横家] [0·行动] 苏秦 ◇ 写信 目标=秦', text)
                 self.assertIn('回合小结：下回合等待秦国回信。', text)
                 self.assertLess(text.index('✓ 苏秦 行动结束'), text.index('第 0 回合 · 张仪（驻周） 行动'))
                 self.assertIn('[纵横家] [0·行动] 张仪 ◇ 前往一国 目标=秦', text)
+            self.assertIn('个人钱袋有200金', journal)
+            self.assertIn('秦首辅面板 · 第 0 回合当下', str(host.diplomat_clients[ZHANG].state.replay))
+            self.assertNotIn('秦首辅面板 · 第 0 回合当下', journal)
             identity = '[纵横家] 苏秦 · 模型 su · 协议 OpenAI Chat Completions'
             self.assertIn(identity, journal)
             self.assertNotIn(identity, terminal)
@@ -450,9 +474,13 @@ class TestDiplomats(TestCase):
         def court(*_):
             return reply(call('policy', 'plan', text='发展周王室'), call('end', 'end_turn', summary='本期国事全部处理完成。'))
         def diplomat(messages, tools):
-            facts = json.loads(messages[-1]['content'])
-            action_hosts.append((facts['period'], facts['host']))
-            if facts['host'] == ZHOU:
+            period = host.clock()
+            destination = host.diplomat_call('read', SU)['host']
+            action_hosts.append((period, destination))
+            name = host.roster[destination]['name']
+            self.assertIn(f'你现在驻在{name}', messages[-1]['content'])
+            self.assertIn(f'{name}首辅面板 · 第 {period} 回合当下', messages[-1]['content'])
+            if destination == ZHOU:
                 return reply(call('paid', 'travel', target=QIN),
                              call('walk', 'travel', target=QIN, mode='walk'),
                              call('invalid', 'write_letter', target=QIN, text='出发后不能寄信'))
@@ -991,15 +1019,15 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='本回合的政务已处理。'))
 
         def su(messages, tools):
-            facts = json.loads(messages[-1]['content'])
-            if facts['period'] == 0:
+            if host.clock() == 0:
                 return reply(call('letter', 'write_letter', target=ZHANG, text=text),
                              call('end', 'end_turn'))
             return reply(call('end', 'end_turn'))
 
         def zhang(messages, tools):
-            facts = json.loads(messages[-1]['content'])
-            visits.append((facts['period'], [mail['text'] for mail in facts['recent_inbox']]))
+            panel = messages[-1]['content']
+            self.assertIn('张仪的纵横家面板', panel)
+            visits.append((host.clock(), [text] if text in panel else []))
             return reply(call('end', 'end_turn'))
 
         host = self.start(config(), {'zhou': court, 'su': su, 'zhang': zhang})
@@ -1084,9 +1112,8 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='完成本回合的本国政务。'))
 
         def traveler(messages, tools):
-            facts = json.loads(messages[-1]['content'])
-            visits.append((facts['period'], facts['host'], facts['recent_notices']))
-            if facts['period'] == 0:
+            visits.append(messages[-1]['content'])
+            if len(visits) == 1:
                 return reply(call('walk', 'travel', target=QIN, mode='walk'))
             return reply(call('end', 'end_turn'))
 
@@ -1095,7 +1122,8 @@ class TestDiplomats(TestCase):
         predicted_arrival = host.diplomat_call('quote', SU, QIN)['walk_turns']
         self.assertGreater(predicted_arrival, 2)
         host.cycle()
-        self.assertEqual(visits, [(0, ZHOU, [])])
+        self.assertEqual(len(visits), 1)
+        self.assertIn('你现在驻在周', visits[0])
         sender = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)
         self.assertTrue(sender.submit('write_letter', {'target': SU, 'text': '到站后约个时间谈。'})['ok'])
         self.assertTrue(host.player(QIN).submit('court', {'action': 'letter', 'diplomat': SU, 'text': '欢迎来秦。'})['ok'])
@@ -1121,7 +1149,7 @@ class TestDiplomats(TestCase):
             self.assertEqual(loaded.diplomat_call('read', SU)['journey'], person['journey'])
             while loaded.clock() < predicted_arrival:
                 loaded.cycle()
-            self.assertEqual(visits, [(0, ZHOU, [])])
+            self.assertEqual(len(visits), 1)
             arrived = loaded.diplomat_call('read', SU)
             self.assertEqual(arrived['host'], CHU)
             self.assertIsNone(arrived['journey'])
@@ -1133,7 +1161,11 @@ class TestDiplomats(TestCase):
             self.assertEqual((mail['period'], mail['kind'], mail['count']), (predicted_arrival, 'travel_mail', 2))
             self.assertEqual([m['from'] for m in arrived['inbox']], [ZHANG, QIN])
             loaded.cycle()
-            self.assertEqual(visits[-1], (predicted_arrival, CHU, arrived['notices']))
+            self.assertEqual(len(visits), 2)
+            self.assertIn(f'楚首辅面板 · 第 {predicted_arrival} 回合当下', visits[-1])
+            self.assertIn('你现在驻在楚', visits[-1])
+            for notice in arrived['notices']:
+                self.assertIn(notice['text'], visits[-1])
 
     def test_library_publishes_in_normal_turn_and_future_games_read_it(self):
         text = '修军屯，要先数清哪几支兵能免供。\n' * 450

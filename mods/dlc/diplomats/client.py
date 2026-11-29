@@ -1,5 +1,4 @@
 """The diplomat has its own provider, replay and narrowly scoped game handle."""
-import json
 from pathlib import Path
 
 from clients.context import est_tokens
@@ -8,6 +7,7 @@ from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
 from .office import letter_fee
+from .presentation import personal_panel
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
 STRATEGY = Path(__file__).with_name('strategy.md').read_bytes().decode('utf-8')
@@ -57,7 +57,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
@@ -129,11 +129,30 @@ class DiplomatClient(LLMClient):
         return text + '可用 query(panel=guide) 重读私人指南。'
 
     def _context(self, player, obs, batch, tools):
+        personal = obs['facts']
+        period = obs['period']
+        arrived = any(row['period'] == period and row['action'] in ('walk_arrival', 'refuge')
+                      for row in personal['recent_history'])
+        if personal['host'] is not None and (period == 0 or arrived):
+            obs = {**obs, 'host_panel': player.query('host')}
         opening_tokens = 0 if self.library_enabled else GUIDE_TOKENS[self.guide_revision]
         return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens)
 
     def _tail(self, obs, batch, tool_tokens):
-        return json.dumps(obs['facts'], ensure_ascii=False), None
+        panel = personal_panel(self.ui.receipts, obs['facts'])
+        if obs.get('host_panel'):
+            panel += '\n\n' + obs['host_panel']
+        return panel, None
+
+    def _submit(self, player, action, arguments):
+        receipt = super()._submit(player, action, arguments)
+        if action == 'travel' and receipt['ok'] and 'arrival' not in receipt['data']:
+            try:
+                receipt['_private_dialogue'] = player.query('host')
+            except Exception as exc:
+                player.report_fault('生成抵达地首辅面板', exc)
+                receipt['_private_dialogue'] = self.ui.text('diplomat.panel.arrival_fallback')
+        return receipt
 
     def _schemas(self, player):
         return [tool.schema() for tool in player.tools.values()]
@@ -177,6 +196,8 @@ class DiplomatTurn:
         facts = {key: p[key] for key in ('name', 'host', 'gold', 'funds', 'audience')}
         facts['period'] = self.period
         facts['host_name'] = self.session.roster[p['host']]['name'] if p['host'] is not None else '徒步途中'
+        facts['names'] = {**{ident: row['name'] for ident, row in self.session.roster.items()},
+                          **{ident: row['name'] for ident, row in self.session.diplomat_configs.items()}}
         if p['journey']:
             facts['journey'] = p['journey']
         facts['recent_history'] = [
@@ -233,8 +254,8 @@ class DiplomatTurn:
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')
-            return self._office('current_intelligence')
-        raise ValueError('未知查询项，请查 panels；只提供驻在国当期谍报和个人记录')
+            return self.session.diplomat_host_panel(self.actor)
+        raise ValueError('未知查询项，请查 panels。可查看驻在国首辅面板或个人记录。')
 
     def submit(self, action, arguments):
         base = {'api': API_VERSION, 'actor': self.actor, 'period': self.period, 'action': action}

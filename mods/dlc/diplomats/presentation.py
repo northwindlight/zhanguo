@@ -1,4 +1,5 @@
-"""Court tool captions with verbs scoped to the diplomat DLC."""
+"""Render diplomatic actions and the private audience panel."""
+from .office import LETTER_BASE_FEE, LETTER_CHARS_PER_GOLD
 
 VERBS = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy')
 
@@ -51,6 +52,62 @@ def court_receipt(args, receipt, actor, ctx):
     return result
 
 
+def personal_panel(ctx, facts, *, in_audience=False):
+    text = ctx.text
+    names = facts.get('names', {})
+    head = 'diplomat.panel.personal' if in_audience else 'diplomat.panel.activity'
+    lines = [text(head, name=facts['name'], period=facts['period'], host=facts['host_name'],
+                  gold=ctx.money(facts['gold']))]
+    if not in_audience:
+        if audience := facts.get('audience'):
+            role = text(f'content.{audience["role"]}')
+            lines.append(text('diplomat.panel.appointment', role=role, reason=audience['text']))
+        if funds := facts.get('funds'):
+            lines.append(text('diplomat.panel.funding', amount=ctx.money(funds['amount']), reason=funds['text']))
+        notices = facts.get('recent_notices', [])
+        if notices:
+            lines.append(text('diplomat.panel.notices'))
+            lines.extend(row['text'] for row in notices)
+        inbox = [row for row in facts.get('recent_inbox', []) if row['kind'] == 'letter']
+        if inbox:
+            lines.append(text('diplomat.panel.inbox'))
+            lines.extend(text('diplomat.panel.mail', period=row['period'], sender=row['sender'], words=row['text'])
+                         for row in inbox)
+    peers = {'letter': 'target', 'travel': 'host', 'donated': 'host', 'paid': 'host'}
+    entries = []
+    for row in facts['recent_history']:
+        action = row['action']
+        if action in peers:
+            peer = row[peers[action]]
+            entries.append((row['period'], text(f'diplomat.panel.ledger_{action}',
+                            name=names.get(peer, peer), amount=ctx.money(row['amount']))))
+    for row in facts['recent_inbox']:
+        if row['kind'] == 'gift':
+            entries.append((row['period'], text('diplomat.panel.ledger_gift',
+                            name=row['sender'], amount=ctx.money(row['amount']))))
+    if entries:
+        lines.append(text('diplomat.panel.ledger'))
+        lines.extend(text('diplomat.panel.ledger_row', period=period, entry=entry)
+                     for period, entry in sorted(entries, key=lambda row: row[0])[-4:])
+    lines.append(text('diplomat.panel.letter', base=ctx.money(LETTER_BASE_FEE), chars=LETTER_CHARS_PER_GOLD))
+    routes = facts.get('routes', {})
+    if routes:
+        lines.append(text('diplomat.panel.routes'))
+        for route in routes.values():
+            key = 'route' if route['fee'] <= facts['gold'] else 'route_walk'
+            lines.append(text(f'diplomat.panel.{key}', name=route['name'], fare=ctx.money(route['fee']),
+                              turns=route['walk_turns']))
+    if not in_audience:
+        lines.append(text('diplomat.panel.host_help'))
+    return '\n'.join(lines)
+
+
+def state_panel(data, args, actor, ctx):
+    if isinstance(data, dict) and 'host_name' in data and 'recent_history' in data:
+        return personal_panel(ctx, data)
+    return None
+
+
 def dialogue_text(text, transcript, visitor, host):
     lines = [text('diplomat.dialogue.head')]
     for turn in transcript:
@@ -67,3 +124,4 @@ def dialogue_text(text, transcript, visitor, host):
 
 
 RECEIPTS = {'court': court_receipt}
+PANELS = {'state': state_panel}

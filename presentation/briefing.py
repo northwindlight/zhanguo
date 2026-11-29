@@ -59,6 +59,9 @@ def _power(ui, facts, cues, observation, key):
     inputs = cues.get('planned_regular_inputs') or {}
     if inputs:
         lines.append(ui.text('brief.industry', inputs=ui.resources(inputs, gold_short=False)))
+    outputs = cues.get('full_load_outputs') or {}
+    if outputs:
+        lines.append(ui.text('brief.full_load_outputs', outputs=ui.resources(outputs, gold_short=False)))
     actor = observation['actor']
     capitals = [row['id'] for row in facts.get('building_catalog') or [] if 'capital' in (row.get('roles') or ())]
     if capitals:

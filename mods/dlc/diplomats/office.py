@@ -16,6 +16,8 @@ ROLES = ('monarch', 'minister')
 AUDIENCE_LIMIT = 8
 TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
+LETTER_BASE_FEE = 5
+LETTER_CHARS_PER_GOLD = 10
 SPY_FEE = 100
 SPY_DELAY = 1
 OBSERVER = 'observer'
@@ -39,7 +41,7 @@ def letter_fee(text='', *, length=None):
         length = len(text_field(text))
     elif type(length) is not int or not 1 <= length <= TEXT_LIMIT:
         raise ValueError(f'正文长度须为 1–{TEXT_LIMIT} 字')
-    return 5 + length // 10
+    return LETTER_BASE_FEE + length // LETTER_CHARS_PER_GOLD
 
 
 def town_centers(snapshot):
@@ -451,12 +453,6 @@ class DiplomatOffice:
         self._history(p, 'travel', source=quote['from'], host=target, amount=quote['fee'])
         self._notice('arrival', p, target, f'{p["name"]} 抵达本国，可使用 court 召见。', id=ident)
         return {**quote, 'gold': p['gold'], 'ended': True}
-
-    def current_intelligence(self, ident):
-        host = self._person(ident)['host']
-        self._nation(host)
-        return {'country': host, 'sampled': self._period(),
-                **self.call('native:intelligence', 'spy_snapshot', host)}
 
     def write_letter(self, ident, target, text):
         self._write()

@@ -4,18 +4,20 @@ import json
 from time import monotonic
 
 from clients import memory
+from clients.model_view import ModelView
 from clients.provider import EndpointError
 from engine.api import BoundPlayer, api_entry
 from engine.player import API_VERSION, wire
 from engine.runtime import Tool
 from engine.session import SaveFormatError
 from mods.native.session import NativeSession
+from presentation.briefing import stocks_of
 from .client import DiplomatClient, DiplomatTurn
 from .config import require_nations
 from .library import DiplomatLibrary, library_path
 from .ranking import calculate
-from .office import AUDIENCE_LIMIT, CAPABILITY, positive_gold, text_field
-from .presentation import dialogue_text
+from .office import AUDIENCE_LIMIT, CAPABILITY, GOLD, positive_gold, text_field
+from .presentation import dialogue_text, personal_panel
 
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
 
@@ -32,7 +34,7 @@ DIPLOMAT_REPLY = Tool('audience_reply', audience_reply, description='当面发�
 COURT_REPLY = Tool('audience_reply', court_reply, description='当面发言。text 最多 1200 字；可用 award 从国库批准支付整数金币。done 为真表示结束接见。')
 
 
-def reply(client, system, context, transcript, *, round_number, court, closing=False, on_continuation_error=None):
+def reply(client, system, context, transcript, *, panels, round_number, court, closing=False, on_continuation_error=None):
     tool = COURT_REPLY if court else DIPLOMAT_REPLY
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -50,6 +52,7 @@ def reply(client, system, context, transcript, *, round_number, court, closing=F
     request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
     msg, stats = client._chat_turn(
         [{'role': 'system', 'content': system},
+         *({'role': 'user', 'content': panel} for panel in panels),
          {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
         [tool.schema()], on_continuation_error=on_continuation_error)
     client._usage(stats)
@@ -416,22 +419,58 @@ class DiplomatSession(NativeSession):
                 note = ('已收入图书馆' if data['published'] else '馆内已有同一部书') + f'《{data["title"]}》'
             emit(f'【纵横家】{client.cfg["name"]} · {action} · {note}')
 
+    def _host_view(self, host):
+        client_config = getattr(self.clients[host], 'cfg', {})
+        keys = ('language', 'model_state_tokens')
+        config = {key: self.cfg[key] for key in keys if key in self.cfg}
+        config.update({key: client_config[key] for key in keys if key in client_config})
+        return ModelView(config, presentation=self.presentation, role='minister')
+
+    def _host_panel(self, view, observation, host_name):
+        facts = observation['facts']
+        # Share this session's current national brief, keeping correspondence
+        # and purchased intelligence in the court's own tools.
+        for key in ('intel', 'dispatches', 'news'):
+            facts.pop(key, None)
+        if isinstance(facts.get('bank'), dict):
+            facts['bank'].pop('purchases', None)
+        board, _ = view.state(observation, [])
+        header = view.text('diplomat.panel.shared', host=host_name, period=observation['period'],
+                           treasury=view.receipts.money(stocks_of(facts).get(GOLD, 0)))
+        return header + '\n\n' + board
+
+    def diplomat_host_panel(self, ident):
+        with self.lock:
+            host = self.diplomat_call('read', ident)['host']
+            if host is None:
+                raise ValueError('徒步途中没有驻在国，抵达后可看首辅面板。')
+            observation = self.player(host).observe()
+            host_name = self.roster[host]['name']
+        return self._host_panel(self._host_view(host), observation, host_name)
+
+    def _audience_panels(self, view, player, turn, host_name, *, visitor):
+        with self.lock:
+            observation = player.observe()
+            personal = turn.observe()['facts'] if visitor else None
+        panels = [self._host_panel(view, observation, host_name)]
+        if personal is not None:
+            panels.append(personal_panel(turn.client.ui.receipts, personal, in_audience=True))
+        return panels
+
     def _audience(self, turn, meeting, *, report):
         role = meeting['role']
         national = self.clients[turn.host]
         court = national.monarch if role == 'monarch' and hasattr(national, 'monarch') else national
         title = ROLE_NAMES[role]
         player = self.player(turn.host)
-        government = player.query('government')
-        personal = turn.observe()['facts']
-        context = {'period': turn.period, 'host': personal['host_name'], 'diplomat': personal['name'],
-                   'reason': meeting['text'], 'policy': government['plan'],
-                   'intelligence': turn.call('current_intelligence', turn.actor)}
-        visitor_context = {**context, 'wallet': personal['gold'], 'routes': personal['routes'],
-                           'recent_history': personal['recent_history']}
+        host_name = self.roster[turn.host]['name']
+        visitor = turn.client.cfg['name']
+        context = {'period': turn.period, 'host': host_name, 'diplomat': visitor, 'reason': meeting['text']}
+        view = self._host_view(turn.host)
         visitor_system = (f'你是纵横家，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
-                          '可结合该国国策和当期谍报，当面提出改革方案，讲清证据、代价和实施条件。')
-        court_system = (f'你是 {personal["host_name"]} 的{title}。当前国事行动暂缓。'
+                          '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
+                          '可以当面提出改革方案，讲清证据、代价和实施条件。')
+        court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
                         '现在接见一名纵横家，核对本国国策与证据。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         transcript = []
@@ -439,7 +478,7 @@ class DiplomatSession(NativeSession):
 
         def diagnostic(exc, *, action):
             self.record_fault(action, exc, actor=turn.host,
-                              stage=f'{personal["name"]}与{personal["host_name"]}{title} · '
+                              stage=f'{visitor}与{host_name}{title} · '
                                     f'第 {round_number}/{AUDIENCE_LIMIT} 轮 · {speaker} · {model}')
 
         def continuation_error(exc):
@@ -447,17 +486,19 @@ class DiplomatSession(NativeSession):
 
         try:
             for round_number in range(1, AUDIENCE_LIMIT + 1):
-                speaker = f'{personal["name"]}（纵横家）'
+                speaker = f'{visitor}（纵横家）'
                 model = turn.client.cfg['model']
                 report('waiting', speaking='diplomat', round=round_number)
-                visiting = reply(turn.client, visitor_system, visitor_context, transcript,
+                visitor_panels = self._audience_panels(view, player, turn, host_name, visitor=True)
+                visiting = reply(turn.client, visitor_system, context, transcript, panels=visitor_panels,
                                  round_number=round_number, court=False, on_continuation_error=continuation_error)
                 transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
                 report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
-                speaker = f'{personal["host_name"]}{title}'
+                speaker = f'{host_name}{title}'
                 model = court.cfg['model']
                 report('waiting', speaking=role, round=round_number)
-                answer = reply(court, court_system, context, transcript,
+                court_panels = self._audience_panels(view, player, turn, host_name, visitor=False)
+                answer = reply(court, court_system, context, transcript, panels=court_panels,
                                round_number=round_number, court=True, closing=visiting['done'],
                                on_continuation_error=continuation_error)
                 statement = {'speaker': role, 'text': answer['text']}
@@ -468,7 +509,6 @@ class DiplomatSession(NativeSession):
                         statement['payment'] = {'ok': False, 'message': str(exc)}
                     else:
                         statement['payment'] = {'ok': True, 'amount': payment['amount']}
-                        visitor_context['wallet'] += payment['amount']
                 transcript.append(statement)
                 report('spoken', speaking=role, round=round_number, text=answer['text'])
                 if visiting['done'] or answer['done']:
@@ -479,7 +519,7 @@ class DiplomatSession(NativeSession):
         finally:
             report('close')
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
-        dialogue = dialogue_text(self.presentation.text, transcript, personal['name'], personal['host_name'])
+        dialogue = dialogue_text(self.presentation.text, transcript, visitor, host_name)
         memory.record(turn.client.state.history, turn.period, dialogue)
         memory.record(court.state.history, turn.period, dialogue)
         return {'status': 'interrupted' if interrupted else 'completed', 'dialogue': dialogue}
