@@ -65,6 +65,7 @@
   "console.joined": "已加入 {name}",
   "console.broadcast": "已向全世界广播",
   "console.sent": "已寄信 {target}",
+  "console.diplomat_letter_queued": "已寄信 {target}，第 {period} 回合送达",
   "console.empty_announcement": "公告正文不能为空",
   "console.empty_letter": "信件正文不能为空",
   "console.missing_country": "收件国不存在或已经灭亡",

@@ -62,7 +62,7 @@ QUERY_DESCRIPTION = 'state 查个人余额，host 查驻在国当期谍报，pan
 
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
-    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。给朝廷的信即送，给同行的信在下一回合开始时入箱。'),
+    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
     Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。text 简述议题，改革方案在密谈中当面提出。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),

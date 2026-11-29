@@ -17,6 +17,8 @@ TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
 SPY_FEE = 100
 SPY_DELAY = 1
+OBSERVER = 'observer'
+OBSERVER_SENDER = '神秘人'
 
 
 def text_field(text, *, limit=TEXT_LIMIT):
@@ -53,7 +55,7 @@ class DiplomatOffice:
         self.people = {}
         self.roles = {}
         self.invited_at = {}
-        self.pending_peer_letters = []
+        self.pending_letters = []
         self.investigations = []
         self.ranking = None
         self.library_enabled = False
@@ -99,8 +101,9 @@ class DiplomatOffice:
     def advance_visitors(self, captors):
         self._write()
         period = self._period()
-        self._deliver_peer_letters(period)
         alive = self._alive()
+        # Mail due on a walker's arrival boundary is included in the arrival notice.
+        self._deliver_letters(period, alive)
         if not alive:
             return
         refuge = ZHOU if ZHOU in alive else alive[0]
@@ -257,17 +260,34 @@ class DiplomatOffice:
         person['inbox'].append(message)
         del person['inbox'][:-HISTORY_LIMIT]
 
-    def _deliver_peer_letters(self, period):
+    def _queue_letter(self, target, message):
+        self.pending_letters.append({'target': target, 'message': message})
+        return message['period'] + 1
+
+    def _deliver_letters(self, period, alive):
         pending = []
-        for entry in self.pending_peer_letters:
-            if entry['message']['period'] >= period:
+        for entry in self.pending_letters:
+            target, message = entry['target'], entry['message']
+            if message['period'] >= period:
                 pending.append(entry)
                 continue
-            peer = self.people[entry['target']]
-            message = entry['message']
-            self._receive_mail(peer, message)
-            self._record_letter(peer, message['from'], 'received', message['text'])
-        self.pending_peer_letters = pending
+            source, text = message['from'], message['text']
+            if target in self.people:
+                person = self.people[target]
+                self._receive_mail(person, message)
+                if source != OBSERVER:
+                    self._record_letter(person, source, 'received', text)
+            elif target in alive:
+                self.call('native:intelligence', 'receive_diplomat_letter', target, source, message['sender'], text)
+        self.pending_letters = pending
+
+    def send_from_observer(self, ident, text):
+        self._write()
+        self._person(ident)
+        return self._queue_letter(ident, {
+            'period': self._period(), 'from': OBSERVER, 'sender': OBSERVER_SENDER,
+            'kind': 'letter', 'text': text_field(text),
+        })
 
     def _record_letter(self, person, correspondent, direction, text):
         peer = self.people.get(correspondent)
@@ -297,15 +317,15 @@ class DiplomatOffice:
         if self.call(GOLD, 'balance', actor) < cost:
             raise ValueError('本国国库金币不足')
         self.call(GOLD, 'consume', actor, cost)
-        evidence = person['evidence']
+        result = {'diplomat': ident, 'fee': fee, **deepcopy(message)}
         if action == 'gift':
             person['gold'] += message['amount']
-            evidence['income'].append({'period': message['period'], 'source': actor,
-                                       'kind': 'gift', 'amount': message['amount']})
+            person['evidence']['income'].append({'period': message['period'], 'source': actor,
+                                                 'kind': 'gift', 'amount': message['amount']})
+            self._receive_mail(person, message)
         else:
-            self._record_letter(person, actor, 'received', message['text'])
-        self._receive_mail(person, message)
-        return {'diplomat': ident, 'fee': fee, **deepcopy(message)}
+            result['arrival'] = self._queue_letter(ident, message)
+        return result
 
     def pay(self, actor, ident, amount, *, text=''):
         self._write()
@@ -405,24 +425,18 @@ class DiplomatOffice:
         person = self._person(ident)
         if target == ident:
             raise ValueError('不能给自己寄信')
-        peer = self.people.get(target)
-        if peer is None:
+        if target not in self.people:
             self._nation(target)
         text = text_field(text)
         fee = letter_fee(text)
         self._spend(person, fee)
-        if peer is None:
-            message = self.call('native:intelligence', 'receive_diplomat_letter', target, ident, person['name'], text)
-        else:
-            message = {'period': self._period(), 'from': ident, 'sender': person['name'],
-                       'kind': 'letter', 'text': text}
-            self.pending_peer_letters.append({'target': target, 'message': message})
+        message = {'period': self._period(), 'from': ident, 'sender': person['name'],
+                   'kind': 'letter', 'text': text}
+        arrival = self._queue_letter(target, message)
         self._record_letter(person, target, 'sent', text)
         self._history(person, 'letter', target=target, amount=fee, text=text)
-        result = {'target': target, 'message': deepcopy(message), 'fee': fee, 'gold': person['gold']}
-        if peer is not None:
-            result['arrival'] = message['period'] + 1
-        return result
+        return {'target': target, 'message': deepcopy(message), 'fee': fee,
+                'gold': person['gold'], 'arrival': arrival}
 
     def request_funds(self, ident, amount, text):
         self._write()
@@ -533,15 +547,15 @@ class DiplomatOffice:
             data['library_enabled'] = True
         if self.invited_at:
             data['invited_at'] = self.invited_at
-        if self.pending_peer_letters:
-            data['pending_peer_letters'] = self.pending_peer_letters
+        if self.pending_letters:
+            data['pending_letters'] = self.pending_letters
         return deepcopy(data)
 
     def restore(self, data):
         self._write()
         complete = {'people', 'roles', 'investigations', 'ranking'}
         if not isinstance(data, dict) or (data.keys() != {'people', 'roles'} and not
-                complete <= data.keys() <= complete | {'library_enabled', 'invited_at', 'pending_peer_letters'}):
+                complete <= data.keys() <= complete | {'library_enabled', 'invited_at', 'pending_peer_letters', 'pending_letters'}):
             raise ValueError('Invalid diplomat save')
         if 'library_enabled' in data and data['library_enabled'] is not True:
             raise ValueError('Invalid diplomat library setting')
@@ -615,7 +629,10 @@ class DiplomatOffice:
                 sender = message['from']
                 if not isinstance(sender, str):
                     raise ValueError('Invalid diplomat mail sender')
-                if sender in people:
+                if sender == OBSERVER:
+                    if message['kind'] != 'letter' or message['sender'] != OBSERVER_SENDER:
+                        raise ValueError('Invalid observer diplomat mail')
+                elif sender in people:
                     if sender == ident or message['kind'] != 'letter':
                         raise ValueError('Invalid peer diplomat mail')
                 else:
@@ -651,18 +668,21 @@ class DiplomatOffice:
                     or set(evidence) != {'complete', 'income', 'letters'} or type(evidence['complete']) is not bool
                     or any(not isinstance(evidence[key], list) for key in ('income', 'letters'))):
                 raise ValueError('Invalid diplomat evidence')
-        pending_peer_letters = self._validate_pending_peer_letters(data.get('pending_peer_letters', []), people)
+        if 'pending_letters' in data and 'pending_peer_letters' in data:
+            raise ValueError('Duplicate pending diplomat letter queue')
+        pending_letters = self._validate_pending_letters(
+            data.get('pending_letters', data.get('pending_peer_letters', [])), people, roles)
         for actor, values in roles.items():
             self.call('native:nation-inspection', 'get', actor)
             if not isinstance(values, list) or values not in ([], ['monarch'], ['minister', 'monarch']):
                 raise ValueError('Invalid court delegation')
         self.people, self.roles = people, roles
         self.invited_at = invited_at
-        self.pending_peer_letters = pending_peer_letters
+        self.pending_letters = pending_letters
         self.investigations, self.ranking = investigations, ranking
         self.library_enabled = data.get('library_enabled', False)
 
-    def _validate_pending_peer_letters(self, entries, people):
+    def _validate_pending_letters(self, entries, people, roles):
         if not isinstance(entries, list):
             raise ValueError('Invalid pending diplomat letters')
         period = self._period()
@@ -670,14 +690,23 @@ class DiplomatOffice:
             if not isinstance(entry, dict) or set(entry) != {'target', 'message'}:
                 raise ValueError('Invalid pending diplomat letter')
             target, message = entry['target'], entry['message']
-            if (not isinstance(target, str) or target not in people or not isinstance(message, dict)
-                    or set(message) != {'period', 'from', 'sender', 'kind', 'text'}):
+            if (not isinstance(target, str) or target not in people and target not in roles
+                    or not isinstance(message, dict) or set(message) != {'period', 'from', 'sender', 'kind', 'text'}):
                 raise ValueError('Invalid pending diplomat mail')
             source = message['from']
-            if (not isinstance(source, str) or source not in people or source == target
-                    or message['sender'] != people[source]['name'] or message['kind'] != 'letter'
+            if (not isinstance(source, str) or source == target or message['kind'] != 'letter'
                     or type(message['period']) is not int or not 0 <= message['period'] <= period):
                 raise ValueError('Invalid pending diplomat letter sender or period')
+            if source in people:
+                name = people[source]['name']
+            elif target in people and source in roles:
+                name = self.call('native:nation-inspection', 'get', source).name
+            elif target in people and source == OBSERVER:
+                name = OBSERVER_SENDER
+            else:
+                raise ValueError('Invalid pending diplomat letter route')
+            if message['sender'] != name:
+                raise ValueError('Invalid pending diplomat letter signature')
             text_field(message['text'])
         return entries
 
@@ -726,7 +755,7 @@ class DiplomatMod(GameMod):
     def rule_sections(self, world=None):
         return (RuleSection('纵横家往来',
             'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
-            'court 可赠金、寄信、处理请见。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
+            'court 可赠金、寄信、处理请见。纵横家相关书信在下一回合开始时送达。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
             '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
             '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。首辅结束回合前先处理请见首辅的待办。',
             keywords=('纵横家','court','spy','接见'), system=True),)

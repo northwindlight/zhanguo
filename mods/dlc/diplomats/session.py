@@ -203,6 +203,11 @@ class DiplomatSession(NativeSession):
     def player(self, actor):
         return DiplomatPlayer(self, super().player(actor))
 
+    def send(self, actor, text):
+        if actor in self.diplomat_clients:
+            return self.diplomat_call('send_from_observer', actor, text)
+        return super().send(actor, text)
+
     def _chief_marshal(self, actor):
         client = self.clients.get(actor)
         return bool(hasattr(client, 'monarch') and not client.monarch_in_control(self.clock()))

@@ -415,11 +415,15 @@ def command(host,line,observer):
         host.announce(text);observer.line(text_ui('console.broadcast'))
     elif first in ('send','寄信','寄','写信','神秘信'):
         target,_,text=body.partition(' ')
-        actor=next((a for a,row in host.roster.items() if target in (a,row['name'])),None)
-        if actor not in host.actors():raise ValueError(text_ui('console.missing_country'))
+        names=observer.names()
+        actor=target if target in names else next((a for a,name in names.items() if name==target),None)
+        diplomat=actor in getattr(host,'diplomat_clients',{})
+        if not diplomat and actor not in host.actors():raise ValueError(text_ui('console.missing_country'))
         text=_body(text)
         if not text.strip():raise ValueError(text_ui('console.empty_letter'))
-        host.send(actor,text);observer.line(text_ui('console.sent',target=target))
+        result=host.send(actor,text)
+        if diplomat:observer.line(text_ui('console.diplomat_letter_queued',target=names[actor],period=result))
+        else:observer.line(text_ui('console.sent',target=target))
     elif first in ('board','国力'):observer.line(observer.board())
     elif first in ('map','地图'):
         parts=split_args(body)

@@ -29,7 +29,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET text = excluded.text
 WHERE books.game = excluded.game AND books.text <> excluded.text
 '''
-_INITIAL_CATALOGUE_REVISION = 3
+_INITIAL_CATALOGUE_REVISION = 4
 _INITIAL_SOURCE = '初始馆藏'
 _INITIAL_BOOKS = (
     ('book:zhanguo-diplomat-guide', '纵横家指南', '指南', 'guide.md'),

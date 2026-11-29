@@ -65,6 +65,7 @@
   "console.joined": "Joined {name}",
   "console.broadcast": "Broadcast to the world",
   "console.sent": "Sent to {target}",
+  "console.diplomat_letter_queued": "Letter to {target} queued for turn {period}",
   "console.empty_announcement": "Announcement cannot be empty",
   "console.empty_letter": "Letter cannot be empty",
   "console.missing_country": "Recipient is unknown or eliminated",

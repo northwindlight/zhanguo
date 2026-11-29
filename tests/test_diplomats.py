@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
-from mp_run import Observer
+from mp_run import Observer, command
 from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, LIBRARY_TOOLS, STRATEGY, TOOLS
 from mods.dlc.diplomats.library import _INSERT_BOOK, _SCHEMA
 from mods.dlc.diplomats.office import letter_fee, town_centers
@@ -107,8 +107,11 @@ class TestDiplomats(TestCase):
         self.assertFalse(turn.submit('request_funds', {'amount': 13, 'text': '重复'})['ok'])
         self.assertNotIn('propose_reform', turn.tools)
         self.assertFalse(turn.submit('propose_reform', {'text': '先核对电力再投产'})['ok'])
-        self.assertTrue(turn.submit('write_letter', {'target': QIN, 'text': '十' * 10})['ok'])
-        self.assertEqual(host.player(QIN).query('intel')[-1]['payload']['sender'], '苏秦')
+        letter = turn.submit('write_letter', {'target': QIN, 'text': '十' * 10})
+        self.assertTrue(letter['ok'], letter)
+        self.assertEqual(letter['data']['arrival'], 1)
+        self.assertFalse(host.player(QIN).query('intel', {'kind': 'diplomat-letter'}))
+        self.assertFalse(any(e['kind'] == 'diplomat-letter' for e in host.player(QIN).query('news')))
         self.assertFalse(any(e['kind'] == 'diplomat-funds' for e in host.player(QIN).query('news')))
         self.assertFalse(any(e['kind'] == 'diplomat-reform' for e in host.player(ZHOU).query('news')))
         self.assertFalse(host.player(QIN).submit('court', {'action': 'pay', 'diplomat': SU, 'amount': 12})['ok'])
@@ -134,6 +137,9 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.diplomat_call('read', SU)['gold'], quote['gold'] - quote['fee'])
         self.assertFalse(turn.submit('donate', {'amount': 1})['ok'])
         self.assertEqual(host.diplomat_call('read', SU)['host'], QIN)
+        host.cycle()
+        mail, = host.player(QIN).query('intel', {'kind': 'diplomat-letter'})
+        self.assertEqual((mail['sampled'], mail['payload']), (1, {'sender': '苏秦', 'text': '十' * 10}))
 
     def test_approved_monarch_audience_precedes_policy_and_resumes_minister(self):
         cfg = config(ministers=True)
@@ -416,18 +422,22 @@ class TestDiplomats(TestCase):
         self.assertFalse(qin.submit('court', {'action': 'gift', 'diplomat': SU, 'resource': 'wood', 'amount': 7})['ok'])
         self.assertFalse(qin.submit('court', {'action': 'gift', 'diplomat': SU, 'amount': balance + 1})['ok'])
         self.assertTrue(qin.submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 7, 'text': '可充路费'})['ok'])
-        self.assertTrue(qin.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '愿足下入秦商讨国策。'})['ok'])
+        letter = qin.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '愿足下入秦商讨国策。'})
+        self.assertTrue(letter['ok'], letter)
+        self.assertEqual(letter['data']['arrival'], 1)
         self.assertEqual(host.world.resources.balance(QIN, 'native:gold'), balance - 7 - letter_fee('愿足下入秦商讨国策。'))
         self.assertEqual(host.diplomat_call('read', SU)['gold'], 207)
         for diplomacy in host.player(ZHOU).query('news'), host.player(ZHOU).query('intel'):
             self.assertNotIn('愿足下入秦商讨国策', json.dumps(diplomacy, ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'], [])
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
-        inbox = turn.submit('query', {'panel': 'inbox'})['data']
-        self.assertEqual([(row['from'], row['kind']) for row in inbox], [(QIN, 'gift'), (QIN, 'letter')])
-        self.assertEqual(inbox[0]['amount'], 7)
-        self.assertEqual(turn.observe()['facts']['recent_inbox'][1]['text'], '愿足下入秦商讨国策。')
+        immediate = turn.submit('query', {'panel': 'inbox'})['data']
+        self.assertEqual([(row['from'], row['kind']) for row in immediate], [(QIN, 'gift')])
+        self.assertEqual(immediate[0]['amount'], 7)
         host.cycle()
+        inbox = host.diplomat_call('read', SU)['inbox']
+        self.assertEqual([(row['from'], row['kind']) for row in inbox], [(QIN, 'gift'), (QIN, 'letter')])
+        self.assertEqual(inbox[1]['text'], '愿足下入秦商讨国策。')
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'session.json'
             host.save(path)
@@ -544,7 +554,7 @@ class TestDiplomats(TestCase):
             {'period': 0, 'source': QIN, 'kind': 'gift', 'amount': 7},
         ])
         self.assertEqual([(r['nation'], r['direction'], r['text']) for r in evidence['letters']], [
-            (QIN, 'received', '请到秦国会面'), (CHU, 'sent', '将来拜访楚国'),
+            (CHU, 'sent', '将来拜访楚国'),
         ])
         self.assertEqual(host.diplomat_call('read', SU)['host'], QIN)
         self.assertEqual(host.player(QIN).query('diplomat_status')['investigations'], [])
@@ -655,7 +665,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.clients[ZHOU].requests, [0, 1])
         person = host.diplomat_call('read', SU)
         self.assertEqual(person['gold'], 210)
-        self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('letter', ZHOU), ('gift', ZHOU)])
+        self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('gift', ZHOU), ('letter', ZHOU)])
 
     def test_declined_summons_consumes_the_quota_and_reloads_at_the_next_boundary(self):
         cfg = config()
@@ -759,6 +769,39 @@ class TestDiplomats(TestCase):
             old_host.save(path)
             GameHost.load(path, cfg).cycle()
             self.assertEqual(strategy_only, {'su': 1, 'zhang': 0})
+
+    def test_observer_update_letters_survive_restart_and_reach_each_diplomat(self):
+        cfg = config()
+
+        def court(*_):
+            return reply(call('plan', 'plan', text='整顿内政'),
+                         call('end', 'end_turn', summary='本回合的政务已处理。'))
+
+        def idle(*_):
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': court, 'su': idle, 'zhang': idle})
+        with TemporaryDirectory() as directory, patch('mp_run.echo_line'):
+            path = Path(directory) / 'session.json'
+            observer = Observer(host, Path(directory) / 'journal.md')
+            self.assertTrue(command(host, 'send 苏秦 书信下一回合送达。', observer))
+            self.assertTrue(command(host, f'send {ZHANG} 书信延迟已调整。', observer))
+            self.assertIn('已寄信 苏秦，第 1 回合送达', observer.path.read_text())
+            self.assertIn('已寄信 张仪，第 1 回合送达', observer.path.read_text())
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            self.assertEqual(host.diplomat_call('read', SU)['inbox'], [])
+            self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'], [])
+            host.cycle()
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            for ident, text in ((SU, '书信下一回合送达。'), (ZHANG, '书信延迟已调整。')):
+                person = host.diplomat_call('read', ident)
+                self.assertEqual(person['inbox'], [
+                    {'from': 'observer', 'kind': 'letter', 'period': 0, 'sender': '神秘人', 'text': text},
+                ])
+                self.assertEqual(person['gold'], 200)
+                self.assertEqual(person['evidence']['letters'], [])
 
     def test_peer_letter_waits_for_next_round_even_if_the_recipient_acts_later(self):
         text = '请下回合商量怎么游说秦王。'
@@ -909,7 +952,7 @@ class TestDiplomats(TestCase):
             self.assertIn('秦已灭国', change['text'])
             self.assertIn('楚占领了该国最后一座市政厅', change['text'])
             self.assertEqual((mail['period'], mail['kind'], mail['count']), (predicted_arrival, 'travel_mail', 2))
-            self.assertEqual([m['from'] for m in arrived['inbox']], [QIN, ZHANG])
+            self.assertEqual([m['from'] for m in arrived['inbox']], [ZHANG, QIN])
             loaded.cycle()
             self.assertEqual(visits[-1], (predicted_arrival, CHU, arrived['notices']))
 
@@ -1026,7 +1069,7 @@ class TestDiplomats(TestCase):
                 db.execute(_INSERT_BOOK, ('book:old-user-book', '旧馆书稿', '见闻', '公孙衍', 'past', 2, '原有正文'))
                 db.execute(_INSERT_BOOK, ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略',
                                           '北风', '初始馆藏', 0, '馆藏里的旧版谋略篇'))
-                db.execute('PRAGMA user_version = 2')
+                db.execute('PRAGMA user_version = 3')
             turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             result = turn.submit('query', {'panel': 'library'})
             self.assertTrue(result['ok'], result)
