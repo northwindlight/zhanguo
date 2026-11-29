@@ -10,7 +10,7 @@ from engine.session import SaveFormatError
 from .office import letter_fee
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
-STRATEGY = Path(__file__).with_name('strategy.md').read_text(encoding='utf-8')
+STRATEGY = Path(__file__).with_name('strategy.md').read_bytes().decode('utf-8')
 GUIDE = GUIDE_ORIGINAL + '\n\n' + STRATEGY
 GUIDE_MESSAGES = (
     '这是给你阅读的一次性《战国纵横家指南》原文和新增《谋略篇》。'
@@ -87,7 +87,8 @@ class DiplomatClient(LLMClient):
     kind = 'diplomat'
     version = '3'
 
-    def __init__(self, cfg, state=None, *, ui):
+    def __init__(self, cfg, state=None, *, ui, library_enabled=False):
+        self.library_enabled = library_enabled
         self.guide_revision = 0
         if isinstance(state, dict) and state.get('version') in ('1', '2', self.version):
             version = state['version']
@@ -114,6 +115,8 @@ class DiplomatClient(LLMClient):
         return saved
 
     def _chat_turn(self, messages, tools, **kwargs):
+        if self.library_enabled:
+            return super()._chat_turn(messages, tools, **kwargs)
         opening = GUIDE_MESSAGES[self.guide_revision]
         if opening:
             messages = [messages[0], {'role': 'user', 'content': opening}, *messages[1:]]
@@ -123,14 +126,16 @@ class DiplomatClient(LLMClient):
 
     def _system(self, player):
         text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
-                '可用 query(panel=guide) 重读私人指南，query(panel=manual) 查本局规则。')
-        if player.library_enabled:
-            text += ('空闲时可以用 query(panel=library) 选书阅读，也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
-                     '馆藏是作者在各自对局中的记述，引用时注明出处，局势与行动以本局事实和回执为准。')
-        return text
+                '可用 query(panel=manual) 查本局规则。')
+        if self.library_enabled:
+            return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》和《谋略篇》。'
+                           '用 query(panel=book) 按书号读正文。也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
+                           '引用馆藏时注明出处，局势与行动以本局事实和回执为准。')
+        return text + '可用 query(panel=guide) 重读私人指南。'
 
     def _context(self, player, obs, batch, tools):
-        return super()._context(player, obs, batch, tools, extra_input_tokens=GUIDE_TOKENS[self.guide_revision])
+        opening_tokens = 0 if self.library_enabled else GUIDE_TOKENS[self.guide_revision]
+        return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens)
 
     def _tail(self, obs, batch, tool_tokens):
         return json.dumps(obs['facts'], ensure_ascii=False), None

@@ -19,6 +19,15 @@ CREATE TABLE IF NOT EXISTS books (
 )
 """
 _BOOK_DETAILS = 'id, title, category, author, game, period, length(text) AS characters'
+_INSERT_BOOK = '''
+INSERT INTO books (id, title, category, author, game, period, text)
+VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+'''
+_INITIAL_SOURCE = '初始馆藏'
+_INITIAL_BOOKS = (
+    ('book:zhanguo-diplomat-guide', '纵横家指南', '指南', 'guide.md'),
+    ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略', 'strategy.md'),
+)
 
 
 def library_path(configured=None):
@@ -37,6 +46,26 @@ def _visible_text(value, label, *, maximum=None, empty=False):
     return value.strip() if maximum is not None else value
 
 
+def _seed_initial_books(db):
+    ids = [book[0] for book in _INITIAL_BOOKS]
+    placeholders = ', '.join('?' for _ in ids)
+    existing = {row['id'] for row in db.execute(f'SELECT id FROM books WHERE id IN ({placeholders})', ids)}
+    missing = [
+        (ident, title, category, '北风', _INITIAL_SOURCE, 0, Path(__file__).with_name(filename).read_bytes().decode('utf-8'))
+        for ident, title, category, filename in _INITIAL_BOOKS if ident not in existing
+    ]
+    if missing:
+        db.executemany(_INSERT_BOOK, missing)
+
+
+def _describe(row):
+    book = dict(row)
+    book.pop('sequence', None)
+    if book['game'] == _INITIAL_SOURCE:
+        book.update(author_role='游戏作者', period=None)
+    return book
+
+
 class DiplomatLibrary:
     def __init__(self, path):
         self.path = path
@@ -48,6 +77,7 @@ class DiplomatLibrary:
             with closing(sqlite3.connect(self.path)) as db, db:
                 db.row_factory = sqlite3.Row
                 db.execute(_SCHEMA)
+                _seed_initial_books(db)
                 yield db
         except (OSError, sqlite3.Error) as exc:
             raise ValueError('图书馆暂时无法访问') from exc
@@ -59,12 +89,9 @@ class DiplomatLibrary:
         identity = json.dumps([game, actor, title, category, text], ensure_ascii=False, separators=(',', ':'))
         ident = 'book:' + sha256(identity.encode('utf-8')).hexdigest()[:24]
         with self._open() as db:
-            result = db.execute('''
-                INSERT INTO books (id, title, category, author, game, period, text)
-                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
-            ''', (ident, title, category, author, game, period, text))
+            result = db.execute(_INSERT_BOOK, (ident, title, category, author, game, period, text))
             details = db.execute(f'SELECT {_BOOK_DETAILS} FROM books WHERE id = ?', (ident,)).fetchone()
-            return {**dict(details), 'published': result.rowcount == 1}
+            return {**_describe(details), 'published': result.rowcount == 1}
 
     def list_books(self, *, keyword='', category='', cursor=None, limit=20):
         keyword = _visible_text(keyword, '关键词', maximum=100, empty=True)
@@ -82,7 +109,7 @@ class DiplomatLibrary:
                 ORDER BY sequence DESC LIMIT ?
             ''', (cursor, cursor, category, category, keyword, keyword, keyword, keyword, keyword, limit+1)).fetchall()
         next_cursor = rows[limit-1]['sequence'] if len(rows) > limit else None
-        return {'books': [{key: row[key] for key in row.keys() if key != 'sequence'} for row in rows[:limit]],
+        return {'books': [_describe(row) for row in rows[:limit]],
                 'next_cursor': next_cursor}
 
     def read_book(self, *, id, offset=0, limit=2500):
@@ -97,4 +124,4 @@ class DiplomatLibrary:
         if row is None:
             raise ValueError('未找到这本书')
         next_offset = offset + len(row['text'])
-        return {**dict(row), 'offset': offset, 'next_offset': next_offset if next_offset < row['characters'] else None}
+        return {**_describe(row), 'offset': offset, 'next_offset': next_offset if next_offset < row['characters'] else None}

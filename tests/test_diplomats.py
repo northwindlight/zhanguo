@@ -1,8 +1,10 @@
 """Offline careers and court audiences through the released host entry points."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
@@ -12,6 +14,7 @@ from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
 from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, LIBRARY_TOOLS, STRATEGY, TOOLS
+from mods.dlc.diplomats.library import _INSERT_BOOK, _SCHEMA
 from mods.dlc.diplomats.office import letter_fee, town_centers
 from tests.test_orchestration import POLICY, reply
 from tests.test_player_clients import call
@@ -503,7 +506,7 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             if tools == ['decide_invitation']:
                 self.assertEqual(json.loads(messages[-1]['content'])['role'], '君主')
-                self.assertEqual([m['role'] for m in messages if GUIDE in m['content']], ['user'])
+                self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
             self.assertEqual(tools, ['audience_reply'])
@@ -520,7 +523,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('letter', ZHOU), ('gift', ZHOU)])
 
-    def test_each_diplomat_gets_the_full_guide_once_including_after_resume(self):
+    def test_legacy_diplomats_get_the_full_guide_once_including_after_resume(self):
         cfg = config()
         guides = {ident: 0 for ident in ('su', 'zhang')}
         strategy_only = dict.fromkeys(guides, 0)
@@ -549,7 +552,13 @@ class TestDiplomats(TestCase):
                 return reply(call('end', 'end_turn'))
             return act
 
-        host = self.start(cfg, {'zhou': court, **{name: visitor(name) for name in guides}})
+        template = self.start(cfg, {'zhou': court, **{name: visitor(name) for name in guides}})
+        data = template.to_save()
+        data['modules']['native:diplomats'].pop('library_enabled')
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy.json'
+            path.write_text(json.dumps(data), encoding='utf-8')
+            host = GameHost.load(path, cfg)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertEqual(turn.submit('query', {'panel': 'guide'})['data'], GUIDE)
         host.cycle()
@@ -709,6 +718,7 @@ class TestDiplomats(TestCase):
         def author(messages, tools):
             self.assertIn('write_book', tools)
             self.assertIn('空闲时可以用 query(panel=library)', messages[0]['content'])
+            self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
             return reply(call('publish', 'write_book', title='军屯见闻', category='谋略', text=text),
                          call('end', 'end_turn'))
 
@@ -731,8 +741,8 @@ class TestDiplomats(TestCase):
             reader_id = 'diplomat:gongsun'
             reader = DiplomatTurn(future.session, future.diplomat_clients[reader_id], reader_id, ZHOU)
             self.assertIn('library', reader.submit('query', {'panel': 'panels'})['data'])
-            catalogue = reader.submit('query', {'panel': 'library',
-                                               'arguments': {'category': '谋略', 'keyword': '免供'}})['data']
+            search = {'panel': 'library', 'arguments': {'category': '谋略', 'keyword': '修军屯，要先数清'}}
+            catalogue = reader.submit('query', search)['data']
             self.assertEqual(len(catalogue['books']), 1)
             entry = catalogue['books'][0]
             self.assertEqual((entry['title'], entry['author'], entry['game'], entry['period']),
@@ -755,7 +765,7 @@ class TestDiplomats(TestCase):
             future.save(save)
             resumed = GameHost.load(save, future.cfg)
             reopened = DiplomatTurn(resumed.session, resumed.diplomat_clients[reader_id], reader_id, ZHOU)
-            self.assertEqual(reopened.submit('query', {'panel': 'library'})['data'], catalogue)
+            self.assertEqual(reopened.submit('query', search)['data'], catalogue)
 
             copy = first.to_save()
             copy['modules']['native:diplomats'].pop('library_enabled')
@@ -793,4 +803,43 @@ class TestDiplomats(TestCase):
             page_two = turn.submit('query', {'panel': 'library',
                                             'arguments': {'limit': 1, 'cursor': page_one['next_cursor']}})['data']
             self.assertEqual(page_two['books'][0]['title'], '列国笔记')
-            self.assertIsNone(page_two['next_cursor'])
+            starter_books = turn.submit('query', {'panel': 'library',
+                  'arguments': {'limit': 2, 'cursor': page_two['next_cursor']}})['data']
+            self.assertEqual({row['title'] for row in starter_books['books']}, {'纵横家指南', '谋略篇'})
+            self.assertIsNone(starter_books['next_cursor'])
+
+    def test_initial_books_preserve_the_text_signature_and_existing_collection(self):
+        def idle(*_):
+            return reply(call('end', 'end_turn'))
+
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / 'books.sqlite3'
+            cfg = {**config(), 'diplomat_library': str(file)}
+            host = self.start(cfg, {model: idle for model in ('zhou', 'su', 'zhang')})
+            with closing(sqlite3.connect(file)) as db, db:
+                db.execute(_SCHEMA)
+                db.execute(_INSERT_BOOK, ('book:old-user-book', '旧馆书稿', '见闻', '公孙衍', 'past', 2, '原有正文'))
+            turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+            result = turn.submit('query', {'panel': 'library'})
+            self.assertTrue(result['ok'], result)
+            catalogue = {row['title']: row for row in result['data']['books']}
+            self.assertEqual(set(catalogue), {'纵横家指南', '谋略篇', '旧馆书稿'})
+            self.assertEqual(catalogue['旧馆书稿']['author'], '公孙衍')
+
+            for title, expected in (('纵横家指南', GUIDE_ORIGINAL), ('谋略篇', STRATEGY)):
+                record = catalogue[title]
+                self.assertEqual((record['author_role'], record['author'], record['game'], record['period']),
+                                 ('游戏作者', '北风', '初始馆藏', None))
+                arguments = {'id': record['id'], 'limit': 3500}
+                pages = []
+                while True:
+                    page = turn.submit('query', {'panel': 'book', 'arguments': arguments})
+                    self.assertTrue(page['ok'], page)
+                    pages.append(page['data']['text'])
+                    if page['data']['next_offset'] is None:
+                        break
+                    arguments['offset'] = page['data']['next_offset']
+                self.assertEqual(''.join(pages), expected)
+            future = GameHost.new(cfg)
+            later_turn = DiplomatTurn(future.session, future.diplomat_clients[SU], SU, ZHOU)
+            self.assertEqual(later_turn.submit('query', {'panel': 'library'})['data'], result['data'])

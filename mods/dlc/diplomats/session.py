@@ -116,8 +116,9 @@ class DiplomatSession(NativeSession):
         return self.library.publish(game=self._audit_stream, period=self.clock(), actor=actor,
                                     author=self.diplomat_configs[actor]['name'], title=title, category=category, text=text)
 
-    def _diplomat_models(self, records=None):
-        return {ident: DiplomatClient(cfg, records.get(ident) if records is not None else None, ui=self.presentation)
+    def _diplomat_models(self, records=None, *, library_enabled):
+        records = records or {}
+        return {ident: DiplomatClient(cfg, records.get(ident), ui=self.presentation, library_enabled=library_enabled)
                 for ident, cfg in self.diplomat_configs.items()}
 
     def diplomat_call(self, method, *args, **kwargs):
@@ -125,7 +126,7 @@ class DiplomatSession(NativeSession):
 
     def start(self):
         require_nations(self.cfg)
-        self.diplomat_clients = self._diplomat_models()
+        self.diplomat_clients = self._diplomat_models(library_enabled=True)
         super().start()
         self.diplomat_call('initialize', self.diplomat_configs.values())
 
@@ -139,17 +140,20 @@ class DiplomatSession(NativeSession):
 
     def restore(self, data):
         super().restore(data)
-        people = self.diplomat_call('to_save')['people']
+        office = self.diplomat_call('to_save')
+        people = office['people']
         expected = {ident: row['name'] for ident, row in self.diplomat_configs.items()}
         if {ident: person['name'] for ident, person in people.items()} != expected:
             raise SaveFormatError('纵横家名单与存档不一致')
         roles = {}
         for actor, client in self.clients.items():
             roles[actor] = (['minister', 'monarch'] if hasattr(client, 'monarch') else ['monarch']) if client.kind == 'llm' else []
-        if roles != self.diplomat_call('to_save')['roles']:
+        if roles != office['roles']:
             raise SaveFormatError('接见角色与存档不一致')
         try:
-            self.diplomat_clients = self._diplomat_models({ident: p['model_state'] for ident, p in people.items()})
+            self.diplomat_clients = self._diplomat_models(
+                {ident: p['model_state'] for ident, p in people.items()},
+                library_enabled=office.get('library_enabled', False))
         except (TypeError, ValueError, KeyError) as exc:
             raise SaveFormatError('纵横家模型状态无效') from exc
 
