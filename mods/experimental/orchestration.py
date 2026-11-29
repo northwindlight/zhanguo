@@ -1,6 +1,7 @@
 """One LLM seat, with consultation and consent-based temporary rule."""
 from copy import deepcopy
 from dataclasses import dataclass
+import json
 import math
 import re
 
@@ -16,6 +17,7 @@ HELP_LIMIT = 3
 MONARCH_STEPS = 20
 CONTROL_TURNS = 5
 LOG_PAGE = 40
+LOG_SNAPSHOT_TOKENS = 2000
 HANDOVER_SUMMARY_CHARS = 240
 POLICY_SECTIONS = ('direction','economy','diplomacy','military','intelligence')
 
@@ -120,6 +122,7 @@ class MonarchClient(LLMClient):
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='monarch')
         self.action_log = actions
         self._legacy_replay = state is not None
+        self._action_snapshot = ''
         self.publish = publish
         self.term = None
 
@@ -203,7 +206,32 @@ class MonarchClient(LLMClient):
         total = len(self.action_log)
         if total:
             tail += '\n'+self.ui.text('orchestration.log_hint',total=total,after=max(0,total-LOG_PAGE))
-        return tail, image
+        self._action_snapshot = self._opening_actions()
+        return tail+self._action_snapshot, image
+
+    def _opening_actions(self):
+        heading = '\n\n'+self.ui.text('orchestration.log_snapshot')
+        row_limit = LOG_SNAPSHOT_TOKENS-ctx.est_tokens(heading)
+        remaining = row_limit
+        lines = []
+        for row in reversed(self.action_log[-LOG_PAGE:]):
+            line = json.dumps(row,ensure_ascii=False,separators=(',',':'))
+            size = ctx.est_tokens(line)+1
+            if size>row_limit:
+                brief = {key:row[key] for key in ('id','period','action')}
+                brief['truncated'] = True
+                line = json.dumps(brief,ensure_ascii=False,separators=(',',':'))
+                size = ctx.est_tokens(line)+1
+            if size>remaining:break
+            lines.append(line)
+            remaining -= size
+        return heading+'\n'+'\n'.join(reversed(lines)) if lines else ''
+
+    def _replay_messages(self, messages):
+        if not self._action_snapshot:return messages
+        # The opening snapshot stays in this session's live prompt and never becomes replay.
+        first = messages[0]
+        return [{**first,'content':first['content'].removesuffix(self._action_snapshot)},*messages[1:]]
 
     def _policy_text(self, arguments):
         required = {*POLICY_SECTIONS,'gdp_growth_pct'}

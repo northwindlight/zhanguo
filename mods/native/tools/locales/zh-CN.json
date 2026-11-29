@@ -391,6 +391,7 @@
   "orchestration.log_tool": "分页读取本国全部实际行动与回执，含成功、拒绝和自动行动。after 是上页的 next_after，默认 0 从第一条读；limit 默认 40。",
   "orchestration.brief": "【首辅求助】\n{reason}",
   "orchestration.log_hint": "本国行动日志共 {total} 条。查最近一页可用 action_log(after={after})。",
+  "orchestration.log_snapshot": "【本国近期行动与回执】truncated 为 true 的记录可用 action_log(after=ID-1, limit=1) 查原文。",
   "orchestration.budget": "君主求助额度余 {remaining}/3。下一次恢复回合：{next_restore_period}。",
   "orchestration.expired": "本国缺少有效国策，回合无法结束。请调用 ask_monarch。求助额度余 {remaining}/3。",
   "orchestration.inactive": "本国当前已无法行动。",

@@ -165,6 +165,8 @@ class LLMClient:
 
     def _tail(self,obs,batch,tool_tokens):return self.ui.state(obs,batch['items'])
 
+    def _replay_messages(self,messages):return messages
+
     def _completion_action(self):return 'end_turn'
 
     def _completion_summary(self,action,receipt):
@@ -346,7 +348,7 @@ class LLMClient:
             messages.append({'role':'user','content':fallback})
             if emit:emit(fallback)
             if on_result:on_result('end_turn',{'summary':fallback},receipt)
-        record={'turn':obs['period'],'messages':deepcopy(messages[start:])}
+        record={'turn':obs['period'],'messages':deepcopy(self._replay_messages(messages[start:]))}
         record['_tokens']=ctx.messages_tokens(record['messages']);self.state.replay.append(record)
         self.state.event_cursor=batch['cursor']
         self._compact(player,messages,plan,tools,emit)

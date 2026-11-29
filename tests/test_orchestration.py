@@ -17,6 +17,7 @@ from tests.test_player_clients import FakeBackend, call
 
 QIN = 'scenario:qin'
 CHU = 'scenario:chu'
+ACTION_SNAPSHOT = '【本国近期行动与回执】'
 POLICY = {'direction':'先发展后择机', 'economy':'依据本国报告，先补电力与矿石',
           'gdp_growth_pct':15.5, 'diplomacy':'争取十回合边境缓冲',
           'military':'扩军前先锁定补给，保持当前防御兵力',
@@ -162,7 +163,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('memory_search',self.monarch.tools[0])
         brief=self.monarch.requests[0][-1]['content']
         self.assertIn('共享看板',self.monarch.requests[0][0]['content'])
-        self.assertNotIn('"quantity":5',brief)
+        self.assertIn('"quantity":5',brief)
         self.assertIn('【国策规划】',brief)
         log_reply=next(message['content'] for message in self.monarch.requests[1] if message.get('tool_call_id')=='log')
         self.assertIn('数量：5',log_reply)
@@ -206,8 +207,12 @@ class TestOrchestration(unittest.TestCase):
         initial_request=self.monarch.requests[0]
         self.assertLess(ctx.est_tokens(initial_request[-1]['content']),15000)
         self.assertIn('action_log(after=20)',initial_request[-1]['content'])
+        self.assertIn('"id":60,"period":0,"action":"economy","truncated":true',initial_request[-1]['content'])
         self.assertNotIn('回执正文',str(initial_request))
         self.assertIn('回执正文',str(self.monarch.requests[1]))
+        for request in self.monarch.requests:
+            self.assertEqual(str(request).count(ACTION_SNAPSHOT),1)
+        self.assertNotIn(ACTION_SNAPSHOT,str(client.monarch.state.replay))
 
     def test_twenty_rounds_quota_and_gate_survive_save_and_reload(self):
         options=cfg();host=GameHost.new(options)
@@ -222,6 +227,9 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual([r['ok'] for r in result if r['action']=='ask_monarch'],[True,True,True,False])
             self.assertEqual(len(self.monarch.requests),22)
             self.assertEqual(len(client.monarch.state.replay),3)
+            for request in self.monarch.requests[20:]:
+                self.assertIn(ACTION_SNAPSHOT,request[-1]['content'])
+                self.assertEqual(str(request).count(ACTION_SNAPSHOT),1)
             path=Path(tmp)/'session.json';host.save(path);host=GameHost.load(path,options)
             client=host.clients[QIN]
             self.assertEqual(client.requests,[0,0,0])
@@ -241,7 +249,7 @@ class TestOrchestration(unittest.TestCase):
             self.monarch.responses=[reply(call('p','plan',**POLICY))]
             host.cycle()
             self.assertEqual(host.player(QIN).query('government')['plan']['valid_until'],19)
-            brief=self.monarch.requests[-1][-1]['content']
+            brief=self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT,1)[0]
             self.assertIn('【国策规划】',brief)
             self.assertEqual(brief.count(POLICY['direction']),1)
 
