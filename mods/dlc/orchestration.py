@@ -436,6 +436,17 @@ class OrchestratedClient(LLMClient):
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.invalid_help'),code='invalid_arguments')
         return self.consult(player, reason)
 
+    def _gift_handoff(self, start):
+        lines = []
+        for row in self.action_log[start:]:
+            args, receipt = row['arguments'], row['receipt']
+            if (row['action'] != 'court' or not receipt['ok']
+                    or not isinstance(args, dict) or args.get('action') != 'gift'):
+                continue
+            data = {key: value for key, value in receipt['data'].items() if key != 'text'}
+            lines.append(self.ui.receipt({**receipt, 'data': data}, args))
+        return ('\n\n' + self.ui.text('orchestration.gift_handoff') + '\n' + '\n'.join(lines)) if lines else ''
+
     def consult(self, player, reason, *, meeting=None):
         period = player.query('government')['period']
         if not player.action_state()['can_act']:
@@ -449,6 +460,7 @@ class OrchestratedClient(LLMClient):
         self.requests.append(period)
         if self._emit:self._emit(self.ui.text('orchestration.called',model=self.monarch.cfg['model']))
         budget = self._budget(period)
+        start = len(self.action_log)
         try:
             # Planner chat is independent. The seat emits the policy via the
             # regular action receipt and keeps each role's replay private.
@@ -460,14 +472,15 @@ class OrchestratedClient(LLMClient):
             diagnostic=getattr(player,'report_fault',None)
             if diagnostic:diagnostic('君主议事',exc,stage=self.monarch.cfg['model'])
             message = self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__)
-            return local_receipt(player,period,'ask_monarch',message+' '+self._budget_text(budget),
+            return local_receipt(player,period,'ask_monarch',message+' '+self._budget_text(budget)+self._gift_handoff(start),
                                  code='monarch_endpoint',data=budget)
         finally:
             report=getattr(player,'report_model',None)
             if report:report('resume')
         if receipt is None and proposal is None:
             message = self.ui.text('orchestration.no_plan')+' '+self._budget_text(budget)
-            return local_receipt(player,period,'ask_monarch',message,code='monarch_no_plan',data=budget)
+            return local_receipt(player,period,'ask_monarch',message+self._gift_handoff(start),
+                                 code='monarch_no_plan',data=budget)
         message = self.ui.text('orchestration.published') if receipt else ''
         data = {**budget,'plan':receipt['data'] if receipt else player.query('government')['plan']}
         if proposal:
@@ -476,7 +489,7 @@ class OrchestratedClient(LLMClient):
             data['control_request'] = proposal.describe()
             if message:message += '\n'
             message += self.ui.text('orchestration.control_offered',**proposal.describe())
-        return local_receipt(player,period,'ask_monarch',message,data=data)
+        return local_receipt(player,period,'ask_monarch',message+self._gift_handoff(start),data=data)
 
     def _submit(self, player, action, arguments):
         period = self._observed_period

@@ -66,6 +66,105 @@ class TestDiplomats(TestCase):
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
 
+    def test_local_gifts_reduce_pending_funding_and_outside_gifts_stay_separate(self):
+        cfg = config()
+        def court(*_):
+            return reply(call('plan', 'plan', text='保障正常收支'), call('end', 'end_turn', summary='本回合国事完成'))
+
+        host = self.start(cfg, {'zhou': court, **{name: lambda *_: reply(call('end', 'end_turn'))
+                                               for name in ('su', 'zhang')}})
+        visitor = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertTrue(visitor.submit('request_funds', {'amount': 20, 'text': '准备外交行程'})['ok'])
+
+        palace = host.player(ZHOU)
+        treasury = host.world.resources.balance(ZHOU, 'native:gold')
+        outside = host.player(QIN).submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 8})
+        self.assertTrue(outside['ok'])
+        self.assertNotIn('funding_remaining', outside['data'])
+        self.assertEqual(host.diplomat_call('read', SU)['funds']['amount'], 20)
+
+        half = palace.submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 7})
+        self.assertTrue(half['ok'])
+        self.assertEqual(half['data']['funding_remaining'], 13)
+        self.assertEqual(palace.query('diplomat_status')['visitors'][0]['funds']['amount'], 13)
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury - 7)
+        host.cycle()
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            palace = host.player(ZHOU)
+            self.assertEqual(palace.query('diplomat_status')['visitors'][0]['funds']['amount'], 13)
+
+        treasury = host.world.resources.balance(ZHOU, 'native:gold')
+        excess = palace.submit('court', {'action': 'pay', 'diplomat': SU, 'amount': 20})
+        self.assertFalse(excess['ok'])
+        self.assertIn('只剩 13 金待付', excess['message'])
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury)
+
+        rest = palace.submit('court', {'action': 'pay', 'diplomat': SU, 'amount': 13})
+        self.assertTrue(rest['ok'])
+        self.assertEqual(rest['data']['funding_remaining'], 0)
+        self.assertIsNone(host.diplomat_call('read', SU)['funds'])
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], 228)
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury - 13)
+
+    def test_monarch_gift_pays_the_request_and_is_reported_to_minister(self):
+        for endpoint_fault in (False, True):
+            with self.subTest(endpoint_fault=endpoint_fault):
+                spoke = set()
+                handoffs = []
+                court_gifts = []
+
+                def minister(messages, tools):
+                    period = host.clock()
+                    if period not in spoke:
+                        spoke.add(period)
+                        return reply(call('ask', 'ask_monarch', reason='请君主定国策与经费'))
+                    if period == 1 and not handoffs:
+                        handoffs.append(next(row['content'] for row in reversed(messages) if row.get('tool_call_id')=='ask'))
+                        return reply(call('repeat', 'court', action='pay', diplomat=SU, amount=20),
+                                     call('end', 'end_turn', summary='按有效国策继续办事。'))
+                    return reply(call('end', 'end_turn', summary='本期国事已经结束。'))
+
+                def king(messages, tools):
+                    if host.clock() == 1:
+                        gift = next((row['content'] for row in reversed(messages) if row.get('tool_call_id')=='gift'), None)
+                        if gift is None:
+                            return reply(call('gift', 'court', action='gift', diplomat=SU, amount=20))
+                        court_gifts.append(gift)
+                        if endpoint_fault:
+                            raise EndpointError('模拟议事请求失败', status_code=403)
+                    return reply(call('plan', 'plan', **POLICY))
+
+                def visitor(messages, tools):
+                    if host.clock() == 0:
+                        return reply(call('funds', 'request_funds', amount=20, text='外交经费'),
+                                     call('end', 'end_turn'))
+                    return reply(call('end', 'end_turn'))
+
+                host = self.start(config(ministers=True), {'zhou': minister, 'king': king, 'su': visitor,
+                                  'zhang': lambda *_: reply(call('end', 'end_turn'))})
+                host.cycle()
+                self.assertEqual(host.diplomat_call('read', SU)['funds']['amount'], 20)
+                host.cycle()
+                self.assertEqual(len(handoffs), 1)
+                self.assertEqual(len(court_gifts), 1)
+                for text in (handoffs[0], court_gifts[0]):
+                    self.assertIn('已将20金赠给苏秦，钱已到账', text)
+                    self.assertIn('原请款，已付清', text)
+                self.assertIn('君主在本次议事已完成以下赠金', handoffs[0])
+                visitor_state = host.diplomat_call('read', SU)
+                self.assertIsNone(visitor_state['funds'])
+                self.assertEqual(visitor_state['gold'], 220)
+                self.assertEqual([row['amount'] for row in visitor_state['inbox'] if row['kind']=='gift'], [20])
+                payments = [row for row in host.audit if row['action']=='court' and row['actor']==ZHOU]
+                gift, duplicate = (row['receipt'] for row in payments)
+                self.assertTrue(gift['ok'])
+                self.assertFalse(duplicate['ok'])
+                self.assertIn('没有待支付的请款', duplicate['message'])
+
     def test_costs_use_completed_town_halls_and_character_blocks(self):
         sites = [SimpleNamespace(id=i, owner=actor, position=point)
                  for i, actor, point in ((1, ZHOU, (0, 0)), (2, ZHOU, (2, 4)), (3, QIN, (8, 8)), (4, QIN, (20, 20)))]

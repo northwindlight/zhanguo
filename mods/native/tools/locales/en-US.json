@@ -401,6 +401,7 @@
   "orchestration.log_tool": "Page through all of this nation's actual actions and receipts, including rejected and automated actions. Set after to the previous next_after or omit it to start at the beginning. Default limit: 40.",
   "orchestration.brief": "First minister's request\n{reason}",
   "orchestration.log_hint": "The national action log has {total} records. Read the latest page with action_log(after={after}).",
+  "orchestration.gift_handoff": "The monarch sent the following gold during this consultation.",
   "orchestration.receipt_remaining": "You can consult the monarch {remaining} more times.",
   "orchestration.receipt_used": "You used consultations on these turns: {periods}.",
   "orchestration.receipt_restores": "Consultations become available again on these turns: {periods}.",

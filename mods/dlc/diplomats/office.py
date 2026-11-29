@@ -260,6 +260,10 @@ class DiplomatOffice:
                 data = {'text': text_field(text or '本次请见未获同意。')}
                 person['audience'] = None
         elif action == 'pay':
+            if person['funds'] is None:
+                raise ValueError(f'{person["name"]}没有待支付的请款。如要额外给钱，请用赠金。')
+            if positive_gold(amount) > person['funds']['amount']:
+                raise ValueError(f'{person["name"]}的请款只剩 {person["funds"]["amount"]} 金待付。请按实际余额支付。')
             return {**self.pay(actor, diplomat, amount, text=text), **name}
         elif action == 'decline_funds':
             if person['funds'] is None:
@@ -361,9 +365,19 @@ class DiplomatOffice:
             person['evidence']['income'].append({'period': message['period'], 'source': actor,
                                                  'kind': 'gift', 'amount': message['amount']})
             self._receive_mail(person, message)
+            result.update(self._credit_funding_request(actor, person, message['amount']))
         else:
             result['arrival'] = self._queue_letter(ident, message)
         return result
+
+    @staticmethod
+    def _credit_funding_request(actor, person, amount):
+        request = person['funds']
+        if actor != person['host'] or request is None:
+            return {}
+        remaining = max(0, request['amount'] - amount)
+        person['funds'] = {**request, 'amount': remaining} if remaining else None
+        return {'funding_remaining': remaining}
 
     def pay(self, actor, ident, amount, *, text=''):
         self._write()
@@ -377,11 +391,11 @@ class DiplomatOffice:
         person['gold'] += amount
         person['evidence']['income'].append({'period': self._period(), 'source': actor,
                                              'kind': 'payment', 'amount': amount})
-        person['funds'] = None
+        funding = self._credit_funding_request(actor, person, amount)
         self._history(person, 'paid', host=actor, amount=amount, text=reason)
         self._notice('payment', person, actor, f'{person["name"]} 获得本国国库支付的 {amount} 金。',
                      amount=amount, text=reason)
-        return {'diplomat': ident, 'amount': amount, 'text': reason}
+        return {'diplomat': ident, 'amount': amount, 'text': reason, **funding}
 
     def investigate(self, actor, ident):
         self._write()

@@ -47,6 +47,10 @@ def court_receipt(args, receipt, actor, ctx):
         elif verb == 'spy':
             values.update(fee=ctx.money(data['fee']), ready=data['ready'], number=data['id'])
         result = ctx.text(f'diplomat.result.{verb}', **values)
+        if 'funding_remaining' in data:
+            remaining = data['funding_remaining']
+            result += ' ' + (ctx.text('diplomat.result.funds_remaining', amount=ctx.money(remaining))
+                             if remaining else ctx.text('diplomat.result.funds_paid'))
     if data.get('text'):
         result += '\n' + ctx.text('diplomat.result.words', words=data['text'])
     return result

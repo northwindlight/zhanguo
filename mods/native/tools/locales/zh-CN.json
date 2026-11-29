@@ -392,6 +392,7 @@
   "orchestration.log_tool": "分页读取本国全部实际行动与回执，含成功、拒绝和自动行动。after 是上页的 next_after，默认 0 从第一条读；limit 默认 40。",
   "orchestration.brief": "【首辅求助】\n{reason}",
   "orchestration.log_hint": "本国行动日志共 {total} 条。查最近一页可用 action_log(after={after})。",
+  "orchestration.gift_handoff": "君主在本次议事已完成以下赠金。",
   "orchestration.receipt_remaining": "还可以请君主议事 {remaining} 次。",
   "orchestration.receipt_used": "议事额度用在第 {periods} 回合。",
   "orchestration.receipt_restores": "额度将在第 {periods} 回合恢复。",
