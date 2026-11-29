@@ -808,7 +808,7 @@ class TestDiplomats(TestCase):
             self.assertEqual({row['title'] for row in starter_books['books']}, {'纵横家指南', '谋略篇'})
             self.assertIsNone(starter_books['next_cursor'])
 
-    def test_initial_books_preserve_the_text_signature_and_existing_collection(self):
+    def test_initial_books_refresh_their_text_and_preserve_existing_collection(self):
         def idle(*_):
             return reply(call('end', 'end_turn'))
 
@@ -819,12 +819,17 @@ class TestDiplomats(TestCase):
             with closing(sqlite3.connect(file)) as db, db:
                 db.execute(_SCHEMA)
                 db.execute(_INSERT_BOOK, ('book:old-user-book', '旧馆书稿', '见闻', '公孙衍', 'past', 2, '原有正文'))
+                db.execute(_INSERT_BOOK, ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略',
+                                          '北风', '初始馆藏', 0, '馆藏里的旧版谋略篇'))
             turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             result = turn.submit('query', {'panel': 'library'})
             self.assertTrue(result['ok'], result)
             catalogue = {row['title']: row for row in result['data']['books']}
             self.assertEqual(set(catalogue), {'纵横家指南', '谋略篇', '旧馆书稿'})
             self.assertEqual(catalogue['旧馆书稿']['author'], '公孙衍')
+            self.assertEqual(catalogue['谋略篇']['id'], 'book:zhanguo-diplomat-strategy')
+            own_book = turn.submit('query', {'panel': 'book', 'arguments': {'id': 'book:old-user-book'}})
+            self.assertEqual(own_book['data']['text'], '原有正文')
 
             for title, expected in (('纵横家指南', GUIDE_ORIGINAL), ('谋略篇', STRATEGY)):
                 record = catalogue[title]

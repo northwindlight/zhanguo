@@ -23,6 +23,13 @@ _INSERT_BOOK = '''
 INSERT INTO books (id, title, category, author, game, period, text)
 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
 '''
+_UPSERT_INITIAL_BOOK = '''
+INSERT INTO books (id, title, category, author, game, period, text)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET text = excluded.text
+WHERE books.game = excluded.game AND books.text <> excluded.text
+'''
+_INITIAL_CATALOGUE_REVISION = 1
 _INITIAL_SOURCE = '初始馆藏'
 _INITIAL_BOOKS = (
     ('book:zhanguo-diplomat-guide', '纵横家指南', '指南', 'guide.md'),
@@ -47,15 +54,18 @@ def _visible_text(value, label, *, maximum=None, empty=False):
 
 
 def _seed_initial_books(db):
-    ids = [book[0] for book in _INITIAL_BOOKS]
-    placeholders = ', '.join('?' for _ in ids)
-    existing = {row['id'] for row in db.execute(f'SELECT id FROM books WHERE id IN ({placeholders})', ids)}
-    missing = [
-        (ident, title, category, '北风', _INITIAL_SOURCE, 0, Path(__file__).with_name(filename).read_bytes().decode('utf-8'))
-        for ident, title, category, filename in _INITIAL_BOOKS if ident not in existing
-    ]
-    if missing:
-        db.executemany(_INSERT_BOOK, missing)
+    revision = db.execute('PRAGMA user_version').fetchone()[0]
+    if revision >= _INITIAL_CATALOGUE_REVISION:
+        return
+    db.execute('BEGIN IMMEDIATE')
+    if db.execute('PRAGMA user_version').fetchone()[0] >= _INITIAL_CATALOGUE_REVISION:
+        return
+    db.executemany(_UPSERT_INITIAL_BOOK, [
+        (ident, title, category, '北风', _INITIAL_SOURCE, 0,
+         Path(__file__).with_name(filename).read_bytes().decode('utf-8'))
+        for ident, title, category, filename in _INITIAL_BOOKS
+    ])
+    db.execute(f'PRAGMA user_version = {_INITIAL_CATALOGUE_REVISION}')
 
 
 def _describe(row):
