@@ -91,7 +91,10 @@ class ModelView:
         text=self.text(key)+'\n'+str(self.cfg.get('system_prompt') or '')+'\n'+str(self.cfg.get('extra_summary') or '')
         text+='\n'+self._tool_guidance()
         if 'plan' in self.tool_names:
-            text+='国策是跨回合战略：经济、军事、情报、外交的目标、优先级、资源约束和调整条件应充分说明。'
+            outline = '国策是跨回合战略：经济、军事、情报、外交的目标、优先级、资源约束和调整条件应充分说明。'
+            if self.role == 'player':
+                outline = self.text.resolve('llm.policy_outline', outline)
+            text += '\n' + outline
         if 'end_turn' in self.tool_names:
             text+='end_turn 的 summary 只用一两句写实际结果，详细流水已有回执。'
         text+='先阅读当前状态和行动简报；已有资料无需重复查询。互不依赖的工具可在同一批调用，依赖前一步结果的行动等待回执。'

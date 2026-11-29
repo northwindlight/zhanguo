@@ -8,7 +8,7 @@ from engine.player import API_VERSION, wire
 from engine.runtime import Tool
 from engine.session import SaveFormatError
 from mods.native.session import NativeSession
-from .client import DiplomatClient, DiplomatTurn, GUIDE
+from .client import DiplomatClient, DiplomatTurn
 from .config import require_nations
 from .ranking import calculate
 from .office import AUDIENCE_LIMIT, CAPABILITY, positive_gold, text_field
@@ -31,10 +31,10 @@ COURT_REPLY = Tool('audience_reply', court_reply, description='当面发言。te
 def reply(client, system, context, transcript, *, court):
     tool = COURT_REPLY if court else DIPLOMAT_REPLY
     request = {'facts': context, 'public_transcript': transcript}
-    msg, stats = client._provider().chat_turn(
+    msg, stats = client._chat_turn(
         [{'role': 'system', 'content': system},
          {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
-        [tool.schema()], client._request_config())
+        [tool.schema()])
     client._usage(stats)
     calls = msg.get('tool_calls') or []
     if not calls:
@@ -269,10 +269,10 @@ class DiplomatSession(NativeSession):
         lines = {'host': turn.observe()['facts']['host_name'], 'role': ROLE_NAMES[meeting['role']],
                  'invitation': meeting['text'], 'wallet': turn.observe()['facts']['gold']}
         try:
-            msg, stats = turn.client._provider().chat_turn(
-                [{'role': 'system', 'content': GUIDE + '\n请用 decide_invitation 表示是否接受本轮召见。'},
+            msg, stats = turn.client._chat_turn(
+                [{'role': 'system', 'content': '你是纵横家。请用 decide_invitation 表示是否接受本轮召见。'},
                  {'role': 'user', 'content': json.dumps(lines, ensure_ascii=False)}],
-                [INVITATION_REPLY.schema()], turn.client._request_config())
+                [INVITATION_REPLY.schema()])
             turn.client._usage(stats)
             calls = msg.get('tool_calls') or []
             if len(calls) == 1 and calls[0].get('function', {}).get('name') == 'decide_invitation':
@@ -331,7 +331,7 @@ class DiplomatSession(NativeSession):
                    'intelligence': turn.call('current_intelligence', turn.actor)}
         visitor_context = {**context, 'wallet': personal['gold'], 'routes': personal['routes'],
                            'recent_history': personal['recent_history']}
-        visitor_system = GUIDE + f'\n你正接受{title}接见。当前只进行面谈。每方最多八次发言。'
+        visitor_system = f'你是纵横家，正接受{title}接见。当前只进行面谈。每方最多八次发言。'
         court_system = (f'你是 {personal["host_name"]} 的{title}。当前国事行动暂缓。'
                         '现在接见一名纵横家，核对本国国策与证据。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')

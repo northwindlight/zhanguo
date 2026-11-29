@@ -93,6 +93,9 @@ class LLMClient:
     def _request_config(self):
         return {**self.cfg,'_ui_expand_message':self.presentation.expand_message}
 
+    def _chat_turn(self, messages, tools, **kwargs):
+        return self._provider().chat_turn(messages, tools, self._request_config(), **kwargs)
+
     def _system(self,player):
         text=self.ui.system()
         state=player.action_state() if hasattr(player,'action_state') else {}
@@ -180,8 +183,8 @@ class LLMClient:
 
     def _cache_key(self,player):return player.actor
 
-    def _context(self,player,obs,batch,tools):
-        tool_tokens=ctx.est_tokens(json.dumps(tools,ensure_ascii=False))
+    def _context(self,player,obs,batch,tools,*,extra_input_tokens=0):
+        tool_tokens=ctx.est_tokens(json.dumps(tools,ensure_ascii=False))+extra_input_tokens
         tail,image=self._tail(obs,batch,tool_tokens)
         return ctx.build(cfg=self.cfg,mem=self.state.replay,sums=self.state.summaries,blocks=self.state.blocks,
                          system_text=self._system(player),tail_text=tail,tail_map=image,archive_messages=self.ui.text,
@@ -279,7 +282,7 @@ class LLMClient:
             def delta(kind, text):
                 stream('reset' if kind=='reset' else 'delta',kind=kind,text=text)
             try:
-                msg,stats=self._provider().chat_turn(messages,tools,self._request_config(),
+                msg,stats=self._chat_turn(messages,tools,
                     on_retry=(lambda attempt,error,wait,total:emit(self.ui.text('llm.retry',actor=player.actor,attempt=attempt,total=total,error=error,wait=wait))) if emit else None,
                     **({'on_delta':delta} if on_stream else {}))
             except Exception:

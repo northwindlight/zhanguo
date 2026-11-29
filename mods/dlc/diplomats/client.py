@@ -2,12 +2,17 @@
 import json
 from pathlib import Path
 
+from clients.context import est_tokens
 from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
+from engine.session import SaveFormatError
 from .office import letter_fee
 
-GUIDE = Path(__file__).with_name('guide.md').read_text(encoding='utf-8')
+GUIDE = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
+GUIDE_INTRO = ('这是给你阅读的一次性《战国纵横家指南》原文。行事策略供参考，'
+               '费用、权限、时序和胜利条件以本局工具、回执与游戏说明书附录为准。\n\n' + GUIDE)
+GUIDE_TOKENS = est_tokens(GUIDE_INTRO)
 
 
 def query(turn, actor, panel: str = 'state', arguments: dict | None = None):
@@ -59,13 +64,40 @@ TOOLS = {tool.name: tool for tool in (
 
 class DiplomatClient(LLMClient):
     kind = 'diplomat'
-    version = '1'
+    version = '2'
 
     def __init__(self, cfg, state=None, *, ui):
+        self.guide_seen = False
+        if isinstance(state, dict) and state.get('version') == self.version:
+            saved = state.get('state')
+            if not isinstance(saved, dict) or type(saved.get('guide_seen')) is not bool:
+                raise SaveFormatError('Invalid diplomat guide state')
+            self.guide_seen = saved['guide_seen']
+            state = {**state, 'state': {key: value for key, value in saved.items() if key != 'guide_seen'}}
+        elif isinstance(state, dict) and state.get('version') == '1':
+            state = {**state, 'version': self.version}
         super().__init__(cfg, record=state, ui=ui, role='diplomat')
 
+    def to_save(self):
+        saved = super().to_save()
+        saved['state']['guide_seen'] = self.guide_seen
+        return saved
+
+    def _chat_turn(self, messages, tools, **kwargs):
+        if not self.guide_seen:
+            introduction = {'role': 'user', 'content': GUIDE_INTRO}
+            messages = [messages[0], introduction, *messages[1:]]
+            result = super()._chat_turn(messages, tools, **kwargs)
+            self.guide_seen = True
+            return result
+        return super()._chat_turn(messages, tools, **kwargs)
+
     def _system(self, player):
-        return GUIDE + '\n你的名字是 ' + self.cfg['name'] + '。'
+        return (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
+                '可用 query(panel=guide) 重读私人指南，query(panel=manual) 查本局规则。')
+
+    def _context(self, player, obs, batch, tools):
+        return super()._context(player, obs, batch, tools, extra_input_tokens=0 if self.guide_seen else GUIDE_TOKENS)
 
     def _tail(self, obs, batch, tool_tokens):
         return json.dumps(obs['facts'], ensure_ascii=False), None

@@ -24,10 +24,10 @@ def _model_choice(client, tool, system, facts, validate):
     error = ''
     for _ in range(3):
         try:
-            response, stats = client._provider().chat_turn(
+            response, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
                  {'role': 'user', 'content': json.dumps({**facts, 'previous_error': error}, ensure_ascii=False)}],
-                [tool.schema()], client._request_config())
+                [tool.schema()])
             client._usage(stats)
             calls = response.get('tool_calls') or []
             if len(calls) != 1 or calls[0].get('function', {}).get('name') != tool.name:
@@ -109,6 +109,7 @@ def calculate(session, people):
                 for entry in person['history'][-12:]],
              'correspondence_with': list(dict.fromkeys(m['nation'] for m in person['evidence']['letters']))},
             lambda args: _selection(args, roster))
+        session.diplomat_call('remember', ident, client.to_save())
         if selection is None:
             result['reason'] = '纵横家未提交有效评委名单'
             continue

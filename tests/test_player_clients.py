@@ -221,6 +221,29 @@ class TestSessionHost(unittest.TestCase):
             self.assertEqual(h.to_save(),loaded.to_save())
             for _ in range(3):h.cycle();loaded.cycle();self.assertEqual(h.to_save(),loaded.to_save())
 
+    def test_single_monarch_gets_policy_outline_and_may_publish_short_text(self):
+        for edition in ('mods.toml', 'mods.experimental.toml'):
+            with self.subTest(edition=edition):
+                cfg = {**self.cfg(), 'mods': edition}
+                cfg['nations'][0]['client'] = 'llm'
+                if edition == 'mods.experimental.toml':
+                    cfg['experimental_features'] = {'council': False, 'scripts': False, 'combat_research': False}
+                host = GameHost.new(cfg)
+                client = host.clients[Q]
+                plan = next(row['function'] for row in client._schemas(host.player(Q)) if row['function']['name'] == 'plan')
+                self.assertEqual(plan['parameters']['required'], ['text'])
+                client._backend = FakeBackend([{'tool_calls': [
+                    call('plan', 'plan', text='发展'),
+                    call('trade', 'economy', action='buy', resource='wood', quantity=1),
+                    call('end', 'end_turn', summary='完成本期经营与备料'),
+                ]}])
+                receipts = [row for row in host.cycle() if row['actor'] == Q]
+                self.assertEqual([row['ok'] for row in receipts], [True, True, True])
+                prompt = client._backend.requests[0][0]['content']
+                for subject in ('总路线', '经济写', '外交写', '军事写', '情报写', '十回合增长目标'):
+                    self.assertIn(subject, prompt)
+                self.assertEqual(host.player(Q).query('government')['plan']['text'], '发展')
+
     def test_hybrid_llm_rule_roundtrip_never_persists_api_keys(self):
         cfg=self.cfg();cfg['nations'][0].update(client='llm',api_key='synthetic-secret')
         h=GameHost.new(cfg);h.clients[Q]._backend=FakeBackend();h.cycle()

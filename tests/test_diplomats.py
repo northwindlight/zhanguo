@@ -10,7 +10,7 @@ from unittest.mock import patch
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
-from mods.dlc.diplomats.client import DiplomatTurn, TOOLS
+from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, TOOLS
 from mods.dlc.diplomats.office import letter_fee, town_centers
 from tests.test_orchestration import POLICY, reply
 from tests.test_player_clients import call
@@ -487,9 +487,11 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             if tools == ['decide_invitation']:
                 self.assertEqual(json.loads(messages[-1]['content'])['role'], '君主')
+                self.assertEqual([m['role'] for m in messages if GUIDE in m['content']], ['user'])
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
             self.assertEqual(tools, ['audience_reply'])
+            self.assertFalse(any(GUIDE in m['content'] for m in messages))
             trace.append('su-audience')
             return reply(call('reply', 'audience_reply', text='先统一粮仓用度。'))
 
@@ -501,3 +503,49 @@ class TestDiplomats(TestCase):
         person = host.diplomat_call('read', SU)
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('letter', ZHOU), ('gift', ZHOU)])
+
+    def test_each_diplomat_gets_the_full_guide_once_including_after_resume(self):
+        cfg = config()
+        guides = {ident: 0 for ident in ('su', 'zhang')}
+        requests = {ident: 0 for ident in guides}
+
+        def court(*_):
+            return reply(call('policy', 'plan', text='整顿内政'),
+                         call('end', 'end_turn', summary='办完当前朝廷国事。'))
+
+        def visitor(name):
+            def act(messages, tools):
+                requests[name] += 1
+                self.assertNotIn(GUIDE, messages[0]['content'])
+                for message in messages:
+                    if GUIDE in message['content']:
+                        self.assertEqual(message['role'], 'user')
+                        self.assertTrue(message['content'].endswith(GUIDE))
+                        guides[name] += 1
+                if requests[name] == 1:
+                    return reply(call('cash', 'query', panel='state'))
+                return reply(call('end', 'end_turn'))
+            return act
+
+        host = self.start(cfg, {'zhou': court, **{name: visitor(name) for name in guides}})
+        turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertEqual(turn.submit('query', {'panel': 'guide'})['data'], GUIDE)
+        host.cycle()
+        self.assertEqual(guides, {'su': 1, 'zhang': 1})
+        self.assertEqual(requests, {'su': 2, 'zhang': 2})
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            self.assertTrue(all(client.guide_seen for client in host.diplomat_clients.values()))
+            host.cycle()
+            self.assertEqual(guides, {'su': 1, 'zhang': 1})
+            self.assertEqual(requests, {'su': 3, 'zhang': 3})
+            old = json.loads(path.read_text(encoding='utf-8'))
+            model = old['modules']['native:diplomats']['people'][SU]['model_state']
+            model['version'] = '1'
+            del model['state']['guide_seen']
+            path.write_text(json.dumps(old), encoding='utf-8')
+            old_host = GameHost.load(path, cfg)
+            old_host.cycle()
+            self.assertEqual(guides, {'su': 2, 'zhang': 1})
