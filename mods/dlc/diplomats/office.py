@@ -453,16 +453,6 @@ class DiplomatOffice:
                      id=ident, amount=amount, text=reason)
         return {'host': host, 'gold': person['gold'], 'amount': amount}
 
-    def propose_reform(self, ident, text):
-        self._write()
-        person = self._person(ident)
-        host = person['host']
-        self._nation(host)
-        text = text_field(text)
-        self._history(person, 'reform', host=host, text=text)
-        self._notice('reform', person, host, f'{person["name"]} 献策：{text}', id=ident, text=text)
-        return {'host': host, 'text': text}
-
     def visitors(self, host):
         return tuple(ident for ident, person in self.people.items() if person['host'] == host)
 
@@ -699,7 +689,7 @@ class DiplomatMod(GameMod):
         return (RuleSection('纵横家往来',
             'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
             'court 可赠金、寄信、处理请见。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
-            '次回合得资金来源和真实书信。接见在国事期间进行。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
+            '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
             '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。首辅结束回合前先处理请见首辅的待办。',
             keywords=('纵横家','court','spy','接见'), system=True),)
 

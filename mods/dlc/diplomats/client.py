@@ -48,10 +48,6 @@ def travel(turn, actor, target: str, mode: str = 'paid'):
     return result
 
 
-def propose_reform(turn, actor, text: str):
-    return turn.call('propose_reform', actor, text)
-
-
 def write_book(turn, actor, title: str, text: str, category: str = '见闻'):
     return turn.session.publish_book(actor, title, category, text)
 
@@ -67,11 +63,10 @@ QUERY_DESCRIPTION = 'state 查个人余额，host 查驻在国当期谍报，pan
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
     Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金，支付后即入收件方信箱。'),
-    Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 写明目的、证据和对该国的收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
+    Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。text 简述议题，改革方案在密谈中当面提出。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中不行动。'),
-    Tool('propose_reform', propose_reform, description='向驻在国君主或首辅免费送达改革建议，写明事实、执行顺序、代价和检验办法。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
 
@@ -125,7 +120,7 @@ class DiplomatClient(LLMClient):
         return result
 
     def _system(self, player):
-        text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
+        text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。密谈时向君主或首辅当面提出国策和改革建议。'
                 '可用 query(panel=manual) 查本局规则。')
         if self.library_enabled:
             return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》和《谋略篇》。'

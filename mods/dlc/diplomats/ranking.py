@@ -61,18 +61,16 @@ def _score_evidence(person, country):
     history = [entry for entry in person['history'] if entry.get('host') == country]
     letters = [entry for entry in records['letters'] if entry.get('nation') == country]
     payments = [entry for entry in records['income'] if entry['source'] == country and entry['kind'] != 'opening']
-    reforms = [entry['text'] for entry in history if entry['action'] == 'reform']
     audiences = [entry for entry in history if entry['action'] == 'audience' and entry['role'] == 'monarch']
     return {
         'diplomat': person['name'],
         'letters': [{**entry, 'text': entry['text'][:800]} for entry in letters[-12:]],
         'payments': payments[-12:],
-        'reforms': [text[:800] for text in reforms[-6:]],
         'monarch_audiences': [
             {'period': entry['period'], 'turns': [
                 {**turn, 'text': turn['text'][:500]} for turn in entry['turns']]}
             for entry in audiences[-2:]],
-        'totals': {'letters': len(letters), 'payments': len(payments), 'reforms': len(reforms)},
+        'totals': {'letters': len(letters), 'payments': len(payments)},
         'evidence_complete': records['complete'],
     }
 
@@ -81,10 +79,9 @@ def _rule_score(facts):
     # A non-model court can judge recorded cooperation with an explicit rubric.
     totals = facts['totals']
     cooperation = min(30, 8 * totals['payments'])
-    work = min(15, 5 * totals['reforms'])
     communication = min(5, totals['letters'])
-    return {'score': 50 + cooperation + work + communication,
-            'reason': '规则评议以 50 分为中性，按实际资助、送达朝廷的献策和书信往来补分。'}
+    return {'score': 50 + cooperation + communication,
+            'reason': '规则评议以 50 分为中性，按实际资助和书信往来补分。'}
 
 
 def calculate(session, people):

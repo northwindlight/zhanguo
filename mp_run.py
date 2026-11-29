@@ -129,9 +129,7 @@ class Observer:
         identity=self.ui.text('console.model_identity',actor=label,model=info['model'] or 'LLM',protocol=protocol)
         heading=identity+'\n'+info['text'].replace('🧠 '+actor+' ','🧠 '+label+' ',1)
         if self.ordered_turns:
-            if journal:
-                if actor in self.diplomat_hosts:self.line(heading)
-                else:to_journal(self.path,heading)
+            if journal:to_journal(self.path,heading)
         elif journal:panel_note(self.path,heading,head=True)
         elif CONSOLE is not None and CONSOLE.panel_on:CONSOLE.set_panel(head=heading)
     def audience_event(self,actor,fields):
@@ -143,21 +141,18 @@ class Observer:
                 context=self.model_contexts.get(actor)
                 if context is not None:self.show_model_context(actor,context,journal=False)
             return
-        heading=f'【密谈】{fields["court"]}与{fields["visitor"]} · 第 {fields["period"]} 国事回合'
         speaker=fields['speaker']
-        if stage=='consent':
-            status=f'等待 {speaker} 答复召见'
-        else:
-            heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
-            if stage=='spoken':
-                echo_line(f'{heading} · {speaker}发言\n{fields["text"]}')
-                return
-            status=f'{speaker}正在发言，等待模型答复'
-        if panel:
+        if stage=='spoken':
+            echo_line(f'🗣 【密谈 {fields["round"]}/{fields["limit"]}】{speaker} {fields["text"]}')
+        elif panel:
+            heading=f'【密谈】{fields["court"]}与{fields["visitor"]}'
+            if stage=='consent':
+                status=f'等待 {speaker} 答复召见'
+            else:
+                heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
+                status=f'{speaker}正在发言'
             CONSOLE.clear_panel()
             CONSOLE.set_panel(head=heading,note=status)
-        else:
-            echo_line(f'{heading} · {status}')
     def model_event(self,actor,event,fields):
         if event=='context':
             self.actor_start(actor)
@@ -255,7 +250,7 @@ class Observer:
         names=self.names();label=names.get(actor,actor)
         host=self.diplomat_hosts.get(actor)
         if host is not None:label=self.ui.text('console.diplomat_at',actor=label,host=names[host])
-        self.line('\\n'+self.ui.text('console.actor_start',actor=label,period=self.host.clock()))
+        self.line(self.ui.text('console.actor_start',actor=label,period=self.host.clock()))
     def actor_finish(self,actor,seconds=None):
         if not self.current_actor or self.current_actor[1]!=actor:return
         if seconds is None:seconds=time.monotonic()-self.started_at

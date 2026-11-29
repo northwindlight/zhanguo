@@ -407,7 +407,8 @@ class DiplomatSession(NativeSession):
                    'intelligence': turn.call('current_intelligence', turn.actor)}
         visitor_context = {**context, 'wallet': personal['gold'], 'routes': personal['routes'],
                            'recent_history': personal['recent_history']}
-        visitor_system = f'你是纵横家，正接受{title}接见。当前只进行面谈。每方最多八次发言。'
+        visitor_system = (f'你是纵横家，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
+                          '可结合该国国策和当期谍报，当面提出改革方案，讲清证据、代价和实施条件。')
         court_system = (f'你是 {personal["host_name"]} 的{title}。当前国事行动暂缓。'
                         '现在接见一名纵横家，核对本国国策与证据。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')

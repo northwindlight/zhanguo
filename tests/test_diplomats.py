@@ -89,7 +89,7 @@ class TestDiplomats(TestCase):
         cfg['diplomats'] = [{'name': f'谋士 {i}', **profile(str(i))} for i in range(55)]
         self.assertEqual(len(GameHost.prepare(cfg).data['diplomats']), 55)
 
-    def test_travel_letters_funds_and_reform_stay_private_and_conserve_gold(self):
+    def test_travel_letters_and_funds_stay_private_and_conserve_gold(self):
         cfg = config()
         def plan(*_):
             return reply(call('plan', 'plan', text='先通商发展，再筹防务。'), call('end', 'end_turn', summary='朝廷结束当前国事。'))
@@ -99,17 +99,18 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.diplomat_call('read', SU)['host'], ZHOU)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertEqual(set(TOOLS),
-                         {'query', 'write_letter', 'request_funds', 'request_audience', 'donate', 'travel', 'propose_reform', 'end_turn'})
+                         {'query', 'write_letter', 'request_funds', 'request_audience', 'donate', 'travel', 'end_turn'})
         stock = host.world.resources.balance(ZHOU, 'native:gold')
         self.assertTrue(turn.submit('donate', {'amount': 6})['ok'])
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), stock + 6)
         self.assertTrue(turn.submit('request_funds', {'amount': 12, 'text': '协助筹粮'})['ok'])
         self.assertFalse(turn.submit('request_funds', {'amount': 13, 'text': '重复'})['ok'])
-        self.assertTrue(turn.submit('propose_reform', {'text': '先核对电力再投产'})['ok'])
+        self.assertNotIn('propose_reform', turn.tools)
+        self.assertFalse(turn.submit('propose_reform', {'text': '先核对电力再投产'})['ok'])
         self.assertTrue(turn.submit('write_letter', {'target': QIN, 'text': '十' * 10})['ok'])
         self.assertEqual(host.player(QIN).query('intel')[-1]['payload']['sender'], '苏秦')
         self.assertFalse(any(e['kind'] == 'diplomat-funds' for e in host.player(QIN).query('news')))
-        self.assertTrue(any(e['kind'] == 'diplomat-reform' for e in host.player(ZHOU).query('news')))
+        self.assertFalse(any(e['kind'] == 'diplomat-reform' for e in host.player(ZHOU).query('news')))
         self.assertFalse(host.player(QIN).submit('court', {'action': 'pay', 'diplomat': SU, 'amount': 12})['ok'])
         self.assertFalse(host.player(ZHOU).submit('court', {'action': 'pay', 'diplomat': SU, 'amount': stock + 7})['ok'])
         self.assertTrue(host.player(ZHOU).submit('court', {'action': 'pay', 'diplomat': SU, 'amount': 12})['ok'])
@@ -175,7 +176,7 @@ class TestDiplomats(TestCase):
             check_counts(messages, king_audiences, 8 - king_audiences)
             check_footer('周君主', king_audiences)
             last = console.write.call_args.args[0]
-            self.assertIn(f'第 {king_audiences}/8 轮 · 苏秦（纵横家）发言', last)
+            self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
             facts = json.loads(messages[-1]['content'])['facts']
             self.assertIn(POLICY['direction'], facts['policy']['text'])
@@ -208,9 +209,9 @@ class TestDiplomats(TestCase):
             observer = Observer(host, Path(directory) / 'journal.md')
             results = host.cycle(on_model=observer.model_event)
             speeches = [entry.args[0] for entry in console.write.call_args_list
-                        if entry.args[0].startswith('【密谈】')]
+                        if entry.args[0].startswith('🗣 【密谈 ')]
             self.assertEqual(len(speeches), 16)
-            self.assertIn('第 8/8 轮 · 周君主发言', speeches[-1])
+            self.assertIn('🗣 【密谈 8/8】周君主', speeches[-1])
             self.assertNotIn('把预算收拢', observer.path.read_text())
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
         self.assertEqual((su_calls, king_audiences, zhang_calls), (8, 8, 1))
@@ -255,7 +256,8 @@ class TestDiplomats(TestCase):
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'waiting'})
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'spoken', 'text': '请问有何见解。'})
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'close'})
-            self.assertIn('第 1/8 轮 · 周君主发言', console.write.call_args.args[0])
+            console.write.assert_called_once()
+            self.assertIn('🗣 【密谈 1/8】周君主', console.write.call_args.args[0])
             self.assertIn('请问有何见解。', console.write.call_args.args[0])
             console.set_panel.assert_called_once()
             console.clear_panel.assert_not_called()
@@ -292,7 +294,7 @@ class TestDiplomats(TestCase):
             journal = observer.path.read_text()
             for text in (terminal, journal):
                 self.assertLess(text.index('✓ 周 行动结束'), text.index('第 0 回合 · 苏秦（驻周） 行动'))
-                self.assertIn('[纵横家] 苏秦 · 模型 su · 协议 OpenAI Chat Completions', text)
+                self.assertNotIn(r'\n', text.splitlines())
                 first_call = '◈ [纵横家] 苏秦 第 1 次调用'
                 query_receipt = '[纵横家] [0·行动] 苏秦 ◇ query panel=state'
                 self.assertLess(text.index('🗣 [纵横家] 苏秦 ' + speech), text.index(first_call))
@@ -302,6 +304,16 @@ class TestDiplomats(TestCase):
                 self.assertIn('回合小结：下回合等待秦国回信。', text)
                 self.assertLess(text.index('✓ 苏秦 行动结束'), text.index('第 0 回合 · 张仪（驻周） 行动'))
                 self.assertIn('[纵横家] [0·行动] 张仪 ◇ 前往一国 目标=秦', text)
+            identity = '[纵横家] 苏秦 · 模型 su · 协议 OpenAI Chat Completions'
+            self.assertIn(identity, journal)
+            self.assertNotIn(identity, terminal)
+            context = observer.model_contexts[SU]
+            with (patch('mp_run.CONSOLE', Mock(panel_on=True)) as serial_console,
+                  patch.object(host.session, 'clock', return_value=context['period'])):
+                observer.ordered_turns = False
+                observer.show_model_context(SU, context, journal=False)
+                self.assertIn(identity, serial_console.set_panel.call_args.kwargs['head'])
+                serial_console.write.assert_not_called()
             self.assertNotIn('此为函件最后一句。', terminal)
             self.assertIn('此为函件最后一句。', journal)
             self.assertIn('💭 [纵横家] 苏秦 ' + thought, observer.thoughts.read_text())
@@ -511,7 +523,6 @@ class TestDiplomats(TestCase):
         self.assertTrue(away.submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 7})['ok'])
         self.assertTrue(away.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '请到秦国会面'})['ok'])
         self.assertTrue(turn.submit('write_letter', {'target': CHU, 'text': '将来拜访楚国'})['ok'])
-        self.assertTrue(turn.submit('propose_reform', {'text': '献策正文不得进入调查报告'})['ok'])
         remote_balance = host.world.resources.balance(QIN, 'native:gold')
         self.assertFalse(away.submit('court', {'action': 'spy', 'diplomat': SU})['ok'])
         self.assertEqual(host.world.resources.balance(QIN, 'native:gold'), remote_balance)
@@ -977,6 +988,7 @@ class TestDiplomats(TestCase):
                 db.execute(_INSERT_BOOK, ('book:old-user-book', '旧馆书稿', '见闻', '公孙衍', 'past', 2, '原有正文'))
                 db.execute(_INSERT_BOOK, ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略',
                                           '北风', '初始馆藏', 0, '馆藏里的旧版谋略篇'))
+                db.execute('PRAGMA user_version = 1')
             turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             result = turn.submit('query', {'panel': 'library'})
             self.assertTrue(result['ok'], result)

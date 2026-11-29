@@ -49,7 +49,7 @@
         "diplomats": {
           "name": "纵横家",
           "short_name": "纵横家",
-          "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
+          "description": "无地的独立模型从周王室出发，周游诸国、通过密谈向朝廷建言，并争取资助。",
           "version": "1.2.0",
           "clients": [
             "llm"
@@ -187,7 +187,7 @@
         "diplomats": {
           "name": "纵横家",
           "short_name": "纵横家",
-          "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
+          "description": "无地的独立模型从周王室出发，周游诸国、通过密谈向朝廷建言，并争取资助。",
           "version": "1.2.0",
           "clients": [
             "llm"
