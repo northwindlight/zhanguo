@@ -6,7 +6,7 @@ import random
 from engine.player import wire, BUILTINS
 from engine.session import SaveFormatError, write_json
 from engine.scenario import GridSession
-from mods.experimental.assembly import ORCHESTRATION
+from mods.dlc import ORCHESTRATION, canonical_dependencies
 from .observer import NativeObserver
 
 # 开局木料 60 → 200（用户 2026-10-17：前期木是硬瓶颈，开局先给够一批建材）。
@@ -24,7 +24,7 @@ class NativeSession(NativeObserver,GridSession):
 
     def _client(self,item,record=None,joined_at=0):
         if 'monarch' not in item:return super()._client(item,record,joined_at)
-        from mods.experimental.orchestration import OrchestratedClient
+        from mods.dlc.orchestration import OrchestratedClient
         if record is not None and (not isinstance(record,dict) or set(record)!={'kind','version','state'} or record['kind']!='llm'):
             raise SaveFormatError('Invalid orchestration client record')
         return OrchestratedClient(self._client_cfg(item,joined_at),record=record,ui=self.presentation,
@@ -46,9 +46,15 @@ class NativeSession(NativeObserver,GridSession):
                 write_json(self._usage_file(self._monarch_usage_dir,player.actor),requests)
             return True
 
+    def restore(self,data):
+        if isinstance(data,dict) and 'dependencies' in data:
+            # Leave the original save untouched. The full manifest still must match.
+            data={**data,'dependencies':canonical_dependencies(data['dependencies'])}
+        return super().restore(data)
+
     def load_sidecars(self,path):
-        if not self.runtime.feature_enabled(ORCHESTRATION):return
-        from mods.experimental.orchestration import HELP_WINDOW, valid_requests
+        if not self.runtime.dlc_enabled(ORCHESTRATION):return
+        from mods.dlc.orchestration import HELP_WINDOW, valid_requests
         self._monarch_usage_dir=self._usage_dir(path)
         period=self.clock()
         for actor,client in self.clients.items():
@@ -64,7 +70,7 @@ class NativeSession(NativeObserver,GridSession):
 
     def save(self,path):
         super().save(path)
-        if not self.runtime.feature_enabled(ORCHESTRATION):return
+        if not self.runtime.dlc_enabled(ORCHESTRATION):return
         target=self._usage_dir(path)
         if target!=self._monarch_usage_dir:
             for actor,client in self.clients.items():

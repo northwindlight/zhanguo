@@ -926,6 +926,9 @@ class Runtime:
     def feature_enabled(self, name):
         return self.distribution.get('Features', {}).get(name, False)
 
+    def dlc_enabled(self, name):
+        return name in self.distribution.get('DLC', {})
+
     def schemas(self):
         return [self.tools[n].schema() for n in sorted(self.tools)
                 if n == self.tools[n].name and not self.tools[n].hidden]

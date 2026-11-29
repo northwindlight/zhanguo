@@ -8,6 +8,7 @@ import shutil
 from engine.building import integer
 from engine.session import SaveFormatError
 from engine.runtime import ModError
+from mods.dlc import canonical_dependencies
 
 
 LEGACY_MANIFESTS={
@@ -105,7 +106,8 @@ def prepare_upgrade(data, cfg):
     configured=GameHost.prepare(cfg)
     runtime=configured.runtime
     manifest=runtime.dependency_manifest()
-    previous_queue=_previous_recruitment_manifest(data.get('dependencies'),manifest)
+    old_dependencies=canonical_dependencies(data.get('dependencies'))
+    previous_queue=_previous_recruitment_manifest(old_dependencies,manifest)
     edition=LEGACY_MANIFESTS.get(digest) or PRODUCTION_MANIFESTS.get(digest) or CURRENT_MANIFESTS.get(digest)
     if previous_queue:edition=runtime.distribution['Id']
     if edition is None:raise SaveFormatError('不是已知存档清单，拒绝猜测升级；请保留对应旧发行包')
@@ -113,8 +115,11 @@ def prepare_upgrade(data, cfg):
     canonical=Runtime.load(ROOT/filename,configuration=cfg) if runtime.distribution['Id']==edition else None
     if canonical is None or runtime.dependency_manifest()!=canonical.dependency_manifest():
         raise SaveFormatError('配置选择的发行版与旧存档不同，不能在升级时混用规则')
+    old_distribution=old_dependencies['distribution']
+    if old_distribution.get('DLC',{})!=runtime.distribution.get('DLC',{}):
+        raise SaveFormatError('升级时须保留旧存档的 DLC 及其版本')
     if edition=='experimental':
-        old=data['dependencies']['distribution'].get('Features',{})
+        old=old_distribution.get('Features',{})
         for key in FEATURES.keys()-QUEUE_FEATURES.keys():
             if runtime.feature_enabled(key)!=old.get(key,FEATURES[key]['default']):
                 raise SaveFormatError('升级时须保留旧存档的已有实验服务')

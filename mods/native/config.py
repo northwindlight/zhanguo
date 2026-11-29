@@ -3,6 +3,8 @@ import hashlib
 from engine.config import ConfigError, Field, Schema
 from ui import configure_components
 from engine.identifiers import content_id
+from mods import dlc
+from mods.experimental.assembly import QUEUE_FEATURES, selection as select_features
 
 SCENARIO=Schema({'map_size':Field((int,),minimum=1),'seed':Field((int,),nullable=True),
                  'scenario':Field((str,))})
@@ -19,12 +21,22 @@ def require_ready(cfg,*,runtime):
     require_model_fields(cfg,clients=runtime.distribution.get('ClientFactories',{}))
 
 
-def normalize(cfg,*,runtime,overrides):
-    from mods.experimental.assembly import NATIVE_FEATURES, ORCHESTRATION, selection
-    if runtime.distribution.get('Id')=='native':
-        enabled=selection({**cfg,**overrides},NATIVE_FEATURES)
-        if enabled!={key:runtime.feature_enabled(key) for key in NATIVE_FEATURES}:
+def normalize(cfg,*,runtime,overrides,features=QUEUE_FEATURES):
+    edition=runtime.distribution.get('Id')
+    if dlc.available(edition):
+        options={**cfg,**overrides}
+        enabled=select_features(options,features)
+        if enabled!=runtime.distribution.get('Features',{}):
             raise ConfigError('config.experimental_features: 与已装配的发行版不一致')
+        selected=dlc.selection(options,edition)
+        if selected!=runtime.distribution.get('DLC',{}):
+            raise ConfigError('config.dlc: 与已装配的发行版不一致')
+        cfg={**cfg}
+        if 'experimental_features' in options or edition=='experimental':
+            cfg['experimental_features']=enabled
+        if selected or 'dlc' in options:
+            cfg['dlc']=list(selected)
+        overrides={key:value for key,value in overrides.items() if key not in ('experimental_features','dlc')}
     cfg=SCENARIO.normalize(cfg,overrides=overrides)
     entries=cfg.get('nations')
     if not isinstance(entries,list) or not entries:raise ConfigError('config.nations: expected nonempty list')
@@ -40,9 +52,10 @@ def normalize(cfg,*,runtime,overrides):
         item['client']=item.get('client') or ('llm' if item.get('api_key',cfg.get('api_key')) else 'rule')
         if item['client'] not in runtime.distribution.get('ClientFactories',{}) and item['client'] not in ('llm','rule'):
             raise ConfigError(f'{path}.client: factory not declared')
+        if 'dlc' in item:raise ConfigError(f'{path}.dlc: DLC 须在顶层选择')
         if 'monarch' in item:
-            if item['client']!='llm' or not runtime.feature_enabled(ORCHESTRATION):
-                raise ConfigError(f'{path}.monarch: 仅启用君臣编排的 LLM 席位可以配置君主')
+            if item['client']!='llm' or not runtime.dlc_enabled(dlc.ORCHESTRATION):
+                raise ConfigError(f'{path}.monarch: 仅启用君臣编排 DLC 的 LLM 席位可以配置君主')
             from clients.config import normalize as normalize_llm
             item['monarch']=normalize_llm(item['monarch'],path=path+'.monarch')
         if item.get('enable_turn_max',item.get('enable_turn',0))<item.get('enable_turn',0):

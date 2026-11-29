@@ -9,11 +9,15 @@ using Zhanguo.Desktop.Layout;
 public partial class MainMenu
 {
     private bool RuleHasProfiles(string version)=>SelectedEdition["rule_strategy_versions"]!.AsArray().Any(v=>v!.ToString()==version);
+    private const string OrchestrationDlc="model_orchestration";
     private readonly JsonArray _editions=JsonNode.Parse(Godot.FileAccess.GetFileAsString("res://distribution-catalog.json"))!["editions"]!.AsArray();
     private readonly List<OptionButton> _editionPickers=new();
     private readonly Dictionary<string,bool> _featureSelection=new();
     private readonly List<(CheckButton Button,string Key)> _featureChecks=new();
     private readonly List<Control> _experimentalPanels=new();
+    private readonly HashSet<string> _dlcSelection=new();
+    private readonly List<(CheckButton Button,string Key)> _dlcChecks=new();
+    private readonly List<Control> _dlcPanels=new();
     private readonly List<OptionButton> _reviewerPickers=new();
     private readonly List<OptionButton> _monarchPickers=new();
     private readonly List<Label> _editionSummaries=new();
@@ -25,10 +29,17 @@ public partial class MainMenu
     private string EditionId=>SelectedEdition["id"]!.ToString();
     private bool ClientSupported(int client)=>SelectedEdition["clients"]!.AsArray().Any(c=>c!.ToString()==new[]{"rule","sim","llm","human"}[client]);
     private JsonObject EditionFeatures=>SelectedEdition["features"]!.AsObject();
-    private bool OrchestrationEnabled=>EditionFeatures.ContainsKey("model_orchestration")&&_featureSelection.GetValueOrDefault("model_orchestration");
+    private JsonObject EditionDlc=>SelectedEdition["dlc"]!.AsObject();
+    private bool OrchestrationEnabled=>EditionDlc.ContainsKey(OrchestrationDlc)&&_dlcSelection.Contains(OrchestrationDlc);
+    private JsonArray SelectedDlc()=>new(EditionDlc.Where(p=>_dlcSelection.Contains(p.Key)).Select(p=>(JsonNode?)JsonValue.Create(p.Key)).ToArray());
     private JsonObject SelectedFeatures()=>new(EditionFeatures.Select(p=>new KeyValuePair<string,JsonNode?>(p.Key,JsonValue.Create(_featureSelection[p.Key]))));
     public void SelectEdition(int index){_editionIndex=index;_hint.Text="";RefreshEditionControls();}
     public void SelectFeature(string key,bool enabled){_featureSelection[key]=enabled;_hint.Text="";RefreshEditionControls();}
+    private void SelectDlc(string key,bool enabled)
+    {
+        if(enabled)_dlcSelection.Add(key);else _dlcSelection.Remove(key);
+        _hint.Text="";RefreshEditionControls();
+    }
     public string SetupMessage=>_hint.Text;
 
     private void BuildEditionControls(VBoxContainer parent)
@@ -48,8 +59,17 @@ public partial class MainMenu
         }
         var reviewer=new OptionButton { Name="CouncilReviewer",TooltipText="议会启用时，规则AI使用所选档案审核；模型国家默认使用自己的模型。" };
         experimental.AddChild(reviewer);_reviewerPickers.Add(reviewer);reviewer.ItemSelected+=i=>{_reviewerProfile=(int)i;_hint.Text="";RefreshEditionControls();};
+        var dlc=new VBoxContainer();dlc.AddThemeConstantOverride("separation",4);parent.AddChild(dlc);_dlcPanels.Add(dlc);
+        dlc.AddChild(FieldLabel("DLC"));
+        var packages=_editions.SelectMany(e=>e!["dlc"]!.AsObject()).DistinctBy(pair=>pair.Key);
+        foreach(var (key,node) in packages)
+        {
+            var check=new CheckButton { Name="Dlc_"+key,Text=node!["name"]!.ToString(),TooltipText=node["description"]!.ToString() };
+            check.AddThemeFontSizeOverride("font_size",16);dlc.AddChild(check);_dlcChecks.Add((check,key));
+            check.Toggled+=on=>SelectDlc(key,on);
+        }
         var monarch=new OptionButton { Name="MonarchProfile",TooltipText="为选择沿用本局默认的模型国家指定君主。" };
-        experimental.AddChild(monarch);_monarchPickers.Add(monarch);monarch.ItemSelected+=i=>{_monarchProfile=(int)i;_hint.Text="";RefreshEditionControls();};
+        dlc.AddChild(monarch);_monarchPickers.Add(monarch);monarch.ItemSelected+=i=>{_monarchProfile=(int)i;_hint.Text="";RefreshEditionControls();};
         var summary=new Label { Name="EditionSummary",AutowrapMode=TextServer.AutowrapMode.WordSmart,Modulate=new Color("b7c9ae") };
         summary.AddThemeFontSizeOverride("font_size",14);parent.AddChild(summary);_editionSummaries.Add(summary);
         RefreshEditionControls(false);
@@ -62,6 +82,12 @@ public partial class MainMenu
         {
             button.Visible=EditionFeatures.ContainsKey(key);
             button.SetPressedNoSignal(_featureSelection[key]);
+        }
+        foreach(var box in _dlcPanels)box.Visible=EditionDlc.Count>0;
+        foreach(var (button,key) in _dlcChecks)
+        {
+            button.Visible=EditionDlc.ContainsKey(key);
+            button.SetPressedNoSignal(_dlcSelection.Contains(key));
         }
         _reviewerProfile=Math.Clamp(_reviewerProfile,0,_profiles.Count);
         foreach(var pick in _reviewerPickers)
@@ -78,7 +104,9 @@ public partial class MainMenu
             pick.Select(_monarchProfile);pick.Visible=OrchestrationEnabled;
         }
         string features=string.Join(" · ",EditionFeatures.Select(p=>p.Value!["name"]+(_featureSelection[p.Key]?" 开":" 关")));
-        foreach(var summary in _editionSummaries)summary.Text=$"本局规则：{SelectedEdition["name"]} {SelectedEdition["version"]}\n{features}";
+        string dlc=string.Join(" · ",EditionDlc.Where(p=>_dlcSelection.Contains(p.Key)).Select(p=>p.Value!["name"]!.ToString()));
+        foreach(var summary in _editionSummaries)
+            summary.Text=$"本局规则：{SelectedEdition["name"]} {SelectedEdition["version"]}\n{features}"+(dlc==""?"":"\nDLC · "+dlc);
         if(refreshClients&&_nationList!=null)RestoreNationEditor(_nations.ToList());
     }
 
@@ -113,6 +141,9 @@ public partial class MainMenu
         var flags=SelectedFeatures();
         if(config["experimental_features"]!=null&&!JsonNode.DeepEquals(config["experimental_features"],flags)){error="附加JSON的实验开关与上方选择不一致。";return false;}
         if(EditionId=="experimental"||flags.Any(p=>p.Value!.GetValue<bool>()))config["experimental_features"]=flags;
+        var dlc=SelectedDlc();
+        if(config.ContainsKey("dlc")&&!JsonNode.DeepEquals(config["dlc"],dlc)){error="附加JSON的 DLC 与上方选择不一致。";return false;}
+        if(dlc.Count>0)config["dlc"]=dlc;
         if(OrchestrationEnabled)
         {
             foreach(var nation in config["nations"]!.AsArray())
@@ -151,7 +182,7 @@ public partial class MainMenu
     {
         if(_starting)return;
         _starting=true;
-        _hint.Text="正在核对发行版、实验服务与模型配置…";
+        _hint.Text="正在核对发行版、功能与模型配置…";
         try
         {
             await DesktopSetup.Call(SetupRuntime,new JsonObject { ["action"]="validate",["config"]=config,["session"]=session });
@@ -165,12 +196,15 @@ public partial class MainMenu
         var edition=_editions.FirstOrDefault(e=>e!["id"]!.ToString()==info["id"]!.ToString());
         string title=(edition?["name"]??info["id"])!.ToString()+" "+info["version"];
         var features=info["features"]?.AsObject()??new JsonObject();
-        return title+" · "+(features.Count==0?"无实验服务":string.Join(" · ",features.Select(p=>
+        string caption=title+" · "+(features.Count==0?"无实验功能":string.Join(" · ",features.Select(p=>
         {
             string name=edition?["features"]?[p.Key]?["name"]?.ToString()??p.Key;
             bool enabled=p.Value is JsonObject state?state["enabled"]!.GetValue<bool>():p.Value!.GetValue<bool>();
             return name+(enabled?" 开":" 关");
         })));
+        var dlc=info["dlc"]?.AsObject()??new JsonObject();
+        var names=dlc.Select(p=>(edition?["dlc"]?[p.Key]?["name"]?.ToString()??p.Key)+" "+p.Value);
+        return dlc.Count==0?caption:caption+"\nDLC · "+string.Join(" · ",names);
     }
     private async Task CheckSave(string session,string config,Label label,Button resume,Button upgrade)
     {

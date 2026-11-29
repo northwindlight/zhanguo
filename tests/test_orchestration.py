@@ -1,4 +1,5 @@
 """Opt-in monarch/minister turns over the real session and mock endpoints."""
+from copy import deepcopy
 import json
 from pathlib import Path
 from queue import Queue
@@ -10,7 +11,11 @@ from clients import context as ctx
 from clients.llm import assert_paired
 from clients.provider import EndpointError
 from engine.config import ConfigError, require_ready
-from host import GameHost
+from engine.runtime import Runtime
+from engine.session import SaveFormatError
+from host import GameHost, ROOT
+from mods.dlc import ORCHESTRATION, ORCHESTRATION_VERSION
+from mods.ui.desktop_setup import inspect_save
 from mp_run import Observer
 from tests.test_player_clients import FakeBackend, call
 
@@ -30,7 +35,7 @@ def reply(*calls, content='', reasoning=''):
 
 def cfg(*, experimental=False):
     return {'mods':'mods.experimental.toml' if experimental else 'mods.toml','map_size':12,'seed':73,
-            'ctx_window':120000,'experimental_features':{'model_orchestration':True},
+            'ctx_window':120000,'dlc':[ORCHESTRATION],
             'nations':[{'id':QIN,'name':'秦','client':'llm','provider':'openai',
                         'model':'minister-a','base_url':'https://minister.example/v1','api_key':'local-test',
                         'monarch':{'provider':'anthropic','model':'monarch-b',
@@ -416,11 +421,65 @@ class TestOrchestration(unittest.TestCase):
         del options['nations'][0]['monarch']['api_key']
         with self.assertRaisesRegex(ConfigError,r'nations\[0\]\.monarch'):
             require_ready(GameHost.prepare(options))
-        options['experimental_features']['model_orchestration']=False
+        options['dlc']=[]
         with self.assertRaisesRegex(ConfigError,'君臣编排'):
             GameHost.prepare(options)
         del options['nations'][0]['monarch']
-        self.assertNotIn('model_orchestration',GameHost.prepare(options).runtime.dependency_manifest()['distribution']['Features'])
+        distribution=GameHost.prepare(options).runtime.dependency_manifest()['distribution']
+        self.assertNotIn('DLC',distribution)
+        self.assertNotIn(ORCHESTRATION,distribution['Features'])
+
+    def test_dlc_selection_is_strict_and_can_coexist_with_experimental_features(self):
+        for raw in (None, ORCHESTRATION, {ORCHESTRATION:True}, ['unknown'], [ORCHESTRATION,ORCHESTRATION], [True]):
+            with self.subTest(dlc=raw),self.assertRaisesRegex(ConfigError,r'config\.dlc'):
+                GameHost.prepare({**cfg(),'dlc':raw})
+        for mods in ('mods.stock.toml','mods.minigame.toml'):
+            with self.subTest(mods=mods),self.assertRaisesRegex(ConfigError,r'config\.dlc'):
+                GameHost.prepare({**cfg(),'mods':mods})
+        with self.assertRaisesRegex(ConfigError,r'config\.dlc'):
+            GameHost.prepare(cfg(),runtime=Runtime.load(ROOT/'mods.toml'))
+        flags={ORCHESTRATION:True,'construction_queue':True,'council':False}
+        options={**cfg(experimental=True),'experimental_features':flags}
+        prepared=GameHost.prepare(options)
+        manifest=prepared.runtime.dependency_manifest()['distribution']
+        self.assertEqual(manifest['DLC'],{ORCHESTRATION:ORCHESTRATION_VERSION})
+        self.assertNotIn(ORCHESTRATION,prepared.data['experimental_features'])
+        self.assertTrue(manifest['Features']['construction_queue'])
+        self.assertFalse(manifest['Features']['council'])
+        with self.assertRaisesRegex(ConfigError,'冲突'):
+            GameHost.prepare({**options,'dlc':[]})
+
+    def test_legacy_manifest_and_config_resume_with_the_same_dlc_contract(self):
+        for experimental in (False,True):
+            with self.subTest(experimental=experimental),TemporaryDirectory() as tmp:
+                options=cfg(experimental=experimental)
+                host=GameHost.new(options)
+                data=deepcopy(host.to_save())
+                saved_dlc=data['dependencies']['distribution']
+                saved_dlc.pop('DLC')
+                saved_dlc['Features'][ORCHESTRATION]=True
+                path=Path(tmp)/'session.json';path.write_text(json.dumps(data))
+                legacy_config=Path(tmp)/'config.json'
+                legacy={**options,'experimental_features':{ORCHESTRATION:True}}
+                del legacy['dlc']
+                legacy_config.write_text(json.dumps(legacy))
+                info=inspect_save(path,legacy_config)
+                self.assertTrue(info['can_resume'])
+                self.assertEqual(info['dlc'],{ORCHESTRATION:ORCHESTRATION_VERSION})
+                expected=host.to_save()
+                self.assertEqual(GameHost.load(path,legacy).to_save(),expected)
+                self.assertEqual(GameHost.load(path,options).to_save(),expected)
+                self.assertEqual(json.loads(path.read_text()),data)
+
+                invalid=cfg(experimental=experimental)
+                invalid['dlc']=[]
+                del invalid['nations'][0]['monarch']
+                with self.assertRaises(SaveFormatError):
+                    GameHost.load(path,invalid)
+                saved_dlc['Version']='unsupported'
+                path.write_text(json.dumps(data))
+                with self.assertRaises(SaveFormatError):
+                    GameHost.load(path,legacy)
 
 
 if __name__=='__main__':unittest.main()

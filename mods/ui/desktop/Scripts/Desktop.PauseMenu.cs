@@ -44,7 +44,11 @@ public partial class Desktop
         if(_gameRulesLabel==null)return;
         _gameRulesLabel.Visible=info!=null;if(info==null)return;
         string features=string.Join(" · ",info["features"]!.AsObject().Select(p=>(p.Value!["short_name"]??p.Value["name"])+(p.Value["enabled"]!.GetValue<bool>()?" 开":" 关")));
-        _gameRulesLabel.Text=$"本局规则：{info["name"]} {info["version"]}\n"+(features==""?"无实验服务":features);_gameRulesLabel.TooltipText=_gameRulesLabel.Text;
+        var expansions=info["dlc"]?.AsObject().Where(p=>p.Value!["enabled"]!.GetValue<bool>()).Select(p=>p.Value!["name"]+" "+p.Value["version"]);
+        string dlc=expansions==null?"":string.Join(" · ",expansions);
+        _gameRulesLabel.Text=$"本局规则：{info["name"]} {info["version"]}\n"+(features==""?"无实验功能":features)
+            +(dlc==""?"":"\nDLC · "+dlc);
+        _gameRulesLabel.TooltipText=_gameRulesLabel.Text;
     }
 
     private void OpenPauseMenu()

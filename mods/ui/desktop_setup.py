@@ -7,6 +7,7 @@ import sys
 from engine.config import require_ready
 from engine.runtime import ModError,Runtime
 from host import GameHost,ROOT
+from mods import dlc
 from mods.native.save_upgrade import prepare_upgrade,upgrade_copy,with_pending_queue_features
 
 EDITIONS={'native':('原生版','mods.toml'),'experimental':('实验版','mods.experimental.toml')}
@@ -14,13 +15,14 @@ EDITIONS={'native':('原生版','mods.toml'),'experimental':('实验版','mods.e
 
 def describe(runtime):
     declaration=runtime.distribution;identity=declaration['Id']
-    from mods.experimental.assembly import FEATURES,NATIVE_FEATURES
+    from mods.experimental.assembly import FEATURES,QUEUE_FEATURES
     selected=declaration.get('Features',{})
-    available={'native':NATIVE_FEATURES,'experimental':FEATURES}.get(identity,{})
+    available={'native':QUEUE_FEATURES,'experimental':FEATURES}.get(identity,{})
     import ruleai
     labels={'random':'随机经营偏好','balanced':'均衡经营','integrated':'自产配套','merchant':'市场贸易','buffer':'资源储备','liquid':'现金储备'}
     return {'id':identity,'name':EDITIONS.get(identity,(identity,''))[0],'version':declaration['Version'],
             'features':{key:{**spec,'enabled':selected.get(key,False)} for key,spec in available.items()},
+            'dlc':{key:{**spec,'enabled':runtime.dlc_enabled(key)} for key,spec in dlc.available(identity).items()},
             'rule_versions':list(ruleai.versions()),'default_rule_ai':ruleai.DEFAULT_RULE_AI,
             'rule_strategy_versions':list(ruleai.PROFILE_VERSIONS),
             'rule_strategies':[{'id':key,'name':labels.get(key,key)} for key in ('random',*ruleai.PROFILES)],
@@ -46,15 +48,17 @@ def validate(cfg,session=None):
 
 def inspect_save(source,config):
     data=json.loads(Path(source).read_text(encoding='utf-8'));cfg=json.loads(Path(config).read_text(encoding='utf-8'))
-    distribution=data.get('dependencies',{}).get('distribution',{})
+    dependencies=dlc.canonical_dependencies(data.get('dependencies',{}))
+    distribution=dependencies.get('distribution',{})
     result={'id':distribution.get('Id','unknown'),'version':distribution.get('Version','未知'),
-            'features':distribution.get('Features',{}),'can_resume':False,'can_upgrade':False,'message':''}
+            'features':distribution.get('Features',{}),'dlc':distribution.get('DLC',{}),
+            'can_resume':False,'can_upgrade':False,'message':''}
     if result['id']=='experimental' and not result['features']:
         services=distribution.get('Session',{}).get('Services',{})
         research=distribution.get('ClientFactories',{}).get('rule',{}).get('Services',{})
         result['features']={'council':'council' in services,'scripts':'scripts' in services,'combat_research':'combat' in research}
     prepared=GameHost.prepare(cfg);target=describe(prepared.runtime);result['target']=target
-    if data.get('dependencies')==prepared.runtime.dependency_manifest():
+    if dependencies==prepared.runtime.dependency_manifest():
         GameHost(prepared).session.restore(data)
         result['can_resume']=True;return result
     upgrade_cfg=with_pending_queue_features(data,cfg)

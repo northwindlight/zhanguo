@@ -428,6 +428,8 @@ def report_config(cfg,runtime=None):
     name=(runtime.distribution.get('Id') if runtime else None) or '（未声明）'
     version=(runtime.distribution.get('Version') if runtime else None) or ''
     print(f'  发行版：{name}{" " + str(version) if version else ""}  （入口 {cfg.get("mods","mods.toml")}）')
+    if runtime and (expansions:=runtime.distribution.get('DLC')):
+        print('  DLC：'+ '、'.join(f'{key} {release}' for key,release in expansions.items()))
     print(f'  地图：{cfg.get("map_size","—")}×{cfg.get("map_size","—")}  种子：{cfg.get("seed","—")}')
     print(f'  存档：{cfg.get("save","mp_save.json")}  日志：{cfg.get("journal","mp_journal.md")}')
     nations=cfg.get('nations') or []

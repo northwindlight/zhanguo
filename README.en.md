@@ -28,6 +28,8 @@ The interest lies in the process as much as in who wins: does a model keep its p
 
 Each turn has an action phase, in which nations take turns to act (with a human player, the AIs act in the background at the same time), followed by a single settlement. By default, moves, recruitment, construction starts, trades and diplomatic submissions take effect immediately. Buildings finish, and battles and diplomatic outcomes resolve at settlement. Construction queues and multi-turn movement queues are separate experimental features that can be enabled when starting a game. A nation falls when its last town hall is lost. See the [game manual](mods/native/docs/游戏说明书.md) for the rules.
 
+The first bundled DLC, **Monarch and Chief Minister**, is available when starting a Native or Experimental game and is off by default. Each participating LLM nation can use separate models for issuing policy and running day-to-day affairs. The monarch can also take office for five turns with the chief minister’s consent. [Setup and rules (Chinese)](mods/native/docs/游戏说明书.md#君主与首辅-dlc)
+
 ## Quick start
 
 ### Windows: download and play

@@ -37,7 +37,9 @@ public partial class Desktop
             _menu.OpenNewGame();
             await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             var native=_menu.BuildConfig(out string error,out _);
-            if(native?["mods"]?.ToString()!="mods.toml"||native["experimental_features"]!=null)throw new Exception("原生版配置错误："+error);
+            if(native?["mods"]?.ToString()!="mods.toml"||native["experimental_features"]!=null||native["dlc"]!=null)
+                throw new Exception("原生版默认配置错误："+error);
+            if(StartupControl<CheckButton>("Dlc_model_orchestration").ButtonPressed)throw new Exception("君主与首辅 DLC 默认应关闭");
             var picker=StartupControl<OptionButton>("EditionPicker");picker.Select(1);picker.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
             await PointerClick(StartupControl<Button>("StartGame"));
             await WaitFor(()=>_menu.SetupMessage.Contains("parliament.reviewer"),"议会缺少模型未在开局前说明",30);
@@ -48,12 +50,14 @@ public partial class Desktop
             var disabled=_menu.BuildConfig(out error,out _);
             if(disabled==null||disabled["experimental_features"]!.AsObject().Any(p=>p.Value!.GetValue<bool>()))throw new Exception("开关未进入配置："+error);
             _menu.ReviewLlmCard();
-            _menu.SelectFeature("model_orchestration",true);
+            await PointerClick(StartupControl<CheckButton>("Dlc_model_orchestration"));
             var monarch=StartupControl<OptionButton>("MonarchProfile");
             monarch.Select(1);monarch.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
             var orchestrated=_menu.BuildConfig(out error,out string? orchestrationConfig);
             if(orchestrated?["nations"]?[0]?["monarch"]?["model"]?.ToString()!="DeepSeek-Offline"||orchestrationConfig==null
                 ||orchestrated["nations"]!.AsArray().Skip(1).Any(n=>n?["monarch"]!=null))throw new Exception("君主档案未按席位生成："+error);
+            if(orchestrated["dlc"]?.AsArray().SingleOrDefault()?.ToString()!="model_orchestration"||orchestrated["experimental_features"]?["model_orchestration"]!=null)
+                throw new Exception("君主与首辅 DLC 未进入建局配置");
             var seat=orchestrated["nations"]![0]!;
             if(seat["opencode_session"]==null||seat["monarch"]?["opencode_session"]==null||
                 seat["opencode_session"]!.ToString()==seat["monarch"]!["opencode_session"]!.ToString())throw new Exception("Go 的君臣会话必须分别生成");
@@ -65,9 +69,11 @@ public partial class Desktop
             var mixed=_menu.BuildConfig(out error,out orchestrationConfig);
             if(mixed?["nations"]?[0]?["monarch"]?["provider"]?.ToString()!="gemini"||orchestrationConfig==null)
                 throw new Exception("按国选的原生 Gemini 君主未生效："+error);
-            await DesktopSetup.Call(_runtime,new JsonObject { ["action"]="validate",["config"]=orchestrationConfig });
+            var validation=await DesktopSetup.Call(_runtime,new JsonObject { ["action"]="validate",["config"]=orchestrationConfig });
+            if(validation["dlc"]?["model_orchestration"]?["enabled"]?.GetValue<bool>()!=true)
+                throw new Exception("宿主未装配君主与首辅 DLC");
             _menu.ValidateVisibleLayout();await Screenshot(stem+"-orchestration.png");
-            _menu.SelectFeature("model_orchestration",false);
+            await PointerClick(StartupControl<CheckButton>("Dlc_model_orchestration"));
             foreach(var client in _menu.FindChildren("NationClient","OptionButton",true,false).Cast<OptionButton>().Where(c=>c.IsVisibleInTree()))
                 for(int i=0;i<client.ItemCount;i++)if(client.GetItemId(i)==1)throw new Exception("未注册的简易客户端仍可选");
             var layouts=new JsonArray();
@@ -120,14 +126,16 @@ public partial class Desktop
             await Screenshot(stem+"-upgraded-saves.png");
             _menu.OpenPlayerGame();_menu.SelectPlayerScenario(1);_menu.PlayerSeedField.Text="73";_menu.PlayerMapSizeField.Value=12;
             await PointerClick(_menu.PlayerNextButton);_menu.StartRequested=MenuBegin;
+            await PointerClick(StartupControl<CheckButton>("Dlc_model_orchestration"));
             await PointerClick(StartupControl<Button>("StartGame"));await HumanIdle();
             OpenPauseMenu();
-            if(!_gameRulesLabel.Visible||!_gameRulesLabel.Text.Contains("实验版")||_gameRulesLabel.Text.Contains(" 开"))throw new Exception("游戏内未显示实际关闭的实验规则");
+            if(!_gameRulesLabel.Visible||!_gameRulesLabel.Text.Contains("实验版")||_gameRulesLabel.Text.Contains(" 开")
+                ||!_gameRulesLabel.Text.Contains("DLC · 君主与首辅 1.0.0"))throw new Exception("游戏内未显示实际规则及 DLC");
             await Screenshot(path);
             _host!.StandardInput.WriteLine("{\"command\":\"disconnect\"}");
             await WaitFor(()=>_host.HasExited,"验收宿主未退出",30);
             File.WriteAllText(path+".json",new JsonObject {
-                ["edition_selection"]=true,["real_feature_switches"]=true,["model_preflight"]=true,["registered_clients"]=true,["model_orchestration"]=true,
+                ["edition_selection"]=true,["real_feature_switches"]=true,["model_preflight"]=true,["registered_clients"]=true,["model_orchestration"]=true,["dlc_selection"]=true,
                 ["save_copy_upgrade"]=true,["originals_unchanged"]=true,["audit_preserved"]=true,["routes_preserved"]=true,
                 ["scripts_preserved"]=true,["resume_uses_save_rules"]=true,["actual_game_rules"]=true,["layouts"]=layouts }.ToJsonString());
             GD.Print("STARTUP_GUI_OK "+path);GetTree().Quit();

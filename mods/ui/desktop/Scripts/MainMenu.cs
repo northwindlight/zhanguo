@@ -389,7 +389,7 @@ public partial class MainMenu : Control
                 ParseObject(profile.ExtraJson, "API 档案", ref error, nation);
             }
             ParseObject(draft.ExtraJson, $"{draft.Name} 的附加字段", ref error, nation);
-            if(nation.ContainsKey("mods")||nation.ContainsKey("experimental_features"))error="国家附加字段不能切换发行版或实验功能，请使用上方的统一选项。";
+            if(nation.ContainsKey("mods")||nation.ContainsKey("experimental_features")||nation.ContainsKey("dlc"))error="发行版、实验功能和 DLC 须使用本局的统一选项。";
             nations.Add(nation);
         }
         config["nations"] = nations;config["desktop_mode"]=_playerMode?"player":"observer";

@@ -3,7 +3,7 @@ from importlib import import_module
 import json
 from pathlib import Path
 from engine.runtime import Runtime,ModError
-from engine.config import PreparedConfig,prepare as prepare_config,RUN_SCHEMA
+from engine.config import ConfigError,PreparedConfig,prepare as prepare_config,RUN_SCHEMA
 from engine.session import SaveFormatError,SAVE_FORMAT,write_json
 
 ROOT=Path(__file__).resolve().parent
@@ -64,7 +64,12 @@ class GameHost:
                 raise ValueError('Prepared configuration cannot change runtime or overrides')
             return cfg
         cfg=RUN_SCHEMA.normalize(cfg,overrides=overrides)
-        runtime=runtime or Runtime.load(ROOT/cfg.get('mods','mods.toml'),configuration={**cfg,**(overrides or {})})
+        configuration={**cfg,**(overrides or {})}
+        runtime=runtime or Runtime.load(ROOT/cfg.get('mods','mods.toml'),configuration=configuration)
+        if 'dlc' in configuration:
+            from mods.dlc import available
+            if not available(runtime.distribution.get('Id')):
+                raise ConfigError('config.dlc: 所选发行版不支持 DLC')
         prepared=prepare_config(cfg,runtime=runtime,overrides=overrides)
         # 顶层的 ctx_* 是「所有玩家默认值」，但客户端只拿到自己那条国家配置；
         # 不在这里下沉，顶层 ctx_window 等参数会被静默忽略（--ctx-window 同理）。

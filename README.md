@@ -96,7 +96,7 @@ SDK 版本固定在 `requirements/llm.txt`，Windows 便携包已内置。Linux�
 
 Windows 用 `.\start.ps1 --config mp_config.json --new`。API key 只写在本地的 `mp_config.json` 里（不入库），整局存档不含接入凭据。上下文窗口、推理预算等字段见[配置与启动](https://northwindlight.github.io/zhanguo/开始/03-配置与启动.html)。
 
-原生版和实验版可为 LLM 席位开启**君主与首辅**编排。首辅操作国家，君主受邀后查询本国局势并颁布十回合国策。桌面建局时可逐国选择君主档案或单模型执政，两个角色可以使用不同模型和接入协议。[配置与玩法](mods/native/docs/游戏说明书.md#实验功能君主与首辅)
+首款 DLC **君主与首辅**随游戏提供，原生版和实验版均可在建局时启用，默认关闭。首辅负责日常行动，君主受邀后可颁布十回合国策，经首辅同意也可直接执政五回合。两个角色可各用不同模型和接入协议。[配置与玩法](mods/native/docs/游戏说明书.md#君主与首辅-dlc)
 
 ### 八国剧本：战国七雄与周王室
 
