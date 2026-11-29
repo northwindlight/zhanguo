@@ -44,6 +44,23 @@ class TestPlayerClients(unittest.TestCase):
         return w
     def cfg(self):return {'map_size':12,'seed':73,'nations':[{'name':'秦','id':Q},{'name':'楚','id':C}]}
 
+    def test_archive_placeholder_is_removed_before_the_next_call_and_save(self):
+        world=self.world();player=world.runtime.player(world,Q)
+        marker='（思考过程已整合至历史归档，具体细节以规则/面板为准。）'
+        genuine='本期按回执确认库存，再结束行动。'
+        backend=FakeBackend([
+            {'content':'','reasoning_content':marker+'\n','tool_calls':[call('policy','plan',text='发展经济')]},
+            {'content':'','reasoning_content':genuine,'tool_calls':[call('end','end_turn',summary='本期已经完成经营')]},
+        ])
+        client=LLMClient({},backend=backend)
+        receipts=client.play(player)
+        self.assertTrue(all(r['ok'] for r in receipts))
+        self.assertNotIn(marker,str(backend.requests[-1]))
+        messages=client.state.replay[-1]['messages']
+        self.assertNotIn(marker,str(messages))
+        self.assertIn(genuine,str(messages))
+        assert_paired(messages)
+
     def test_registry_has_only_active_version_and_rejects_all_retired_names(self):
         self.assertEqual(rule_ai.versions(),('v14','v13','v11plus'));self.assertEqual(rule_ai.resolve()[0],'v13')
         for version in ('ai','v4','v5','v6','v7','v8','v9','v10','v11','v12'):

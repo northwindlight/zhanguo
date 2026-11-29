@@ -40,11 +40,13 @@ class TestShrink(unittest.TestCase):
     def test_strip_removes_a_repeated_archive_marker_from_the_latest_round(self):
         row=rec(1)
         assistant=row["messages"][1]
-        assistant["reasoning_content"]=ctx.ARCHIVED_REASONING
         assistant["tool_calls"]=[{"id":"t1","function":{"name":"query","arguments":"{}"}}]
-        replay=ctx.shrink_records([row],newest_turn=1,old_reasoning="strip")
-        self.assertNotIn("reasoning_content",replay[0]["messages"][1])
-        self.assertEqual(replay[0]["messages"][1]["tool_calls"],assistant["tool_calls"])
+        for marker in (ctx.ARCHIVED_REASONING,'（思考过程已整合至历史归档，具体细节以规则/面板为准。）\n'):
+            with self.subTest(marker=marker):
+                assistant["reasoning_content"]=marker
+                replay=ctx.shrink_records([row],newest_turn=1,old_reasoning="strip")
+                self.assertNotIn("reasoning_content",replay[0]["messages"][1])
+                self.assertEqual(replay[0]["messages"][1]["tool_calls"],assistant["tool_calls"])
 
     def test_strip_drops_a_message_that_only_contains_old_thinking(self):
         row={"turn":1,"messages":[{"role":"assistant","reasoning_content":"旧思考"}]}

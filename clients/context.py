@@ -134,6 +134,15 @@ REPLAY_KEY = "reasoning_signature"
 from engine.player import MAP_KEY  # the envelope key belongs to the wire format
 PRIVATE_MSG_KEYS = (REPLAY_KEY,)
 ARCHIVED_REASONING = "（思考过程已并入历史归档，细节以 rules/面板为准）"
+ARCHIVED_REASONING_MARKERS = frozenset((
+    ARCHIVED_REASONING,
+    "（思考过程已整合至历史归档，具体细节以规则/面板为准。）",
+))
+
+
+def is_archive_reasoning_placeholder(text):
+    """Recognize complete legacy placeholders and the recorded model echo."""
+    return isinstance(text, str) and text.strip() in ARCHIVED_REASONING_MARKERS
 
 
 def msg_tokens(m: dict) -> int:
@@ -183,7 +192,7 @@ def _shrink_messages(msgs: list[dict], *, keep_reasoning: bool, tool_trim: int,
         nm = dict(m)
         native = nm.get(REPLAY_KEY) or {}
         drop_reasoning = (nm.get('role') == 'assistant' and
-                          (not keep_reasoning or str(nm.get('reasoning_content') or '').strip() == ARCHIVED_REASONING))
+                          (not keep_reasoning or is_archive_reasoning_placeholder(nm.get('reasoning_content'))))
         if drop_reasoning and native.get('provider') == 'gemini':
             # Native function-call signatures belong to their original Parts,
             # independently of the display's optional thinking summary.
