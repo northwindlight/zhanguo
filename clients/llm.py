@@ -93,8 +93,9 @@ class LLMClient:
     def _request_config(self):
         return {**self.cfg,'_ui_expand_message':self.presentation.expand_message}
 
-    def _chat_turn(self, messages, tools, *, on_continuation_error=None, **kwargs):
+    def _chat_turn(self, messages, tools, *, on_continuation_error=None, request_overrides=None, **kwargs):
         config=self._request_config()
+        if request_overrides:config.update(request_overrides)
         if on_continuation_error:config['_on_continuation_error']=on_continuation_error
         return self._provider().chat_turn(messages, tools, config, **kwargs)
 

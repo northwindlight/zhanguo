@@ -62,6 +62,16 @@ def personal_panel(ctx, facts, *, in_audience=False):
     head = 'diplomat.panel.personal' if in_audience else 'diplomat.panel.activity'
     lines = [text(head, name=facts['name'], period=facts['period'], host=facts['host_name'],
                   gold=ctx.money(facts['gold']))]
+    if gift := facts.get('last_observer_gift'):
+        lines.append(text('diplomat.panel.observer_gift', period=gift['period'], amount=ctx.money(gift['amount'])))
+    inbox = [row for row in facts.get('recent_inbox', []) if row['kind'] == 'letter']
+    if count := facts.get('unread_count'):
+        lines.append(text('diplomat.panel.unread_count', count=count))
+        latest = next(row for row in reversed(inbox) if row.get('unread'))
+        lines.append(text('diplomat.panel.unread_mail', period=latest['period'], sender=latest['sender'], words=latest['text']))
+        if not in_audience:
+            lines.append(text('diplomat.panel.unread_help'))
+        inbox = [row for row in inbox if row is not latest]
     if not in_audience:
         if audience := facts.get('audience'):
             role = text(f'content.{audience["role"]}')
@@ -72,11 +82,11 @@ def personal_panel(ctx, facts, *, in_audience=False):
         if notices:
             lines.append(text('diplomat.panel.notices'))
             lines.extend(row['text'] for row in notices)
-        inbox = [row for row in facts.get('recent_inbox', []) if row['kind'] == 'letter']
         if inbox:
             lines.append(text('diplomat.panel.inbox'))
-            lines.extend(text('diplomat.panel.mail', period=row['period'], sender=row['sender'], words=row['text'])
-                         for row in inbox)
+            for row in inbox:
+                key = 'unread_mail' if row.get('unread') else 'mail'
+                lines.append(text(f'diplomat.panel.{key}', period=row['period'], sender=row['sender'], words=row['text']))
     peers = {'letter': 'target', 'travel': 'host', 'donated': 'host', 'paid': 'host'}
     entries = []
     for row in facts['recent_history']:

@@ -286,8 +286,10 @@ class DiplomatOffice:
     @staticmethod
     def _receive_mail(person, message):
         journey = person['journey']
-        if journey is not None and message['kind'] == 'letter':
-            journey['letters_waiting'] = journey.get('letters_waiting', 0) + 1
+        if message['kind'] == 'letter':
+            message = {**message, 'unread': True}
+            if journey is not None:
+                journey['letters_waiting'] = journey.get('letters_waiting', 0) + 1
         person['inbox'].append(message)
         del person['inbox'][:-HISTORY_LIMIT]
 
@@ -548,6 +550,13 @@ class DiplomatOffice:
     def read(self, ident):
         return deepcopy({key: value for key, value in self._person(ident).items() if key != 'model_state'})
 
+    def open_inbox(self, ident):
+        self._write()
+        inbox = self._person(ident)['inbox']
+        for message in inbox:
+            message.pop('unread', None)
+        return deepcopy(inbox)
+
     def begin(self, ident, host):
         self._write()
         period = self._period()
@@ -684,6 +693,10 @@ class DiplomatOffice:
                 if message['kind'] == 'gift':
                     keys.add('amount')
                     positive_gold(message.get('amount'))
+                elif 'unread' in message:
+                    if message['unread'] is not True:
+                        raise ValueError('Invalid diplomat unread mark')
+                    keys.add('unread')
                 if set(message) != keys:
                     raise ValueError('Invalid diplomat mail fields')
                 sender = message['from']

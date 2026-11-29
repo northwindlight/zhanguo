@@ -6,7 +6,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .office import letter_fee
+from .office import OBSERVER, letter_fee
 from .presentation import personal_panel
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
@@ -57,7 +57,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
@@ -207,7 +207,18 @@ class DiplomatTurn:
             for row in p['history'][-4:]
         ]
         facts['recent_notices'] = p['notices'][-6:]
-        facts['recent_inbox'] = [{**message, 'text': message['text'][:250]} for message in p['inbox'][-4:]]
+        unread = [message for message in p['inbox'] if message.get('unread')]
+        latest_unread = unread[-1] if unread else None
+        recent = p['inbox'][-4:]
+        if latest_unread is not None and all(message is not latest_unread for message in recent):
+            recent.insert(0, latest_unread)
+        facts['unread_count'] = len(unread)
+        facts['recent_inbox'] = [{**message, 'text': message['text'] if message is latest_unread else message['text'][:250]}
+                                 for message in recent]
+        facts['last_observer_gift'] = next(
+            (row for row in reversed(p['evidence']['income']) if row['source'] == OBSERVER and row['kind'] == 'gift'),
+            None,
+        )
         if not self.ended:
             facts['roles'] = self.call('status', self.host)['roles']
             facts['routes'] = {key: {'name': self.session.roster[key]['name'], **terms}
@@ -230,7 +241,9 @@ class DiplomatTurn:
             return GUIDE
         if panel == 'contacts':
             return self._office('correspondents')
-        if panel in ('history', 'inbox', 'notices'):
+        if panel == 'inbox':
+            return self._office('open_inbox')
+        if panel in ('history', 'notices'):
             return self._office('read')[panel]
         if panel == 'manual':
             return self.session.runtime.object_call(self.session.world, 'native:manuals', 'read', 'manual')['body']

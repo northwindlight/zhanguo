@@ -775,7 +775,7 @@ class TestDiplomats(TestCase):
 
     def test_interrupted_audience_logs_the_failing_speaker_and_exception(self):
         secret = 'synthetic-provider-credential'
-        for ordered, expected in ((False, 'ValueError'), (True, 'EndpointError (HTTP 403)')):
+        for ordered, expected in ((False, 'InvalidAudienceReply'), (True, 'EndpointError (HTTP 403)')):
             with self.subTest(ordered=ordered), TemporaryDirectory() as directory:
                 cfg = {**config(ministers=True), 'planning_workers': 4 if ordered else 1}
                 cfg['diplomats'][0]['api_key'] = secret
@@ -807,13 +807,13 @@ class TestDiplomats(TestCase):
                 self.assertTrue(visitor.submit('request_audience', {'role':'minister','text':'请见首辅议账'})['ok'])
                 path = Path(directory) / 'journal.md'
                 console = Mock(panel_on=True, queue=Queue())
-                with patch('mp_run.CONSOLE', console):
+                with patch('mp_run.CONSOLE', console), patch('mods.dlc.diplomats.session.sleep'):
                     observer = Observer(host, path, ordered_turns=ordered)
                     receipts = host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
                                           on_call=observer.on_call, on_model=observer.model_event,
                                           **({'on_actor_done': observer.end_ordered_actor} if ordered else {}))
                     observer.report_faults()
-                self.assertEqual(calls, [1, 2])
+                self.assertEqual(calls, [1] + [2] * 6)
                 record = next(row for row in host.diplomat_call('read', SU)['history'] if row['action']=='audience')
                 self.assertTrue(record['interrupted'])
                 self.assertEqual(len(record['turns']), 2)
@@ -822,9 +822,10 @@ class TestDiplomats(TestCase):
                 self.assertNotIn('_private_dialogue', action)
                 self.assertTrue(any(r['actor']==ZHOU and r['action']=='end_turn' and r['ok'] for r in receipts))
                 log = path.read_text()
-                self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 1)
+                self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 6)
+                self.assertIn('密谈发言重试 5/5', log)
                 self.assertIn(expected, log)
-                self.assertIn('上游拒绝请求 [REDACTED]' if ordered else '正文须为 1–1200 字', log)
+                self.assertIn('上游拒绝请求 [REDACTED]' if ordered else '模型未返回发言正文', log)
                 self.assertIn('Traceback (most recent call last)', log)
                 self.assertNotIn(secret, log)
 
@@ -1130,10 +1131,73 @@ class TestDiplomats(TestCase):
             for ident, text in ((SU, '书信下一回合送达。'), (ZHANG, '书信延迟已调整。')):
                 person = host.diplomat_call('read', ident)
                 self.assertEqual(person['inbox'], [
-                    {'from': 'observer', 'kind': 'letter', 'period': 0, 'sender': '神秘人', 'text': text},
+                    {'from': 'observer', 'kind': 'letter', 'period': 0, 'sender': '神秘人', 'text': text, 'unread': True},
                 ])
                 self.assertEqual(person['gold'], 200)
                 self.assertEqual(person['evidence']['letters'], [])
+
+    def test_unread_letter_and_gift_source_survive_an_audience_and_restart(self):
+        cfg = config(ministers=True)
+        letter = '此信只有纵横家可以看。' + '路远。' * 130 + '信尾应完整显示。'
+        court_replies = []
+
+        def minister(messages, tools):
+            if tools == ['audience_reply']:
+                request = json.loads(messages[-1]['content'])
+                self.assertNotIn(letter, str(messages))
+                self.assertNotIn('游戏观战方', str(messages))
+                court_replies.append(request['meeting']['round'])
+                if len(court_replies) == 1:
+                    return {'content': None}
+                if len(court_replies) == 2:
+                    self.assertIn('模型未返回发言正文', request['retry'])
+                    return reply(call('too-long', 'audience_reply', text='言' * 3001, award=99))
+                self.assertIn('发言有 3001 字，超过 3000 字上限', request['retry'])
+                self.assertEqual(len(request['public_transcript']), 1)
+                return reply(call('answer', 'audience_reply', text='言' * 3000, award=7))
+            if host.clock() == 0 and not host.clients[ZHOU].requests:
+                return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
+            if host.clock() == 1 and not court_replies:
+                return reply(call('accept', 'court', action='accept', diplomat=SU))
+            return reply(call('end', 'end_turn', summary='办完本期国事。'))
+
+        def su(messages, tools):
+            if tools == ['audience_reply']:
+                private = messages[-2]['content']
+                self.assertIn('未读来信 1 封', private)
+                self.assertIn(letter, private)
+                self.assertIn('游戏观战方以「神秘人」名义赠你100', private)
+                return reply(call('speak', 'audience_reply', text='请首辅核实。', done=True))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': minister, 'su': su, 'zhang': lambda *_: reply(call('end', 'end_turn')),
+                                'king': lambda *_: reply(call('policy', 'plan', **POLICY))})
+        host.send(SU, letter)
+        host.send(ZHANG, '张仪的未读来信。')
+        host.subsidize(SU, {'native:gold': 100})
+        host.cycle()
+        turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertTrue(turn.submit('request_audience', {'role': 'minister', 'text': '请见首辅。'})['ok'])
+        host.cycle()
+        self.assertEqual(court_replies, [1, 1, 1])
+        state = host.diplomat_call('read', SU)
+        meeting = next(row for row in state['history'] if row['action'] == 'audience')
+        self.assertFalse(meeting['interrupted'])
+        self.assertEqual(len(meeting['turns']), 2)
+        self.assertEqual(state['gold'], 307)
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            resumed = GameHost.load(path, cfg)
+            turn = DiplomatTurn(resumed.session, resumed.diplomat_clients[SU], SU, ZHOU)
+            self.assertEqual(turn.query('state')['unread_count'], 1)
+            self.assertIn(letter, [row['text'] for row in turn.submit('query', {'panel': 'inbox'})['data']])
+            self.assertEqual(turn.query('state')['unread_count'], 0)
+            resumed.save(path)
+            resumed = GameHost.load(path, cfg)
+            self.assertFalse(resumed.diplomat_call('read', SU)['inbox'][-1].get('unread'))
+            self.assertTrue(resumed.diplomat_call('read', ZHANG)['inbox'][-1]['unread'])
 
     def test_peer_letter_waits_for_next_round_even_if_the_recipient_acts_later(self):
         text = '请下回合商量怎么游说秦王。'
@@ -1214,7 +1278,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.player(QIN).query('diplomat_status')['investigations'], [])
         receiver = host.diplomat_call('read', ZHANG)
         self.assertEqual(receiver['inbox'], [
-            {'period': 1, 'from': SU, 'sender': '苏秦', 'kind': 'letter', 'text': text},
+            {'period': 1, 'from': SU, 'sender': '苏秦', 'kind': 'letter', 'text': text, 'unread': True},
         ])
         self.assertEqual(receiver['evidence']['letters'], [
             {'period': 2, 'diplomat': SU, 'name': '苏秦', 'direction': 'received', 'text': text},
