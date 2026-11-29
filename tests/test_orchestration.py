@@ -1,5 +1,6 @@
 """Opt-in monarch/minister turns over the real session and mock endpoints."""
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 from queue import Queue
@@ -277,22 +278,52 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('私有错误正文',str(seen))
         self.assertEqual(client.requests,[0,0])
 
-    def test_interrupted_turn_keeps_paid_requests_without_saving_partial_actions(self):
+    def test_interrupted_consultation_rolls_back_quota_and_policy_together(self):
         options=cfg();host=GameHost.new(options)
+        first='已完整提交的国策'
+        changed='中断回合发布的国策'
+        def plan(text):
+            return reply(call('plan','plan',**{**POLICY,'direction':text}))
+        def prepare_request(*, finish):
+            self.minister.responses=[reply(call('ask','ask_monarch',reason='请定国策'))]
+            if finish:self.minister.responses.append(reply(call('end','end_turn',summary='首辅完成本回合')))
+        def interrupt(actor, step, receipts):
+            if actor==QIN and any(r['action']=='ask_monarch' and r['ok'] for r in receipts):
+                raise KeyboardInterrupt
         with TemporaryDirectory() as tmp:
             path=Path(tmp)/'session.json'
-            host.save(path)
-            self.minister.responses=[reply(call('ask','ask_monarch',reason='请定国策')) for _ in range(3)]
-            with patch.object(self.monarch,'chat_turn',side_effect=EndpointError('rate limited',status_code=429)) as endpoint:
-                with self.assertRaises(RuntimeError):host.clients[QIN].play(host.player(QIN),max_steps=3)
-                self.assertEqual(endpoint.call_count,3)
-                restored=GameHost.load(path,options)
-                self.assertEqual(restored.clock(),0)
-                self.assertIsNone(restored.player(QIN).query('government')['plan'])
-                self.assertEqual(restored.clients[QIN].requests,[0,0,0])
-                self.minister.responses=[reply(call('ask','ask_monarch',reason='重试求助'))]
-                with self.assertRaises(RuntimeError):restored.clients[QIN].play(restored.player(QIN),max_steps=1)
-                self.assertEqual(endpoint.call_count,3)
+            prepare_request(finish=True);self.monarch.responses=[plan(first)]
+            host.cycle();host.save(path)
+            original=path.read_bytes()
+            self.assertEqual(set(Path(tmp).iterdir()),{path})
+            prior_policy=host.player(QIN).query('government')['plan']
+            self.assertEqual(host.clients[QIN].requests,[0])
+
+            prepare_request(finish=False);self.monarch.responses=[plan(changed)]
+            with self.assertRaises(KeyboardInterrupt):host.cycle(on_call=interrupt)
+            self.assertEqual(host.clients[QIN].requests,[0,1])
+            self.assertNotEqual(host.player(QIN).query('government')['plan'],prior_policy)
+            with self.assertRaises(SaveFormatError):host.save(path)
+            self.assertEqual(path.read_bytes(),original)
+            self.assertEqual(set(Path(tmp).iterdir()),{path})
+
+            stale=path.with_suffix('.json.audit')/host._audit_stream/'monarch'/(
+                hashlib.sha256(QIN.encode('utf-8')).hexdigest()+'.json')
+            stale.parent.mkdir(parents=True)
+            stale.write_text('[0,1,1]')
+            restored=GameHost.load(path,options)
+            self.assertEqual(restored.clock(),1)
+            self.assertEqual(restored.player(QIN).query('government')['plan'],prior_policy)
+            self.assertEqual(restored.clients[QIN].requests,[0])
+
+            prepare_request(finish=True);self.monarch.responses=[plan(changed)]
+            results=restored.cycle();restored.save(path)
+            receipt=next(r for r in results if r['action']=='ask_monarch')
+            self.assertEqual(receipt['data']['used_periods'],[0,1])
+            self.assertEqual(receipt['data']['restore_periods'],[10,11])
+            self.assertEqual(receipt['data']['remaining'],1)
+            self.assertEqual(GameHost.load(path,options).clients[QIN].requests,[0,1])
+            self.assertEqual(stale.read_text(),'[0,1,1]')
 
     def test_accepted_control_starts_next_turn_last_five_and_returns_action_history(self):
         options=cfg();host=GameHost.new(options)

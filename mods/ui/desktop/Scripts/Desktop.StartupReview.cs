@@ -132,7 +132,8 @@ public partial class Desktop
                 await WaitFor(()=>Directory.GetDirectories(saves,"upgraded-*").Length==before+1&&_menu.SetupMessage.Contains("已创建升级副本"),"升级副本未完成",45);
                 string copy=Directory.GetDirectories(saves,"upgraded-*").OrderByDescending(Directory.GetCreationTimeUtc).First();
                 if(File.ReadAllText(Path.Combine(saves,"old-"+edition,"session.json"))!=originals[edition])throw new Exception("原存档被覆盖");
-                if(File.ReadAllText(Path.Combine(copy,"session.json.audit","synthetic.txt"))!="合成历史")throw new Exception("归档历史未复制");
+                if(File.ReadAllText(Path.Combine(saves,"old-"+edition,"session.json.audit","synthetic.txt"))!="合成历史"
+                    ||Directory.Exists(Path.Combine(copy,"session.json.audit")))throw new Exception("旧旁档应留在原处且不得进入副本");
                 var data=JsonNode.Parse(File.ReadAllText(Path.Combine(copy,"session.json")))!;
                 if(data["modules"]!["native:army"]!["military"]!["march_orders"]!.AsArray().Count==0)throw new Exception("持续路线丢失");
                 if(edition=="native")nativeCopy=copy;

@@ -1,9 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using static WorldMap;
 
@@ -86,16 +84,12 @@ public partial class Desktop
     private void RefreshMailbox()
     {
         if(!HumanMode||_reportNotice==null)return;
-        if(_savePath!=""&&_mailSave!=_savePath)
+        if(_mailSave!=_savePath)
         {
             _mailSave=_savePath;_readReports.Clear();
-            try
-            {
-                if(File.Exists(_mailSave+".desktop-mail.json")&&JsonNode.Parse(File.ReadAllText(_mailSave+".desktop-mail.json")) is JsonArray read)
-                    foreach(var key in read)_readReports.Add(S(key));
-            }
-            catch(Exception e){GD.PrintErr("邮箱已读记录使用默认值："+e.Message);}
         }
+        if(_humanState?["read_reports"] is JsonArray read)
+            foreach(var key in read)_readReports.Add(S(key));
         int unread=UnreadReports,letters=HumanFacts["intel"]?.AsArray().Count(m=>!_readIntel.Contains(I(m!["id"])))??0;
         _humanNav["intel"].Text="邮箱"+Badge(unread+letters);
         _mailReportTab.Text="经济报表"+Badge(unread);
@@ -106,12 +100,9 @@ public partial class Desktop
     }
     private void ReadReport(JsonNode report)
     {
-        if(!_readReports.Add(ReportKey(report)))return;
-        try
-        {
-            if(_mailSave!="")File.WriteAllText(_mailSave+".desktop-mail.json",JsonSerializer.Serialize(_readReports.OrderBy(k=>k)));
-        }
-        catch(Exception e){GD.PrintErr("邮箱已读记录未保存："+e.Message);}
+        string key=ReportKey(report);
+        if(!_readReports.Add(key))return;
+        SendHumanRow(new JsonObject {["command"]="mail_read",["actor"]=HumanActor,["generation"]=_generation,["report"]=key});
         RefreshMailbox();
     }
     private void RenderHumanMailbox()

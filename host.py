@@ -88,7 +88,5 @@ class GameHost:
         host=cls(prepared)
         try:
             host.session.restore(data)
-            load_sidecars=getattr(host.session,'load_sidecars',None)
-            if callable(load_sidecars):load_sidecars(path)
         except ValueError as exc:raise SaveFormatError(str(exc)) from exc
         return host

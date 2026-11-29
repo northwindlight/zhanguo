@@ -19,6 +19,34 @@ class TestDesktopPlayer(unittest.TestCase):
 
     def render(self):return frame(self.host.ui,self.api.state(A))
 
+    def test_report_read_state_is_private_and_resumes_from_session(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'session.json'
+            control=Controller(self.host,path,lambda row:None)
+            report={'owner':A,'end':9}
+            purchased={'owner':B,'end':19}
+            def mailbox():
+                current=self.api.state(A)
+                current['reports']=[report]
+                current['facts']['bank']['purchases']=[{'report':purchased}]
+                return current
+            def command(**fields):
+                return {**{'command':'mail_read','actor':A,'generation':control.generation,
+                           'report':f'{A}/9'},**fields}
+            with patch.object(control.human_api,'state',side_effect=lambda actor:mailbox()):
+                self.assertEqual(control.frame()['read_reports'],[])
+                for wrong in (command(actor=B),command(generation='stale'),command(report=f'{B}/9')):
+                    with self.assertRaises(ValueError):control.command(wrong)
+                control.command(command())
+                control.command(command())
+                control.command(command(report=f'{B}/19'))
+                self.assertEqual(control.frame()['read_reports'],[f'{A}/9',f'{B}/19'])
+            control.persist()
+            self.assertEqual(set(Path(tmp).iterdir()),{path})
+            path.with_suffix('.json.desktop-mail.json').write_text('invalid legacy marker')
+            restored=Controller(GameHost.load(path,config()),path,lambda row:None)
+            self.assertEqual(restored.frame()['read_reports'],[f'{A}/9',f'{B}/19'])
+
     def test_human_march_uses_verified_intermediate_cells_instead_of_endpoint_line(self):
         w=self.host.world
         start=next(t.tile.position for t in w.territory.owned(A) if t.tile.terrain=='native:plain')

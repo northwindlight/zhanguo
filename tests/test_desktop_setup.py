@@ -41,7 +41,7 @@ class TestDesktopSetup(unittest.TestCase):
             c.write_text(json.dumps(config('mods.experimental.toml')))
             result=inspect_save(s,c);self.assertFalse(result['can_resume']);self.assertFalse(result['can_upgrade'])
 
-    def test_copy_preserves_routes_scripts_prepaid_work_and_companion_history(self):
+    def test_copy_preserves_routes_scripts_prepaid_work_and_leaves_legacy_history(self):
         for edition,mods in [('native','mods.toml'),('experimental','mods.experimental.toml')]:
             with self.subTest(edition=edition),TemporaryDirectory() as tmp:
                 p=Path(tmp);source=p/'old.json';c=p/'config.json';data=self.fixture(edition)
@@ -56,7 +56,8 @@ class TestDesktopSetup(unittest.TestCase):
                 self.assertTrue(upgraded['modules']['native:army']['military']['march_orders'])
                 if edition=='experimental':self.assertTrue(upgraded['modules']['experimental:python'])
                 else:self.assertTrue(upgraded['modules']['native:buildings']['queued'])
-                self.assertEqual((p/'copy/session.json.audit/segment.json').read_text(),'synthetic audit')
+                self.assertEqual((history/'segment.json').read_text(),'synthetic audit')
+                self.assertFalse((p/'copy/session.json.audit').exists())
                 self.assertTrue(inspect_save(result['session'],result['config'])['can_resume'])
                 with self.assertRaises(FileExistsError):upgrade_bundle(source,c,p/'copy')
 

@@ -3,7 +3,6 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
-import shutil
 
 from engine.building import integer
 from engine.session import SaveFormatError
@@ -148,22 +147,15 @@ def prepare_upgrade(data, cfg):
 
 def upgrade_copy(source, destination, cfg):
     source=Path(source);destination=Path(destination)
-    source_archive=source.with_suffix(source.suffix+'.audit')
-    target_archive=destination.with_suffix(destination.suffix+'.audit')
-    if destination.exists() or target_archive.exists():raise FileExistsError('升级只写新文件，请选择未使用的副本路径')
+    if destination.exists():raise FileExistsError('升级只写新文件，请选择未使用的副本路径')
     data=prepare_upgrade(json.loads(source.read_text(encoding='utf-8')),cfg)
     destination.parent.mkdir(parents=True,exist_ok=True)
-    copied=False;created=False
+    created=False
     try:
-        # Preserve companion history. Exclusive creation never overwrites a
-        # concurrent file; clean up only artifacts created by this operation.
-        if source_archive.exists():
-            target_archive.mkdir();copied=True
-            shutil.copytree(source_archive,target_archive,dirs_exist_ok=True)
+        # Exclusive creation never overwrites a concurrent file.
         with destination.open('x',encoding='utf-8') as stream:
             created=True;json.dump(data,stream,ensure_ascii=False,indent=2);stream.write('\n')
     except Exception:
         if created:destination.unlink(missing_ok=True)
-        if copied:shutil.rmtree(target_archive)
         raise
     return destination

@@ -1,12 +1,9 @@
 """Native distribution scenario and administrative APIs. No host game rules."""
-import hashlib
-import json
-from pathlib import Path
 import random
 from engine.player import wire, BUILTINS
-from engine.session import SaveFormatError, write_json
+from engine.session import SaveFormatError
 from engine.scenario import GridSession
-from mods.dlc import ORCHESTRATION, canonical_dependencies
+from mods.dlc import canonical_dependencies
 from .observer import NativeObserver
 
 # 开局木料 60 → 200（用户 2026-10-17：前期木是硬瓶颈，开局先给够一批建材）。
@@ -15,7 +12,6 @@ START_RES={'native:gold':1500,'native:food':20,'native:wood':200,'native:ore':10
 
 class NativeSession(NativeObserver,GridSession):
     _publishing_monarch = None
-    _monarch_usage_dir = None
 
     def service_specs(self,item):
         specs=super().service_specs(item)
@@ -29,21 +25,12 @@ class NativeSession(NativeObserver,GridSession):
             raise SaveFormatError('Invalid orchestration client record')
         return OrchestratedClient(self._client_cfg(item,joined_at),record=record,ui=self.presentation,
                                   publish_plan=self._publish_monarch_plan,record_coordination=self._record_coordination,
-                                  persist_requests=self._persist_monarch_requests)
+                                  begin_consultation=self._begin_monarch_consultation)
 
-    def _usage_dir(self,path):
-        path=Path(path).resolve()
-        return path.with_suffix(path.suffix+'.audit')/self._audit_stream/'monarch'
-
-    @staticmethod
-    def _usage_file(directory,actor):
-        return directory/(hashlib.sha256(actor.encode('utf-8')).hexdigest()+'.json')
-
-    def _persist_monarch_requests(self,player,period,requests):
+    def _begin_monarch_consultation(self,player,period):
         with self.lock:
             if period!=self.clock() or not player.action_state()['can_act']:return False
-            if self._monarch_usage_dir is not None:
-                write_json(self._usage_file(self._monarch_usage_dir,player.actor),requests)
+            self._dirty()
             return True
 
     def restore(self,data):
@@ -51,32 +38,6 @@ class NativeSession(NativeObserver,GridSession):
             # Leave the original save untouched. The full manifest still must match.
             data={**data,'dependencies':canonical_dependencies(data['dependencies'])}
         return super().restore(data)
-
-    def load_sidecars(self,path):
-        if not self.runtime.dlc_enabled(ORCHESTRATION):return
-        from mods.dlc.orchestration import HELP_WINDOW, valid_requests
-        self._monarch_usage_dir=self._usage_dir(path)
-        period=self.clock()
-        for actor,client in self.clients.items():
-            if not hasattr(client,'monarch'):continue
-            source=self._usage_file(self._monarch_usage_dir,actor)
-            if not source.is_file():continue
-            requests=json.loads(source.read_text(encoding='utf-8'))
-            if not valid_requests(requests,through=period):raise SaveFormatError('Invalid persisted monarch assistance budget')
-            # The game save is a turn boundary. The sidecar may already have
-            # counted requests in the interrupted turn, so keep the newer window.
-            candidates=[[used for used in row if period-used<HELP_WINDOW] for row in (client.requests,requests)]
-            client.requests=max(candidates,key=lambda row:tuple(reversed(row)))
-
-    def save(self,path):
-        super().save(path)
-        if not self.runtime.dlc_enabled(ORCHESTRATION):return
-        target=self._usage_dir(path)
-        if target!=self._monarch_usage_dir:
-            for actor,client in self.clients.items():
-                if hasattr(client,'monarch') and client.requests:
-                    write_json(self._usage_file(target,actor),client.requests)
-            self._monarch_usage_dir=target
 
     def _plan_denied(self,player,action):
         return {'api':player.api_version,'actor':player.actor,'action':action,'period':self.clock(),

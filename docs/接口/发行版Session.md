@@ -164,11 +164,11 @@ LLM 和规则 AI 按新代次读取交接上下文，`context.reset_memory=true`
 
 ## 历史归档与当前格式
 
-当前整局格式为 `zhanguo.session/5`。`save(path)` 先校验完整边界，再写 `<path>.audit/<stream>/` 的不可变审计与领域历史分段，最后原子写 Session 文件；成功后才清空待归档领域缓冲。主档保留最近 2048 条审计和下个编号；经济累计检查点保留全部消费，过期逐期明细离线归档。已发布报表、市场成交仍保留，存档总体不承诺常量大小。备份主档时一并复制归档目录，续局本身只需要主档与匹配的发行版。
+当前整局格式为 `zhanguo.session/5`。`save(path)` 校验完整行动边界，以一次原子替换写入 Session。主档的 `host.audit` 保留最近 2048 条审计及其热窗口，`audit_next` 保留下一编号。过期审计进入 `host.history.audit`，过期逐期明细按模块归入 `host.history.domains`。经济累计检查点保留消费累计，已发布报表与市场成交随各自模块保存。真人报表已读标记以角色归属存于 `host.mail_read`。整份主档随历史增长，续局使用主档和匹配的发行版与运行配置。旧格式中缺省的内嵌历史和已读标记按空处理，读档只采纳主档已有数据。
 
 native 的自动登场距离在尺寸至少 32 时为 8，小图为 3。`finished()` 在收到剧本胜利事件时成立；未触发事件时，仍保留曾有多个国家、现只剩一个且没有待定时登场国家的终局判断。
 
-领域模块可选实现 `pending_archive(world)`、`archive_committed(world)`、`restore_archive(world, rows)`。记录须为 JSON 数据并带非负整数 period；Session 对内容哈希命名的分段落盘，主档成功写入后才确认清理缓冲。join 的候选世界复制待归档缓冲，避免中途登场吞历史。`to_save()` 仅生成可续局状态；需要历史分段时应调用 `save(path)`。
+领域模块可选实现 `pending_archive(world)`、`archive_committed(world)`、`restore_archive(world, rows)`。记录须为 JSON 数据并带非负整数 period；Session 在快照中合并既有历史与本次待归档记录，主档成功写入后才确认清理缓冲。join 的候选世界复制待归档缓冲，避免中途登场吞历史。`to_save()` 只生成包含历史的完整快照，`save(path)` 负责原子写入并确认缓冲。
 
 
 八国尊王事件的 `winners` 仅含周，`preserved` 单独列出其他存续周天下成员，`secondary_winners` 为空。臣属保全是接受周的天下秩序和朝贡义务后保全国号与国祚的结局：未胜未败，不授予主胜、次胜或共同胜利；提前入盟不保证最终保全，已亡国者不列入。消费排名继续独立统计，结算表及模型复盘同时展示实际结局。上述字段是八国剧本自己的事件约定，通用引擎仍只接收任意 `trigger_victory(event)`，不识别周或保全等级。

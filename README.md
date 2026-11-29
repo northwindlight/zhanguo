@@ -131,7 +131,7 @@ python3 mp_run.py --config mp_config.8国.20261024.json
 
 命令在两次模型调用之间处理，模型回复期间的输入会先排队。`Ctrl-C` 立即中断，只保留最近一次完整结算的存档。
 
-每局的 `journal` 记录全过程，旁边的 `.map.txt` 每次结算后更新。备份时把存档和同名的 `<存档名>.audit/` 目录一起保存。离线看成绩单：
+每局的 `journal` 记录全过程，旁边的 `.map.txt` 每次结算后更新。主存档包含本局状态与历史。使用匹配的规则和运行配置即可恢复，日志与地图文件可独立保留。离线看成绩单：
 
 ```bash
 python3 settlement.py --save mp_save.json --table

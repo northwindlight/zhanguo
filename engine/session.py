@@ -15,7 +15,6 @@ import tempfile
 import threading
 from time import monotonic
 import uuid
-import hashlib
 from .player import wire
 from .api import BoundPlayer, api_entry
 from .runtime import ModError
@@ -77,7 +76,9 @@ class Session:
             if not callable(self._scenario):raise ModError('Scenario program must be callable')
             self.scenario_text=getattr(self._scenario,'text','')
             if not isinstance(self.scenario_text,str):raise ModError('Scenario text must be a string')
-        self.audit=[];self._audit_next=1;self._audit_stream=uuid.uuid4().hex;self._audit_archived={};self.generations={};self.contexts={};self.services={}
+        self.audit=[];self._audit_next=1;self._audit_stream=uuid.uuid4().hex
+        self._audit_history=[];self._domain_history={};self.mail_read={}
+        self.generations={};self.contexts={};self.services={}
         # 模块内部异常（internal_fault）：本局运行期的故障日志，不进存档。
         self.faults=[]
         self._callbacks=None;self._emit=None;self._model_observer=None
@@ -675,43 +676,69 @@ class Session:
     def to_save(self):
         if not self._boundary or self.world.phase!='行动':raise SaveFormatError('Save only at an action boundary')
         self.validate_boundary()
+        audit_history=[*self._audit_history, *self.audit[:-AUDIT_LIMIT]]
+        domain_history=dict(self._domain_history)
+        for name in self.runtime.order:
+            pending=getattr(self.runtime.units[name].mod,'pending_archive',None)
+            if not callable(pending):continue
+            rows=wire(pending(self.world))
+            if rows:domain_history[name]=[*domain_history.get(name, ()), *rows]
+        host={'roster':deepcopy(self.roster),'scenario_text':self.scenario_text,
+              'scenario':self.scenario_id,'victory_event':deepcopy(self.victory_event),
+              'generations':deepcopy(self.generations),'contexts':deepcopy(self.contexts),
+              'audit':deepcopy(self.audit[-AUDIT_LIMIT:]),'audit_next':self._audit_next,'audit_stream':self._audit_stream,
+              'services':{a:{n:s.to_save() for n,s in services.items()} for a,services in self.services.items()}}
+        if audit_history or domain_history:
+            host['history']={'audit':deepcopy(audit_history),'domains':deepcopy(domain_history)}
+        mail_read={actor:sorted(keys) for actor,keys in self.mail_read.items() if keys}
+        if mail_read:host['mail_read']=mail_read
         return {'format':SAVE_FORMAT,'dependencies':self.runtime.dependency_manifest(),
-                'modules':self.runtime.save_mod_state(self.world),
-                'host':{'roster':deepcopy(self.roster),'scenario_text':self.scenario_text,
-                        'scenario':self.scenario_id,'victory_event':deepcopy(self.victory_event),
-                        'generations':deepcopy(self.generations),'contexts':deepcopy(self.contexts),'audit':deepcopy(self.audit[-AUDIT_LIMIT:]),'audit_next':self._audit_next,'audit_stream':self._audit_stream,
-                        'services':{a:{n:s.to_save() for n,s in services.items()} for a,services in self.services.items()}},
+                'modules':self.runtime.save_mod_state(self.world),'host':host,
                 'clients':{actor:client.to_save() for actor,client in self.clients.items()}}
 
     def save(self,path):
-        data=self.to_save() # Validate the boundary before creating any artifacts.
-        path=Path(path);archive=path.with_suffix(path.suffix+'.audit')/self._audit_stream
-        cursor=self._audit_archived.get(str(path.resolve()),0)
-        pending=[row for row in self.audit if row['id']>cursor]
-        if pending:
-            target=archive/f'{pending[0]["id"]:012d}-{pending[-1]["id"]:012d}.json'
-            payload={'format':'zhanguo.audit/1','records':pending}
-            if target.exists():
-                if json.loads(target.read_text(encoding='utf-8'))!=payload:raise SaveFormatError('Audit archive segment conflicts with this session')
-            else:write_json(target,payload)
-            self._audit_archived[str(path.resolve())]=pending[-1]['id']
-        archives=[]
-        for name in self.runtime.order:
-            mod=self.runtime.units[name].mod;pending=getattr(mod,'pending_archive',None)
-            if not callable(pending):continue
-            rows=wire(pending(self.world))
-            if not rows:continue
-            payload={'format':'zhanguo.domain-history/1','module':name,'records':rows}
-            digest=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:16]
-            target=archive/name.replace(':','_')/f'{min(r["period"] for r in rows):012d}-{max(r["period"] for r in rows):012d}-{digest}.json'
-            if target.exists():
-                if json.loads(target.read_text(encoding='utf-8'))!=payload:raise SaveFormatError('Domain history segment conflicts with this session')
-            else:write_json(target,payload)
-            archives.append(mod)
-        write_json(path,data)
-        for mod in archives:mod.archive_committed(self.world)
-        self.audit=self.audit[-AUDIT_LIMIT:]
+        with self.lock:
+            data=self.to_save()
+            write_json(path,data)
+            # In-memory buffers advance only after the whole checkpoint has been replaced.
+            host=data['host']
+            history=host.get('history',{})
+            self._audit_history=history.get('audit',[])
+            self._domain_history=history.get('domains',{})
+            self.audit=self.audit[-AUDIT_LIMIT:]
+            for name in self._domain_history:
+                committed=getattr(self.runtime.units[name].mod,'archive_committed',None)
+                if callable(committed):committed(self.world)
 
+    def _restore_history(self, saved, actors):
+        history=saved.get('history',{'audit':[],'domains':{}})
+        if not isinstance(history,dict) or set(history)!={'audit','domains'}:
+            raise SaveFormatError('Invalid embedded session history')
+        older,domains=history['audit'],history['domains']
+        if not isinstance(older,list) or not isinstance(domains,dict):
+            raise SaveFormatError('Invalid embedded session history')
+        audit=older+saved['audit']
+        next_id=saved['audit_next']
+        if len(audit)>=next_id or any(not isinstance(row,dict) or row.get('id')!=next_id-len(audit)+i
+                                     or row.get('actor') not in actors for i,row in enumerate(audit)):
+            raise SaveFormatError('Invalid audit trail')
+        for name,rows in domains.items():
+            unit=self.runtime.units.get(name)
+            if (unit is None or not callable(getattr(unit.mod,'pending_archive',None))
+                    or not isinstance(rows,list) or any(not isinstance(row,dict)
+                    or type(row.get('period')) is not int or row['period']<0 for row in rows)):
+                raise SaveFormatError('Invalid embedded domain history')
+        return wire(older),wire(domains)
+
+    @staticmethod
+    def _restore_mail(saved, actors):
+        marks=saved.get('mail_read',{})
+        if not isinstance(marks,dict) or any(
+                actor not in actors or not isinstance(keys,list)
+                or any(not isinstance(key,str) or not key or len(key)>256 for key in keys)
+                or len(keys)!=len(set(keys)) for actor,keys in marks.items()):
+            raise SaveFormatError('Invalid mailbox read state')
+        return {actor:set(keys) for actor,keys in marks.items() if keys}
 
     def restore(self,data):
         if not isinstance(data,dict) or set(data)!={'format','dependencies','modules','host','clients'} or data['format']!=SAVE_FORMAT:
@@ -719,7 +746,9 @@ class Session:
         self.runtime.check_save_dependencies(data['dependencies'])
         self.runtime.load_mod_state(self.world,data['modules'])
         saved=data['host'];keys={'roster','scenario_text','scenario','victory_event','generations','contexts','audit','audit_next','audit_stream','services'}
-        if not isinstance(saved,dict) or set(saved)!=keys or not isinstance(saved['scenario_text'],str):raise SaveFormatError('Invalid session state')
+        if (not isinstance(saved,dict) or not keys<=saved.keys()<=keys|{'history','mail_read'}
+                or not isinstance(saved['scenario_text'],str)):
+            raise SaveFormatError('Invalid session state')
         # Executable code comes from the distribution declaration, never an
         # import path in a save. Resume must select the same scenario.
         if saved['scenario']!=self.scenario_id:raise SaveFormatError('Scenario differs from saved scenario')
@@ -736,8 +765,10 @@ class Session:
         if not isinstance(saved['audit_stream'],str) or len(saved['audit_stream'])!=32 or any(c not in '0123456789abcdef' for c in saved['audit_stream']):raise SaveFormatError('Invalid audit stream identity')
         self._audit_stream=saved['audit_stream']
         audit_next=saved['audit_next']
-        if type(audit_next) is not int or audit_next<1 or not isinstance(saved['audit'],list) or len(saved['audit'])>AUDIT_LIMIT or len(saved['audit'])>=audit_next or any(not isinstance(r,dict) or r.get('id')!=audit_next-len(saved['audit'])+i or r.get('actor') not in actors for i,r in enumerate(saved['audit'])):
+        if type(audit_next) is not int or audit_next<1 or not isinstance(saved['audit'],list) or len(saved['audit'])>AUDIT_LIMIT:
             raise SaveFormatError('Invalid audit trail')
+        self._audit_history,self._domain_history=self._restore_history(saved,actors)
+        self.mail_read=self._restore_mail(saved,actors)
         self.scenario_text=saved['scenario_text'];self.roster=deepcopy(roster)
         if any(not isinstance(context,dict) for context in saved['contexts'].values()):raise SaveFormatError('Invalid actor context')
         self.generations=deepcopy(saved['generations']);self.contexts=wire(saved['contexts']);self.audit=wire(saved['audit']);self._audit_next=audit_next

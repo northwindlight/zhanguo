@@ -130,7 +130,7 @@ The terminal shows national strength, maps, model messages and action results. M
 
 Commands are handled between model calls; anything typed while a model is responding is queued. `Ctrl-C` stops immediately and keeps only the last fully settled save.
 
-Each game's `journal` records the whole game, and the `.map.txt` next to it is refreshed after every settlement. When backing up, keep the save together with its `<save name>.audit/` directory. To view the final scoreboard offline:
+Each game's `journal` records the whole game, and the `.map.txt` next to it is refreshed after every settlement. The save contains the game state and history. Resume with the matching rules and runtime configuration. The journal and map are standalone outputs. To view the final scoreboard offline:
 
 ```bash
 python3 settlement.py --save mp_save.json --table

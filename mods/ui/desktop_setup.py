@@ -1,7 +1,6 @@
 """Read-only startup checks and explicit save-copy upgrade for the desktop."""
 import json
 from pathlib import Path
-import shutil
 import sys
 
 from engine.config import require_ready
@@ -87,10 +86,7 @@ def upgrade_bundle(source,config,destination):
             written=True;json.dump(cfg,stream,ensure_ascii=False,indent=2)
     except Exception:
         if written:target_config.unlink(missing_ok=True)
-        if copied:
-            session.unlink(missing_ok=True)
-            history=session.with_suffix('.json.audit')
-            if history.exists():shutil.rmtree(history)
+        if copied:session.unlink(missing_ok=True)
         try:destination.rmdir()
         except OSError:pass
         raise

@@ -188,6 +188,7 @@ class Controller:
                 frame=self.human_api.state(self.viewer)
                 from mods.ui.desktop_player import frame as player_frame
                 frame['visual']=player_frame(self.host.ui,frame)
+                frame['read_reports']=sorted(self.host.mail_read.get(self.viewer, ()))
                 self._last_player_frame=frame
                 return {'scope':'player',**frame,'distribution':distribution}
             except ValueError:
@@ -209,6 +210,8 @@ class Controller:
 
     def command(self, row):
         op = row.get('command')
+        if op=='mail_read':
+            self.mark_report_read(row);return
         if op in ('human_query','human_submit'):
             self.human_command(row);return
         if op in ('discard_progress','disconnect') and self.human_api is not None:
@@ -266,6 +269,18 @@ class Controller:
             self.stopping = True
             self.status('stopped')
         else:raise ValueError(f'未知桌面命令：{op}')
+
+    def mark_report_read(self,row):
+        frame=self._last_player_frame
+        if frame is None or row.get('actor')!=self.viewer or row.get('generation')!=self.generation:
+            raise ValueError('只能标记本机玩家当前邮箱中的报表')
+        key=row.get('report')
+        purchases=frame['facts']['bank']['purchases']
+        reports=[*frame['reports'],*(item['report'] for item in purchases)]
+        if not isinstance(key,str) or len(key)>256 or not any(key==f"{report['owner']}/{report['end']}" for report in reports):
+            raise ValueError('报表不在当前邮箱中')
+        with self.host.lock:
+            self.host.mail_read.setdefault(self.viewer,set()).add(key)
 
     def human_command(self,row):
         """Run on the sole session thread; input threads only enqueue JSON."""

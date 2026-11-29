@@ -253,9 +253,11 @@ class DiplomatSession(NativeSession):
             if verb == 'accept' and minister:
                 pending = next((r['audience'] for r in self.diplomat_call('status', player.actor)['visitors']
                                 if r['id'] == arguments.get('diplomat')), None)
-                if pending and pending['role'] == 'monarch' and not client._budget(self.clock())['remaining']:
-                    return self._rejection(player, action, '君主询问额度已用完，可拒绝本次申请。',
-                                           'help_limit', client._budget(self.clock()))
+                if pending and pending['role'] == 'monarch':
+                    budget = client._budget(self.clock())
+                    if not budget['remaining']:
+                        text = client._budget_text(budget) + ' 可保留待办或拒绝本次请见。'
+                        return self._rejection(player, action, text, 'help_limit', budget)
         return super().submit(player, action, arguments, next_submit)
 
     def api_write_rejection(self, player, capability, method, action_label):

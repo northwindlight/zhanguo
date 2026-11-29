@@ -35,9 +35,11 @@ public partial class Desktop
             var directory=stem+"-mail-state";Directory.CreateDirectory(directory);
             string save=Path.Combine(directory,Guid.NewGuid().ToString("N")+".session");
             _humanStarted=true;_humanPage="intel";_savePath=save;
-            void Apply(string name)
+            void Apply(string name, string[]? read=null)
             {
-                ApplyFrame(frames[name].DeepClone().AsObject());
+                var frame=frames[name].DeepClone().AsObject();
+                if(read!=null)frame["read_reports"]=new JsonArray(read.Select(key=>(JsonNode?)JsonValue.Create(key)).ToArray());
+                ApplyFrame(frame);
                 _status.Text=$"第 {_period+1} 回合 · 离线报表验收";
                 _bannerTitle.Text=$"{NationLabel(HumanActor)} · 第 {_period+1} 回合";_bannerText.Text="正式经济报表 · 只读邮箱";
             }
@@ -56,10 +58,11 @@ public partial class Desktop
             Apply("20");if(UnreadReports!=1||MailReports.Count()!=2)throw new Exception("第二份报表覆盖了历史或重复提醒旧报表");
             await Screenshot(stem+"-report-inbox.png");
             await PointerClick(_reportNotice);await PointerClick(_mailBack);
-            _mailSave="";_readReports.Clear();Apply("20");
+            string[] savedReads=_readReports.ToArray();
+            _mailSave="";_readReports.Clear();Apply("20",savedReads);
             if(UnreadReports!=0)throw new Exception("重新读取同一存档丢失已读标记");
             _savePath=save+"-other";Apply("20");if(UnreadReports!=2)throw new Exception("不同游戏串用了邮箱已读状态");
-            _savePath=save;Apply("20");if(MailReports.Any(r=>S(r["owner"])!=HumanActor))throw new Exception("未购买就显示他国报表");
+            _savePath=save;Apply("20",savedReads);if(MailReports.Any(r=>S(r["owner"])!=HumanActor))throw new Exception("未购买就显示他国报表");
             Apply("purchased");if(UnreadReports!=1||MailReports.Count()!=3)throw new Exception("已购买的历史报表没有进入邮箱");
             var layouts=new JsonArray();
             foreach(var size in new[]{new Vector2I(1920,1080),new Vector2I(1440,900),new Vector2I(1280,720),new Vector2I(1024,768)})

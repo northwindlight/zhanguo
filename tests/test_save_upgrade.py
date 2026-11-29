@@ -44,14 +44,15 @@ class TestKnownSaveUpgrade(unittest.TestCase):
         unexpected=deepcopy(old);unexpected['modules']['native:buildings']['queued']=[{'paid':'must not discard'}]
         with self.assertRaises(SaveFormatError):prepare_upgrade(unexpected,config())
 
-    def test_new_file_and_history_copy_never_overwrite_the_original(self):
+    def test_new_file_does_not_copy_or_overwrite_legacy_history(self):
         with TemporaryDirectory() as tmp:
             source=Path(tmp)/'old.json';source.write_text(json.dumps(self.legacy('native')))
             original=source.read_bytes();history=source.with_suffix('.json.audit');history.mkdir()
             (history/'test-segment.json').write_text('isolated history')
             target=Path(tmp)/'new.json';upgrade_copy(source,target,config())
             self.assertEqual(source.read_bytes(),original)
-            self.assertEqual((target.with_suffix('.json.audit')/'test-segment.json').read_text(),'isolated history')
+            self.assertEqual((history/'test-segment.json').read_text(),'isolated history')
+            self.assertFalse(target.with_suffix('.json.audit').exists())
             GameHost.load(target,config())
             with self.assertRaises(FileExistsError):upgrade_copy(source,target,config())
             with self.assertRaises(FileExistsError):upgrade_copy(source,source,config())

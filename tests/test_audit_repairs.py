@@ -183,7 +183,7 @@ class AuditRepairs(unittest.TestCase):
         other=f.restore(w);f.cycle(w);f.cycle(other)
         self.assertEqual(f.save(w),f.save(other))
 
-    def test_saved_audit_is_bounded_and_archive_keeps_the_evicted_records(self):
+    def test_saved_audit_embeds_the_evicted_records(self):
         from engine.session import AUDIT_LIMIT
         cfg={'map_size':8,'seed':73,'nations':[{'id':Q,'name':'秦','client':'rule'}]}
         h=GameHost.new(cfg);p=h.player(Q)
@@ -192,11 +192,15 @@ class AuditRepairs(unittest.TestCase):
             path=Path(directory)/'synthetic.json';h.save(path)
             data=json.loads(path.read_text(encoding='utf-8'))
             self.assertEqual(len(data['host']['audit']),AUDIT_LIMIT)
-            archives=list(path.with_suffix('.json.audit').glob('*/*.json'))
-            self.assertEqual(len(archives),1)
-            self.assertEqual(len(json.loads(archives[0].read_text(encoding='utf-8'))['records']),AUDIT_LIMIT+5)
-            loaded=GameHost.load(path,cfg);loaded.player(Q).submit('government')
+            self.assertEqual([r['id'] for r in data['host']['history']['audit']],list(range(1,6)))
+            self.assertEqual(set(Path(directory).iterdir()),{path})
+            loaded=GameHost.load(path,cfg)
+            self.assertEqual(loaded.to_save(),data)
+            loaded.player(Q).submit('government')
             self.assertEqual(loaded.audit[-1]['id'],AUDIT_LIMIT+6)
+            loaded.save(path)
+            data=json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual([r['id'] for r in data['host']['history']['audit']],list(range(1,7)))
 
     def test_compression_uses_bounded_actual_prefix_and_no_action_tools(self):
         f,w=self.world();backend=FakeBackend()
@@ -281,14 +285,23 @@ class AuditRepairs(unittest.TestCase):
         h.add('新国')
         self.assertEqual(len(h.world.economy.pending_archive()),pending)
         with TemporaryDirectory() as directory:
-            path=Path(directory)/'synthetic.json';h.save(path)
-            archive=path.with_suffix('.json.audit')
-            histories=[json.loads(p.read_text(encoding='utf-8')) for p in archive.glob('*/*/*.json')]
-            economic=next(r for r in histories if r['module']=='native:economy')
-            self.assertEqual(len(economic['records']),pending)
+            path=Path(directory)/'synthetic.json'
+            GameHost.new(cfg).save(path);prior=path.read_bytes()
+            with patch('engine.session.write_json',side_effect=OSError('模拟存储失败')):
+                with self.assertRaises(OSError):h.save(path)
+            self.assertEqual(path.read_bytes(),prior)
+            self.assertEqual(len(h.world.economy.pending_archive()),pending)
+            h.save(path)
+            data=json.loads(path.read_text(encoding='utf-8'))
+            economic=data['host']['history']['domains']['native:economy']
+            self.assertEqual(len(economic),pending)
+            self.assertEqual(set(Path(directory).iterdir()),{path})
             self.assertFalse(h.world.economy.pending_archive())
             resumed=GameHost.load(path,cfg)
             self.assertEqual(resumed.world.economy.spending(Q),h.world.economy.spending(Q))
+            self.assertEqual(resumed.to_save(),data)
+            resumed.save(path)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')),data)
 
     def test_finale_uses_no_tools_and_one_speaker_failure_keeps_other_speech(self):
         from settlement import run_chat

@@ -56,9 +56,9 @@ def valid_reason(reason):
     return isinstance(reason,str) and bool(reason.strip()) and len(reason)<=1200
 
 
-def valid_requests(requests, *, through=None):
+def valid_requests(requests):
     return (isinstance(requests,list) and len(requests)<=HELP_LIMIT
-            and all(type(period) is int and period>=0 and (through is None or period<=through) for period in requests)
+            and all(type(period) is int and period>=0 for period in requests)
             and requests==sorted(requests))
 
 
@@ -302,7 +302,7 @@ class MonarchClient(LLMClient):
 class OrchestratedClient(LLMClient):
     version = 'orchestration/2'
 
-    def __init__(self, cfg, *, record=None, ui, publish_plan, record_coordination, persist_requests,
+    def __init__(self, cfg, *, record=None, ui, publish_plan, record_coordination, begin_consultation,
                  backend=None, monarch_backend=None):
         restored = record['state'] if record else None
         if record:
@@ -314,7 +314,7 @@ class OrchestratedClient(LLMClient):
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='minister')
         self._legacy_replay = restored is not None
         self.record_coordination = record_coordination
-        self.persist_requests = persist_requests
+        self.begin_consultation = begin_consultation
         self.requests = deepcopy(restored['requests']) if restored is not None else []
         self.action_log = deepcopy(restored['action_log']) if restored is not None else []
         self.control_term = ControlTerm.from_save(restored.get('control_term')) if restored is not None else None
@@ -386,10 +386,14 @@ class OrchestratedClient(LLMClient):
 
     def _budget(self, period):
         recent = [used for used in self.requests if period-used<HELP_WINDOW]
-        return {'remaining':HELP_LIMIT-len(recent),'next_restore_period':recent[0]+HELP_WINDOW if recent else None}
+        restores = [used+HELP_WINDOW for used in recent]
+        return {'remaining':HELP_LIMIT-len(recent),'used_periods':recent,'restore_periods':restores,
+                'next_restore_period':restores[0] if restores else None}
 
     def _budget_text(self, budget):
-        return self.ui.text('orchestration.budget',**{**budget,'next_restore_period':budget['next_restore_period'] if budget['next_restore_period'] is not None else '—'})
+        return self.ui.text('orchestration.budget',remaining=budget['remaining'],limit=HELP_LIMIT,window=HELP_WINDOW,
+                            used=', '.join(map(str,budget['used_periods'])) or '—',
+                            restores=', '.join(map(str,budget['restore_periods'])) or '—')
 
     def _tail(self, obs, batch, tool_tokens):
         tail,image = super()._tail(obs,batch,tool_tokens)
@@ -441,10 +445,9 @@ class OrchestratedClient(LLMClient):
         if len(self.requests)>=HELP_LIMIT:
             budget = self._budget(period)
             return local_receipt(player,period,'ask_monarch',self._budget_text(budget),code='help_limit',data=budget)
-        requests = [*self.requests,period]
-        if not self.persist_requests(player,period,requests):
+        if not self.begin_consultation(player,period):
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.inactive'),code='unavailable_action')
-        self.requests = requests
+        self.requests.append(period)
         if self._emit:self._emit(self.ui.text('orchestration.called',model=self.monarch.cfg['model']))
         budget = self._budget(period)
         try:
@@ -455,13 +458,15 @@ class OrchestratedClient(LLMClient):
             receipt, proposal = self.monarch.decide(player,reason,emit=self._emit,
                                                     allow_control_request=allow_request,on_stream=self._stream, private_meeting=private_meeting)
         except (EndpointError,TimeoutError) as exc:
-            return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__,**budget),
+            message = self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__)
+            return local_receipt(player,period,'ask_monarch',message+' '+self._budget_text(budget),
                                  code='monarch_endpoint',data=budget)
         finally:
             report=getattr(player,'report_model',None)
             if report:report('resume')
         if receipt is None and proposal is None:
-            return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.no_plan',**budget),code='monarch_no_plan',data=budget)
+            message = self.ui.text('orchestration.no_plan')+' '+self._budget_text(budget)
+            return local_receipt(player,period,'ask_monarch',message,code='monarch_no_plan',data=budget)
         message = self.ui.text('orchestration.published') if receipt else ''
         data = {**budget,'plan':receipt['data'] if receipt else player.query('government')['plan']}
         if proposal:
@@ -493,7 +498,7 @@ class OrchestratedClient(LLMClient):
             return receipt
         receipt = super()._submit(player,action,arguments)
         if action=='end_turn' and not receipt['ok'] and receipt['message']=='Update the national plan first':
-            return {**receipt,'message':self.ui.text('orchestration.expired',**self._budget(period))}
+            return {**receipt,'message':self.ui.text('orchestration.expired')+' '+self._budget_text(self._budget(period))}
         return receipt
 
     def record_action(self, action, arguments, receipt, error):
