@@ -58,15 +58,6 @@ def tools(runtime):
                 count: int = 1, x: int | None = None, y: int | None = None):
         return _api(runtime, world).recruit(actor, site=site, kind=kind, count=count, x=x, y=y)
 
-    def queue_recruit(world, actor, site: str | None = None, kind: str = 'native:infantry',
-                      count: int = 1, x: int | None = None, y: int | None = None):
-        return _api(runtime,world).enqueue_recruit(actor,site=site,kind=kind,count=count,x=x,y=y)
-
-    def cancel_recruit_order(world, actor, id: int):
-        return _api(runtime,world).cancel_recruit_order(actor,id)
-
-    def recruitment_queue(world, actor):return _api(runtime,world).recruit_orders(actor)
-
     def queue_orders(world, actor, ids: list, nodes: list, append: bool=True, auto_heal: bool=True):
         return _api(runtime,world).queue_orders(actor,ids,nodes,append,auto_heal)
 
@@ -115,7 +106,7 @@ def tools(runtime):
 
     recruit_tool = Action('recruit', recruit, owner='native:army', api=('recruit',),
                         content_parameters=('kind',),
-                        description='在本国地块入队征兵（site 传地名或 "x y" 坐标串，或传两个整数 x、y）：立即预付全部材料，回合末统一出兵，按兵营或军屯每期额度分批生成；新兵当期不能行动。与 queue_recruit 等价（单批入队）。兵营与能源门槛查规则，各兵种的征召材料、上限和速度查 unit_catalog；进度见 recruitment_queue。')
+                        description='在本国已落成的兵营或军屯征兵，材料当场扣除并立刻出兵。整批必须满足本期额度、编制和材料。新兵本回合只能留在原地防守并计入补给。site 给地名或 "x y" 坐标串，也可给 x、y。征召条件查 quote，兵种属性查 unit_catalog。')
     parameters = location_parameters(recruit_tool.schema()['function']['parameters'])
     kinds = sorted(key for key, value in runtime.content.definitions()
                    if isinstance(value, Mapping) and value.get('category') == 'unit')
@@ -124,7 +115,7 @@ def tools(runtime):
 
     def schema_for_actor(world, actor, schema):
         result = deepcopy(schema)
-        if result['function']['name'] in ('recruit','queue_recruit'):
+        if result['function']['name']=='recruit':
             result['function']['parameters']['properties']['kind']['enum'] = list(_api(runtime, world).kinds(actor))
         return result
 
@@ -177,14 +168,6 @@ def tools(runtime):
                description='取消选中军队的剩余军令，或用node指定删除第几个剩余节点（从1开始）；已发生的移动、交战不撤销。'),
         Tool('march_orders',march_orders,owner='native:army',api=('orders',),read_only=True,panel=True,
              description='全国本国军队路线、节点、等待回血/交战原因和公开路径；未知通路只有不确定标记，不返回隐藏地形。只读，不推进。'),
-        Action('queue_recruit',queue_recruit,owner='native:army',api=('enqueue_recruit',),
-               parameters=parameters,adapter=site_arguments,content_parameters=('kind',),schema_for_actor=schema_for_actor,
-               description='加入正式征兵队列，预付全部费用，回合末统一出兵并按兵营或军屯原有每期额度分批生成，新兵当期不能行动。必须已有落成设施；民兵待生成数预占编制。停电则等待。取消只全额退回尚未生成部分费用，不退已生成军队。用recruitment_queue查看进度。'),
-        Action('cancel_recruit_order',cancel_recruit_order,owner='native:army',api=('cancel_recruit_order',),
-               parameters={'type':'object','properties':{'id':{'type':'integer','minimum':1}},'required':['id'],'additionalProperties':False},
-               description='按recruitment_queue中的id取消待生成部分，全额退回该部分预付材料。已生成军队不受影响也不退款。'),
-        Tool('recruitment_queue',recruitment_queue,owner='native:army',api=('recruit_orders',),read_only=True,panel=True,
-             description='全国征兵队列：编号、位置、兵种、总数、已生成/待生成数量、等待原因及剩余退款。只读，无地块参数。'),
         recruit_tool,
         move_tool,
         attack_tool,
@@ -434,29 +417,17 @@ CAPTIONS = {name: _caption(name) for name in ('recruit', 'move', 'retreat', 'att
                                               'army', 'frontier', 'logistics', 'unit_catalog', 'threats', 'battle', 'tile')}
 
 
-def _queued_recruit(args, receipt, actor, ctx):
-    row=receipt['data']
-    if receipt.get('automatic')=='production_queue' and isinstance(row,list):
-        units='、'.join(ctx.label('content',unit['kind'])+'#'+str(unit['id']) for unit in row)
-        return ctx.text('tool.recruit.started_prepaid',count=len(row),units=units)
-    return ctx.label('content',row['kind'])+f' #{row["id"]} · 待生成 {row["remaining"]}/{row["count"]} 支；预付 '+ctx.resources(row['paid'])
+def _recruited(args, receipt, actor, ctx):
+    data=receipt['data']
+    if isinstance(data,dict):
+        return ctx.text('tool.recruit.legacy_order',kind=ctx.label('content',data['kind']),count=data['count'])
+    units='、'.join(ctx.label('content',unit['kind'])+'#'+str(unit['id']) for unit in data)
+    if receipt.get('automatic')=='production_queue':
+        return ctx.text('tool.recruit.started_prepaid',count=len(data),units=units)
+    return ctx.text('tool.recruit.spawned',units=units)
 
 
-def _cancel_recruit(args, receipt, actor, ctx):
-    row=receipt['data']
-    return f'已取消待征 {row["cancelled"]} 支；已生成 {row["completed"]} 支不退款；返还 '+ctx.resources(row['refunds'])
-
-
-def _recruitment_queue(data, args, actor, ctx):
-    return '\n'.join(f'#{r["id"]} '+ctx.label('content',r['kind'])+' '+ctx.pos(r,actor=actor)+
-        f' · 已生成 {r["completed"]}/{r["count"]} 支 · '+r['reason']+'；取消返还 '+ctx.resources(r['refunds']) for r in data) or '暂无征兵队列'
-
-
-CAPTIONS.update(queue_recruit=lambda args,actor,receipt,ctx:'加入征兵队列',
-                cancel_recruit_order=lambda args,actor,receipt,ctx:'取消待征 #'+str(args.get('id','')),
-                recruitment_queue=lambda args,actor,receipt,ctx:'全国征兵队列')
-RECEIPTS.update(recruit=_queued_recruit,queue_recruit=_queued_recruit,cancel_recruit_order=_cancel_recruit)
-PANELS['recruitment_queue']=_recruitment_queue
+RECEIPTS['recruit']=_recruited
 
 
 def _march_orders(data, args, actor, ctx):

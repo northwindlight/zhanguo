@@ -324,13 +324,8 @@ class Joint:
             for value in stock.values():m.limit(value,lower=0)
             self.production(t,stock)
             need=self.data['econ']['preview']['military']['need']
-            if t>0:
-                # Prepaid recruits are not ours to cancel. Reserve their full
-                # eventual upkeep; their uncertain start date is conservative.
-                need+=sum(o['remaining']*self.data['units'][o['kind']]['supply'] for o in self.data['recruit_orders'])
             need+=self.data['units'].get('native:infantry',{}).get('supply',0)*added_army
             maximum_need=self.data['econ']['preview']['military']['need']
-            maximum_need+=sum(o['remaining']*self.data['units'][o['kind']]['supply'] for o in self.data['recruit_orders'])
             maximum_need+=self.data['desired_recruits']*self.data['units'].get('native:infantry',{}).get('supply',0)
             maximum_need=max(1,math.ceil(maximum_need))
             self.military_budget(t,need,added_army,prices[t],maximum_need)
@@ -390,7 +385,6 @@ class Joint:
         # shortage. The scale is derived from a bound on ALL future shortages,
         # so this is a lexicographic objective, not a building-specific bonus.
         future_need=self.data['econ']['preview']['military']['need']
-        future_need+=sum(o['remaining']*self.data['units'][o['kind']]['supply'] for o in self.data['recruit_orders'])
         future_need+=self.data['desired_recruits']*self.data['units'].get('native:infantry',{}).get('supply',0)
         max_demand=sum(s['capacity'] for s in self.sites)*max((r['energy_use'] for r in self.catalog.values()),default=0)
         scale=1+(self.horizon-1)*(future_need+max_demand)

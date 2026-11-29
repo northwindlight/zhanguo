@@ -125,108 +125,70 @@ class TestConstructionQueue(unittest.TestCase):
         self.assertEqual(dict(receipt.costs),pending['paid']);self.assertEqual(self.stocks(),before)
 
 
-class TestRecruitmentQueue(unittest.TestCase):
+class TestImmediateRecruitment(unittest.TestCase):
     def setUp(self):
-        self.cfg=config();self.cfg['nations'][0]['resources']={'native:food':1000,'native:equipment':1000}
-        self.h=GameHost.new(self.cfg);self.w=self.h.world;self.api=HumanAPI(self.h)
+        self.cfg=config()
+        self.cfg['nations'][0]['resources']={'native:food':1000,'native:equipment':1000}
+        self.h=GameHost.new(self.cfg)
+        self.w=self.h.world
+        self.api=HumanAPI(self.h)
         self.site=next(s for s in self.w.buildings.snapshot().sites if s.owner==A)
         self.w.buildings.seed(self.site.id,'native:barracks')
         self.w.buildings.seed(self.site.id,'native:wood-power-plant')
+        self.point=dict(zip(('x','y'),self.site.position))
 
-    def stocks(self):return {s.id:s.amount for s in self.w.resources.snapshot(A)}
-    def enqueue(self,count=3,kind='infantry'):
-        # 提交只入队并预付；这里显式跑一次回合末出兵，保持原有用例口径。
-        result=self.w.military.enqueue_recruit(A,self.site.id,'native:'+kind,count)
-        self.w.military.advance_recruit_orders(A)
-        current=next((r for r in self.w.military.recruit_orders(A) if r['id']==result['id']),None)
-        return {**result,'remaining':current['remaining'] if current else 0,
-                'status':'queued' if current else 'completed'}
-    def cycle(self):self.h.cycle(on_human=lambda p:[self.api.submit(A,'end_turn',{})])
+    def stocks(self):
+        return {s.id:s.amount for s in self.w.resources.snapshot(A)}
 
-    def test_partial_recruitment_cancels_only_unspawned_costs(self):
-        before=self.stocks();order=self.enqueue();cost=self.w.military.recruit_costs(A,'native:infantry')
-        self.assertEqual(order['remaining'],2)
-        self.assertEqual(len(self.w.units.of(A)),1)
-        self.assertEqual({k:before[k]-self.stocks()[k] for k in cost},{k:v*3 for k,v in cost.items()})
-        refund=self.w.military.cancel_recruit_order(A,order['id'])
-        self.assertEqual(refund['refunds'],{k:v*2 for k,v in cost.items()})
-        self.assertEqual(len(self.w.units.of(A)),1)
+    def recruit(self,count=1,kind='infantry'):
+        return self.api.submit(A,'recruit',{'kind':kind,'count':count,**self.point})
+
+    def test_immediate_write_cost_visibility_and_roundtrip(self):
+        before=self.stocks()
+        receipt=self.recruit()
+        self.assertTrue(receipt['ok'],receipt)
+        (unit,)=receipt['data']
+        self.assertEqual((unit['x'],unit['y']),self.site.position)
+        self.assertEqual([u.id for u in self.w.units.of(A)],[unit['id']])
+        self.assertFalse(self.w.units.of(A)[0].can_act(self.h.clock()))
+        cost=self.w.military.recruit_costs(A,'native:infantry')
         self.assertEqual({k:before[k]-self.stocks()[k] for k in cost},cost)
-
-    def test_public_tool_human_state_and_cancellation_use_same_queue(self):
-        point=dict(zip(('x','y'),self.site.position))
-        receipt=self.api.submit(A,'queue_recruit',{'kind':'infantry','count':3,**point})
-        self.assertTrue(receipt['ok']);identity=receipt['data']['id']
-        self.w.military.advance_recruit_orders(A)
-        rows=self.api.state(A)['production_queue']['recruitment']
-        self.assertEqual((rows[0]['completed'],rows[0]['remaining']),(1,2))
-        queried=self.h.player(A).query('query',{'panel':'recruitment_queue'})
-        self.assertEqual(rows,queried)
-        result=self.api.submit(A,'cancel_recruit_order',{'id':identity})
-        self.assertTrue(result['ok']);self.assertEqual(result['data']['refunds'],rows[0]['reserved'])
-        self.assertEqual(len(self.w.units.of(A)),1)
-
-    def test_progress_and_save_load_then_automatic_recruit_no_double_debit(self):
-        order=self.enqueue();self.cycle()
-        with TemporaryDirectory() as tmp:
-            path=Path(tmp)/'army.json';self.h.save(path);h=GameHost.load(path,self.cfg)
-        self.assertEqual(self.h.to_save(),h.to_save())
+        self.assertNotIn('recruitment',self.api.state(A)['production_queue'])
         results=[]
-        def play(p):
-            self.assertEqual(h.world.military.recruit_orders(A)[0]['remaining'],2)
-            self.assertEqual(len(h.world.units.of(A)),1)
-            return [HumanAPI(h).submit(A,'end_turn',{})]
-        h.cycle(on_human=play,on_result=lambda *r:results.append(r))
-        automatic=[r for r in results if r[3].get('automatic')=='production_queue' and r[2].get('action')=='recruit']
-        self.assertEqual([r[2]['action'] for r in automatic],['recruit'])
-        self.assertEqual(len(h.world.military._facts),0) # settled once
+        self.h.cycle(on_human=lambda p:[self.api.submit(A,'end_turn',{})],
+                     on_result=lambda *r:results.append(r))
+        self.assertFalse(any(r[2].get('action')=='recruit' for r in results))
+        self.assertEqual(len(self.w.units.of(A)),1)
+        self.assertGreater(self.w.economy.turns(A)[0].recruitment.total,0)
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'army.json'
+            self.h.save(path)
+            self.assertEqual(GameHost.load(path,self.cfg).to_save(),self.h.to_save())
 
-    def test_lost_facility_waits_and_remaining_costs_survive_restore(self):
-        order=self.enqueue();self.cycle()
-        building=next(b for b in self.w.buildings.instances(self.site.id) if b.kind=='native:barracks')
-        self.w.buildings.demolish(A,building.id)
-        before=deepcopy(self.w.military.to_save())
-        self.assertEqual(self.w.military.advance_recruit_orders(A),())
-        self.assertIn('兵营',self.w.military.recruit_orders(A)[0]['reason'])
-        self.w.military.restore(before);self.assertEqual(self.w.military.to_save(),before)
-        self.w.territory.transfer(self.site.id,B);self.w.military.cleanup_recruit_orders(A)
-        self.assertFalse(self.w.military.reserved_costs(A))
+    def test_over_quota_or_unaffordable_bulk_order_is_atomic(self):
+        before=self.stocks()
+        self.assertFalse(self.recruit(2)['ok'])
+        self.assertEqual(self.stocks(),before)
+        self.assertFalse(self.w.units.of(A))
+        self.w.buildings.seed(self.site.id,'native:barracks')
+        self.w.resources.consume(A,'native:food',before['native:food']-10)
+        before=self.stocks()
+        self.assertFalse(self.recruit(2)['ok'])
+        self.assertEqual(self.stocks(),before)
+        self.assertFalse(self.w.units.of(A))
+        self.assertTrue(self.recruit()['ok'])
 
-    def test_reads_and_invalid_restore_are_atomic(self):
-        self.enqueue();before=deepcopy(self.w.military.to_save())
-        rows=self.w.military.recruit_orders(A);rows[0]['reserved']['native:food']=9999
-        self.assertEqual(self.w.military.to_save(),before)
-        bad=deepcopy(before);bad['recruit_queue'][0]['unit_costs']['native:food']+=1
-        with self.assertRaises(ValueError):self.w.military.restore(bad)
-        self.assertEqual(self.w.military.to_save(),before)
-
-    def test_militia_queue_reserves_national_capacity(self):
-        self.w.buildings.seed(self.site.id,'native:militia-camp')
-        order=self.enqueue(2,'militia');self.assertEqual(order['remaining'],1)
-        with self.assertRaises(ValueError):self.enqueue(1,'militia')
-        with self.assertRaises(ValueError):self.w.military.recruit(A,self.site.id,'native:militia')
-        self.w.military.cancel_recruit_order(A,order['id'])
-        self.assertEqual(self.enqueue(1,'militia')['remaining'],1)
-
-    def test_prepaid_work_is_fifo_and_not_spendable_or_double_charged(self):
-        first=self.enqueue(2);second=self.enqueue(2,'cavalry')
-        self.assertEqual([r['kind'] for r in self.w.military.recruit_orders(A)],['native:infantry','native:cavalry'])
-        self.cycle();before=self.stocks()
-        def play(p):
-            self.assertEqual(self.stocks(),before)
-            self.assertEqual(len(self.w.units.of(A)),1)
-            self.assertEqual([u.kind for u in self.w.units.of(A)],['native:infantry'])
-            return [self.api.submit(A,'end_turn',{})]
-        self.h.cycle(on_human=play)
-        self.assertEqual([r['kind'] for r in self.w.military.recruit_orders(A)],['native:cavalry'])
-
-    def test_power_shortage_waits_with_full_prepayment_and_nation_loss_refunds(self):
+    def test_militia_can_recruit_without_power_and_blocks_beyond_quota(self):
         self.w.military._grid_short[A]=True
-        before=self.stocks();order=self.enqueue(2)
-        self.assertEqual(order['remaining'],2);self.assertFalse(self.w.units.of(A))
-        self.assertIn('电网',self.w.military.recruit_orders(A)[0]['reason'])
-        self.w.military.remove_nation(A)
-        self.assertEqual(self.stocks(),before);self.assertFalse(self.w.military.reserved_costs(A))
+        self.w.buildings.seed(self.site.id,'native:militia-camp')
+        before=self.stocks()
+        self.assertIn('电网',self.recruit()['message'])
+        self.assertFalse(self.recruit(2,'militia')['ok'])
+        self.assertEqual(self.stocks(),before)
+        self.assertTrue(self.recruit(1,'militia')['ok'])
+        self.assertFalse(self.recruit(1,'militia')['ok'])
+        self.assertEqual(len(self.w.units.of(A)),1)
+        self.assertEqual(self.w.military.supply_preview(A)['need'],0)
 
 
 if __name__=='__main__':unittest.main()

@@ -32,11 +32,24 @@ class TestShrink(unittest.TestCase):
     def test_strip_old_but_keep_newest_reasoning(self):
         r1, r2 = rec(1), rec(2)
         sr = ctx.shrink_records([r1, r2], newest_turn=2, old_reasoning="strip")
-        self.assertNotEqual(sr[0]["messages"][1]["reasoning_content"],
-                            r1["messages"][1]["reasoning_content"])
-        self.assertLess(len(sr[0]["messages"][1]["reasoning_content"]), 200)
+        self.assertNotIn("reasoning_content", sr[0]["messages"][1])
+        self.assertIn("reasoning_content", r1["messages"][1])
         self.assertEqual(sr[1]["messages"][1]["reasoning_content"],
                          r2["messages"][1]["reasoning_content"])
+
+    def test_strip_removes_a_repeated_archive_marker_from_the_latest_round(self):
+        row=rec(1)
+        assistant=row["messages"][1]
+        assistant["reasoning_content"]=ctx.ARCHIVED_REASONING
+        assistant["tool_calls"]=[{"id":"t1","function":{"name":"query","arguments":"{}"}}]
+        replay=ctx.shrink_records([row],newest_turn=1,old_reasoning="strip")
+        self.assertNotIn("reasoning_content",replay[0]["messages"][1])
+        self.assertEqual(replay[0]["messages"][1]["tool_calls"],assistant["tool_calls"])
+
+    def test_strip_drops_a_message_that_only_contains_old_thinking(self):
+        row={"turn":1,"messages":[{"role":"assistant","reasoning_content":"旧思考"}]}
+        replay=ctx.shrink_records([row],newest_turn=2,old_reasoning="strip")
+        self.assertEqual(replay[0]["messages"],[])
 
     def test_tool_trim(self):
         r = rec(3, tool_chars=5000)
@@ -47,6 +60,7 @@ class TestShrink(unittest.TestCase):
     def test_send_tokens_smaller_than_record(self):
         r = rec(1, reason_chars=5000)
         full = ctx.record_tokens(r)
+        r["_tokens"] = full
         small = ctx.send_tokens(r, newest_turn=2, old_reasoning="strip")  # turn1 视为旧回合
         self.assertLess(small, full / 2)
         # 同一记录若是最新（newest_turn=其自身），思考保留、体积不变
@@ -212,7 +226,7 @@ class TestPrivateReplayKey(unittest.TestCase):
         r = {"turn": 1, "messages": [self._asst(**self.SIG)]}
         sr = ctx.shrink_records([r], newest_turn=2, old_reasoning="strip")
         self.assertNotIn(ctx.REPLAY_KEY, sr[0]["messages"][0],
-                         "思考正文被换成占位 ⇒ 签名必须一起丢")
+                         "移除思考正文时移除对应签名")
         # 最新那一回合思考不动 ⇒ 签名也不许动
         sr = ctx.shrink_records([r], newest_turn=1, old_reasoning="strip")
         self.assertEqual(sr[0]["messages"][0][ctx.REPLAY_KEY], self.SIG[ctx.REPLAY_KEY])

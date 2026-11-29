@@ -16,7 +16,7 @@ class EconomyMod(GameMod):
         world.economy = Economy(self.declaration['ReportEvery'],self.declaration['Currency'],
             lambda values:call('economy:valuation','quote',values),
             lambda:call('native:resource-inspection','owners'),
-            lambda owner:inventory_assets(self.runtime,call,owner),
+            lambda owner:inventory_assets(call,owner),
             lambda owner:call('native:buildings','replacement_costs',owner),
             (lambda:call('native:nation-inspection','ids')) if 'native:nation-inspection' in self.runtime.capabilities else None)
 

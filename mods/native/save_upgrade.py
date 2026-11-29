@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
+from engine.building import integer
 from engine.session import SaveFormatError
 from engine.runtime import ModError
 
@@ -33,6 +34,52 @@ CURRENT_MANIFESTS={
     ),'experimental'),
 }
 
+QUEUE_MODULE_VERSIONS={
+    'native:army':'2.16.0', 'native:territory':'2.6.0',
+    'native:economy':'1.7.0', 'native:economy-queries':'1.12.0',
+}
+
+
+def _previous_recruitment_manifest(old, current):
+    """Recognize the previous queue contract across the configured feature combinations."""
+    if not isinstance(old,dict) or old.keys()!=current.keys():return False
+    if any(old[key]!=current[key] for key in current.keys()-{'mods','tools','panels'}):return False
+    if old['panels']!=sorted([*current['panels'],'recruitment_queue']):return False
+    try:
+        versions={row['id']:row['version'] for row in old['mods']}
+        if any(versions.get(key)!=version for key,version in QUEUE_MODULE_VERSIONS.items()):return False
+        def mods(rows):return [row for row in rows if row['id'] not in QUEUE_MODULE_VERSIONS]
+        def tools(rows):return [row for row in rows if row['function']['name'] not in ('military','query')]
+        return (len(old['mods'])==len(current['mods']) and mods(old['mods'])==mods(current['mods'])
+                and len(old['tools'])==len(current['tools']) and tools(old['tools'])==tools(current['tools']))
+    except (KeyError,TypeError,AttributeError):
+        return False
+
+
+def _refund_recruitment(host, orders, next_id):
+    military=host.world.military
+    integer(next_id,1)
+    if not isinstance(orders,list):raise ValueError('Invalid recruit queue')
+    seen=set()
+    refunds=[]
+    for order in orders:
+        if not isinstance(order,dict) or order.keys()!={'id','owner','site','kind','total','remaining','period','unit_costs'}:
+            raise ValueError('Invalid recruit order')
+        identity=integer(order['id'],1)
+        remaining=integer(order['remaining'],1)
+        owner=order['owner'];kind=order['kind']
+        if (identity in seen or identity>=next_id or remaining>integer(order['total'],1)
+                or integer(order['period'])>host.clock() or owner not in host.actors()
+                or kind not in host.world.units.type_ids
+                or host.world.buildings.site(order['site']).owner!=owner):
+            raise ValueError('Invalid recruit queue progress')
+        seen.add(identity)
+        costs=military.recruit_costs(owner,kind)
+        if costs!=order['unit_costs'] or any(type(amount) is not int for amount in order['unit_costs'].values()):
+            raise ValueError('Recruit prepayment differs from its recipe')
+        refunds.append({'owner':owner,'debits':{},'credits':{resource:amount*remaining for resource,amount in costs.items()}})
+    if refunds:host.world.resources.exchange_batch(refunds)
+
 
 def with_pending_queue_features(data,cfg):
     try:
@@ -55,10 +102,13 @@ def prepare_upgrade(data, cfg):
     from mods.experimental.assembly import FEATURES, QUEUE_FEATURES
     if not isinstance(data,dict):raise SaveFormatError('存档须为完整Session对象')
     digest=hashlib.sha256(json.dumps(data.get('dependencies'),sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
-    edition=LEGACY_MANIFESTS.get(digest) or PRODUCTION_MANIFESTS.get(digest) or CURRENT_MANIFESTS.get(digest)
-    if edition is None:raise SaveFormatError('不是已知存档清单，拒绝猜测升级；请保留对应旧发行包')
     configured=GameHost.prepare(cfg)
     runtime=configured.runtime
+    manifest=runtime.dependency_manifest()
+    previous_queue=_previous_recruitment_manifest(data.get('dependencies'),manifest)
+    edition=LEGACY_MANIFESTS.get(digest) or PRODUCTION_MANIFESTS.get(digest) or CURRENT_MANIFESTS.get(digest)
+    if previous_queue:edition=runtime.distribution['Id']
+    if edition is None:raise SaveFormatError('不是已知存档清单，拒绝猜测升级；请保留对应旧发行包')
     filename='mods.toml' if edition=='native' else 'mods.experimental.toml'
     canonical=Runtime.load(ROOT/filename,configuration=cfg) if runtime.distribution['Id']==edition else None
     if canonical is None or runtime.dependency_manifest()!=canonical.dependency_manifest():
@@ -68,19 +118,23 @@ def prepare_upgrade(data, cfg):
         for key in FEATURES.keys()-QUEUE_FEATURES.keys():
             if runtime.feature_enabled(key)!=old.get(key,FEATURES[key]['default']):
                 raise SaveFormatError('升级时须保留旧存档的已有实验服务')
-    candidate=deepcopy(data);candidate['dependencies']=runtime.dependency_manifest()
+    candidate=deepcopy(data);candidate['dependencies']=manifest
     try:
         military=candidate['modules']['native:army']['military']
-        if digest not in CURRENT_MANIFESTS and 'march_orders' in military:raise SaveFormatError('旧依赖下已有新版军令字段，拒绝覆盖')
+        if not previous_queue and digest not in CURRENT_MANIFESTS and 'march_orders' in military:raise SaveFormatError('旧依赖下已有新版军令字段，拒绝覆盖')
         if digest in LEGACY_MANIFESTS:
             if 'queued' in candidate['modules']['native:buildings'] or {'recruit_queue','next_recruit_order'} & military.keys():
                 raise SaveFormatError('旧依赖下已有新版队列字段，拒绝覆盖或猜测状态')
             candidate['modules']['native:buildings']['queued']=[]
-            military.update(recruit_queue=[],next_recruit_order=1)
-        if digest not in CURRENT_MANIFESTS:military['march_orders']=[]
+        if not previous_queue and digest not in CURRENT_MANIFESTS:military['march_orders']=[]
+        orders=military.pop('recruit_queue',[])
+        next_order=military.pop('next_recruit_order',1)
     except (KeyError,TypeError,AttributeError) as exc:raise SaveFormatError('旧存档模块结构不完整') from exc
     host=GameHost(configured)
-    try:host.session.restore(candidate)
+    try:
+        host.session.restore(candidate)
+        _refund_recruitment(host,orders,next_order)
+        candidate['modules']['native:resources']=host.world.resources.to_save()
     except (ValueError,TypeError,KeyError,ModError) as exc:raise SaveFormatError('升级副本校验失败：'+str(exc)) from exc
     restored=host.to_save()
     if restored!=candidate:raise SaveFormatError('升级意外改变既有游戏状态，拒绝输出')

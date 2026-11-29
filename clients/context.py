@@ -133,6 +133,7 @@ REPLAY_KEY = "reasoning_signature"
 """
 from engine.player import MAP_KEY  # the envelope key belongs to the wire format
 PRIVATE_MSG_KEYS = (REPLAY_KEY,)
+ARCHIVED_REASONING = "（思考过程已并入历史归档，细节以 rules/面板为准）"
 
 
 def msg_tokens(m: dict) -> int:
@@ -175,23 +176,29 @@ def _tool_actions(msgs: list[dict]) -> dict:
 
 def _shrink_messages(msgs: list[dict], *, keep_reasoning: bool, tool_trim: int,
                      keep_actions=KEEP_TOOL_ACTIONS) -> list[dict]:
-    """读路径瘦身单条记录的消息列表：只替换 reasoning 占位 / 截 tool 超长内容。"""
+    """读路径移除旧思考，保留工具调用及原生回放元数据。"""
     out = []
     actions = _tool_actions(msgs) if tool_trim else {}
     for m in msgs:
         nm = dict(m)
         native = nm.get(REPLAY_KEY) or {}
-        if not keep_reasoning and nm.get('role') == 'assistant' and native.get('provider') == 'gemini':
+        drop_reasoning = (nm.get('role') == 'assistant' and
+                          (not keep_reasoning or str(nm.get('reasoning_content') or '').strip() == ARCHIVED_REASONING))
+        if drop_reasoning and native.get('provider') == 'gemini':
             # Native function-call signatures belong to their original Parts,
             # independently of the display's optional thinking summary.
-            nm[REPLAY_KEY] = {**native, 'parts': [p for p in native.get('parts', []) if not p.get('thought')]}
-        if not keep_reasoning and nm.get("role") == "assistant" and nm.get("reasoning_content"):
-            nm["reasoning_content"] = "（思考过程已并入历史归档，细节以 rules/面板为准）"
-            # ★ 思考正文被换掉了 ⇒ 签名**必须一起丢**：Anthropic 回放 thinking 要求签名与
-            #   正文逐字节对应，拿旧签名配一段占位文案，轻则被拒 400（＝终止整局），重则
-            #   让模型把"已归档"当自己真想过的话。少了签名，翻译层就整块不回放 thinking。
-            for _k in PRIVATE_MSG_KEYS:
-                if native.get('provider') != 'gemini': nm.pop(_k, None)
+            parts = [p for p in native.get('parts', []) if not p.get('thought')]
+            if parts:
+                nm[REPLAY_KEY] = {**native, 'parts': parts}
+            else:
+                nm.pop(REPLAY_KEY, None)
+        if drop_reasoning:
+            nm.pop('reasoning_content', None)
+            # Anthropic 的签名与思考正文绑定。Responses 的原生回放另存加密项。
+            if native.get('provider') not in ('gemini', 'responses'):
+                nm.pop(REPLAY_KEY, None)
+            if not (nm.get('content') or nm.get('tool_calls') or nm.get(REPLAY_KEY)):
+                continue
         if tool_trim and nm.get("role") == "tool":
             c = nm.get("content") or ""
             if len(c) > tool_trim and actions.get(nm.get("tool_call_id")) not in keep_actions:
@@ -202,10 +209,7 @@ def _shrink_messages(msgs: list[dict], *, keep_reasoning: bool, tool_trim: int,
 
 def shrink_records(records: list[dict], *, newest_turn: int,
                    old_reasoning: str = "full", tool_trim: int = 0) -> list[dict]:
-    """组装请求前的读路径瘦身：只保留最近 1 回合完整 thinking，更旧换占位；
-    tool 超长内容截断。**只看不改存档**，切回 "full" 即恢复全量。"""
-    if old_reasoning == "full" and not tool_trim:
-        return list(records)
+    """按回放策略移除旧思考，必要时截断长回执。只处理请求副本。"""
     if not records:
         return []
     out = []
@@ -213,7 +217,10 @@ def shrink_records(records: list[dict], *, newest_turn: int,
         keep = (old_reasoning == "full" or int(rec.get("turn") or 0) >= newest_turn)
         ms = _shrink_messages(rec.get("messages") or [], keep_reasoning=keep,
                               tool_trim=tool_trim)
-        out.append({**rec, "messages": ms})
+        shrunk = {**rec, "messages": ms}
+        if ms != rec.get("messages"):
+            shrunk.pop("_tokens", None)
+        out.append(shrunk)
     return out
 
 

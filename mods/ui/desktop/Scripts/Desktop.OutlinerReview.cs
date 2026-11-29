@@ -65,7 +65,7 @@ public partial class Desktop
     }
     private async Task ReviewHumanOutliner(string stem,Vector2I capital,Vector2I destination)
     {
-        // 两处驻军都已生成：首都那支由上一回合入队、回合末出兵；前线是已移动并交战的那支。
+        // 两处驻军都已生成：首都那支当场征召；前线是已移动并交战的那支。
         _humanCell=capital;await HumanIdle();
         var home=OwnArmies.Where(u=>I(u["x"])==capital.X&&I(u["y"])==capital.Y).Select(u=>I(u["id"])).ToArray();
         var front=OwnArmies.Where(u=>I(u["x"])==destination.X&&I(u["y"])==destination.Y).Select(u=>I(u["id"])).ToArray();

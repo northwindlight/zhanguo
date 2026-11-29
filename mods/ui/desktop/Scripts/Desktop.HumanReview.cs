@@ -237,35 +237,19 @@ public partial class Desktop
             if(_rtsCards["native:militia"].Disabled||!_rtsCards["native:infantry"].Disabled)throw new Exception("军屯与兵营候选未正确筛选");
             await TypeNumber((SpinBox)_humanContent.FindChild("RtsRecruitCount",true,false)!,"2");
             await WaitFor(()=>!_rtsCountPending&&_rtsData!=null,"征召数量没有刷新报价");await RtsReady();
-            // 队列征兵允许超过本期额度，多余部分分期生成；不再按 1 支的旧额度直接禁用。
-            if(_rtsCards["native:militia"].Disabled)throw new Exception("队列模式应允许一次入队 2 支");
-            if(!_rtsData!["units"]!.AsArray().First(u=>S(u!["kind"])=="native:militia")!["requirements"]!.AsArray()
-                .Any(r=>S(r!["text"]).Contains("分期")))throw new Exception("超额征召没有说明分期生成");
+            if(!_rtsCards["native:militia"].Disabled)throw new Exception("超过本期额度的批次必须禁用");
             await TypeNumber((SpinBox)_humanContent.FindChild("RtsRecruitCount",true,false)!,"1");
             await WaitFor(()=>!_rtsCountPending&&_rtsData!=null,"征召数量改回后没有刷新");await RtsReady();
             await Screenshot(stem+"-recruit.png");
-            // 征兵只入队预付：行动期不出兵，取消未生成部分全退；出兵统一在回合末。
-            _humanCell=capital;OpenHumanPage("recruit");await RtsReady();await HumanIdle();
-            int queueArmies=OwnArmies.Count();int queueCalls=_humanHistory.Count;
+            int armyCount=OwnArmies.Count();int recruitCalls=_humanHistory.Count;
+            double recruitGold=OwnStock("gold"),recruitFood=OwnStock("food");
             await PointerClick(_rtsCards["native:militia"]);await HumanIdle();await RtsReady();
-            if(_humanHistory.Count!=queueCalls+1)throw new Exception("征兵点击未提交");
-            if(OwnArmies.Count()!=queueArmies)throw new Exception("征兵在行动期直接出兵");
-            if(!_humanReceipt.Text.Contains("待生成"))throw new Exception("征兵回执没有说明待生成："+_humanReceipt.Text);
-            var recruitRow=(_humanState!["production_queue"]!["recruitment"] as JsonArray)!.Single()!.DeepClone();
-            int recruitId=I(recruitRow["id"]);double recruitGold=OwnStock("gold"),recruitWood=OwnStock("wood");
-            OpenHumanPage("production");await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
-            var cancelRecruit=(Button)_humanContent.FindChild("CancelProduction_Recruit_"+recruitId,true,false)!;
-            await PointerClick(cancelRecruit);await WaitFor(()=>_humanConfirm.Visible,"取消征兵没有弹出确认");
-            await PointerClick(_humanConfirm.GetOkButton());
-            await WaitFor(()=>!((_humanState!["production_queue"]!["recruitment"] as JsonArray)!.Any(r=>I(r!["id"])==recruitId)),"取消征兵没有生效");
-            await HumanIdle();
-            if(OwnStock("gold")!=recruitGold+F(recruitRow["refunds"]!["native:gold"])||OwnStock("wood")!=recruitWood+F(recruitRow["refunds"]!["native:wood"]))throw new Exception("取消未生成征兵没有全额退回预付款");
-            if(OwnArmies.Count()!=queueArmies)throw new Exception("取消征兵后新增了军队");
-            _humanCell=capital;OpenHumanPage("recruit");await RtsReady();await HumanIdle();
-            await PointerClick(_rtsCards["native:militia"]);await HumanIdle();
-            if(OwnArmies.Count()!=queueArmies)throw new Exception("征兵入队后行动期就出现了军队："+_humanReceipt.Text);
-            await HumanIdle();await PointerClick(_humanNav["end"]);await WaitFor(()=>HumanCanWrite&&_period==2,"新兵没有在回合末生成",HumanRoundTimeout);
-            if(!OwnArmies.Any(u=>I(u["x"])==capital.X&&I(u["y"])==capital.Y))throw new Exception("回合末出兵后首都没有新兵");
+            if(_humanHistory.Count!=recruitCalls+1)throw new Exception("征兵点击未提交");
+            if(OwnArmies.Count()!=armyCount+1)throw new Exception("征兵未在行动期出兵");
+            if(OwnStock("gold")!=recruitGold-50||OwnStock("food")!=recruitFood-5)throw new Exception("征兵材料未即时扣除");
+            if(!_rtsCards["native:militia"].Disabled)throw new Exception("本回合征兵额度未消耗");
+            await PointerClick(_humanNav["end"]);await WaitFor(()=>HumanCanWrite&&_period==2,"征兵后未进入下一回合",HumanRoundTimeout);
+            if(!OwnArmies.Any(u=>I(u["x"])==capital.X&&I(u["y"])==capital.Y))throw new Exception("首都没有已征召的军队");
             await ReviewHumanBankLoan(stem);
             _humanCell=capital;OpenHumanPage("tile");
             await CheckGarrisonFirst();await Screenshot(stem+"-garrison.png");
@@ -294,7 +278,7 @@ public partial class Desktop
             _humanCell=destination;OpenHumanPage("tile");StartHumanTarget("attack");await WaitFor(()=>_map.TargetCount>0,"原地攻击没有独立准星圈");
             await Screenshot(stem+"-attack.png");await RightOrderAt(destination,attack:true);await HumanIdle();
             if(!OwnArmies.Any(u=>u["engaged"]?.GetValue<bool>()==true))throw new Exception("进攻没有按真实规则登记交战");
-            // 第二处驻军：入队征兵，回合末生成在首都，供总览验收使用。
+            // 第二处驻军：在首都即时出兵，供总览验收使用。
             _humanCell=capital;OpenHumanPage("recruit");await RtsReady();await HumanIdle();
             await PointerClick(_rtsCards["native:militia"]);await HumanIdle();
             _humanOperation="buy_map";await PointerClick(_humanNav["intel"]);await PointerClick((Button)_mailTools.FindChild("MailboxActions",true,false));await PointerClick(_humanSubmit!);await HumanIdle();
@@ -378,7 +362,7 @@ public partial class Desktop
                 ["garrison_visible_without_scroll"]=true,["wild_garrison_continuity"]=true,["wild_guard_id"]=wildId,["wild_formation_figures"]=wildFigures,
                 ["resource_breakdown_hover"]=true,["outliner_tabs"]=true,["outliner_filters"]=true,["cross_site_selection"]=true,["mouse_orders"]=true,["shift_waypoints"]=true,["selection_halos"]=true,["numbers_without_enter"]=true,["market_reference_visible"]=true,["power_visible"]=true,["power_ignores_unfinished"]=true,["power_previous_actual"]=true,
                 ["save_queued"]=true,["exit_choice"]=true,["rts_layouts"]=true,["save"]=_savePath,["config"]=configPath,["layouts"]=layouts,
-                ["production_queue"]=true,["pending_full_refund"]=true,["queue_turn_end_start"]=true,["queue_recruit_prepay_only"]=true,["march_order_badges"]=true,["rule_fixture_seed"]=20261026,
+                ["production_queue"]=true,["pending_full_refund"]=true,["queue_turn_end_start"]=true,["recruit_immediate"]=true,["march_order_badges"]=true,["rule_fixture_seed"]=20261026,
                 ["simple_terrain_map"]=true,["terrain_preserves_fog"]=true,["terrain_price_steps"]=true,["free_space_filter"]=true,["compact_land_icons"]=true,["right_return_preferences"]=true,["guide_api_and_return"]=true,
                 ["right_return_army_priority"]=true,
                 ["right_return_last_button"]=true,

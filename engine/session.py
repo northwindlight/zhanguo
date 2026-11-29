@@ -409,7 +409,7 @@ class Session:
     def before_settlement(self):
         """Turn-end hook: every actor has ended its action period and the world
         is still in the action phase, but settlement has not started. Deferred
-        orders (movement, prepaid construction/recruitment) are applied here so
+        orders such as prepaid construction are applied here so
         their effects only become visible after the turn is resolved."""
         pass
 
@@ -482,14 +482,15 @@ class Session:
         from concurrent.futures import ThreadPoolExecutor
         actors=list(self.turn_order())
         human_actor=next(a for a in actors if getattr(self.clients[a],'kind',None)=='human')
-        ai=[a for a in actors if a!=human_actor]
         original=self._callbacks
         def presentation(actor,action,arguments,receipt):
             if original is not None and actor==human_actor:
                 original(actor,action,arguments,receipt)
         self._callbacks=presentation
         results={};failures=[]
-        groups=self._action_groups(ai,self.action_conflicts(ai)) if ai else []
+        groups=self._action_groups(actors,self.action_conflicts(actors))
+        human_group=next(group for group in groups if human_actor in group)
+        groups=[group for group in groups if group is not human_group]
         pool=ThreadPoolExecutor(max_workers=max(1,min(len(groups),self._worker_limit()))) if groups else None
         def run_group(group):
             out={}
@@ -497,17 +498,17 @@ class Session:
                 with self.lock:
                     initial=self.player(actor)
                     if initial.action_state()['can_act']:self.before_actor(initial)
-                out[actor]=self._play_actor(actor,emit=None,head=None,on_call=None,
-                    on_batch=None,on_human=None,on_stream=None)
+                if actor==human_actor:
+                    out[actor]=self._play_actor(actor,emit=emit,head=head,on_call=on_call,
+                        on_batch=on_batch,on_human=on_human,on_stream=on_stream)
+                else:
+                    out[actor]=self._play_actor(actor,emit=None,head=None,on_call=None,
+                        on_batch=None,on_human=None,on_stream=None)
             return out
         futures=[]
         try:
             if pool:futures=[pool.submit(run_group,group) for group in groups]
-            human_player=self.player(human_actor)
-            with self.lock:
-                if human_player.action_state()['can_act']:self.before_actor(human_player)
-            results[human_actor]=self._play_actor(human_actor,emit=emit,head=head,on_call=on_call,
-                on_batch=on_batch,on_human=on_human,on_stream=on_stream)
+            results.update(run_group(human_group))
             for future in futures:
                 try:results.update(future.result())
                 except Exception as exc:failures.append(exc)

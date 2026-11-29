@@ -96,7 +96,7 @@ class EconomicQueries:
     def balance(self, owner):
         stocks = self._call('native:resource-inspection','snapshot',owner)
         inventory = self._value({row.id:row.amount for row in stocks})
-        reserved=reserved_costs(self._runtime,self._call,owner)
+        reserved=reserved_costs(self._call,owner)
         prepaid=self._value(reserved)
         buildings = self._value(self._call('native:buildings','replacement_costs',owner))
         turns = self._call('native:economy','turns',owner)

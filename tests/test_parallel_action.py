@@ -173,6 +173,49 @@ class TestParallelActionPeriod(unittest.TestCase):
         self.assertEqual(len(calls),first)
         self.assertIn((order[0],order[1]),pairs)
 
+    def visible_barracks(self,h,recruiter,watcher,independent):
+        world=h.world
+        see=lambda nation:{tile.position for tile in world.runtime.object_call(world,'native:vision','tiles',nation)}
+        x,y=next((x,y) for x,y in sorted(see(watcher)-see(independent))
+                 if world.territory.owner(x,y) is None and world.territory.terrain(x,y).claimable)
+        site='native:tile/recruit-test'
+        world.territory.create(site,recruiter,x,y,terrain='native:plain')
+        world.buildings.seed(site,'native:barracks')
+        return site
+
+    def test_visible_barracks_serialize_without_any_existing_army(self):
+        h,recorder=self.host(workers=2)
+        recruiter,watcher,independent=h.turn_order()
+        site=self.visible_barracks(h,recruiter,watcher,independent)
+        self.assertEqual(h.action_conflicts(h.turn_order()),((recruiter,watcher),))
+        recruit=h.clients[recruiter].play
+        watch=h.clients[watcher].play
+        observed=[]
+
+        def dispatch(player, **kwargs):
+            receipt=player.submit('military',{'action':'recruit','site':site,'kind':'infantry'})
+            self.assertTrue(receipt['ok'],receipt)
+            return recruit(player,**kwargs)
+
+        def observe(player, **kwargs):
+            observed.extend(unit for unit in player.call_api('native:army','view') if unit['owner']==recruiter)
+            return watch(player,**kwargs)
+
+        h.clients[recruiter].play=dispatch
+        h.clients[watcher].play=observe
+        h.cycle()
+        self.assertEqual(len(observed),1)
+        self.assertLessEqual(recorder.intervals[recruiter][1],recorder.intervals[watcher][0])
+        self.assertTrue(recorder.overlap(recruiter,independent))
+
+    def test_visible_barracks_serialize_the_human_with_ai(self):
+        h,recorder,order=self.host_human(workers=2)
+        human,recruiter,independent=order
+        self.visible_barracks(h,recruiter,human,independent)
+        h.cycle(on_human=lambda *_:None)
+        self.assertLessEqual(recorder.intervals[human][1],recorder.intervals[recruiter][0])
+        self.assertTrue(recorder.overlap(human,independent))
+
     def test_action_groups_respects_conflict_edges(self):
         from engine.session import Session
         groups=Session._action_groups(['a','b','c','d'],[('a','b'),('c','d')])

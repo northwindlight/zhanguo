@@ -184,11 +184,7 @@ class NativeSession(NativeObserver,GridSession):
         return self.world.military.action_conflicts(actors)
 
     def before_settlement(self):
-        """行动期结束、统一结算开始前推进征兵和已启用的建筑队列。
-
-        这两类都是"提交时预付、回合末开工"的操作；军令与手动移动/进攻仍是
-        行动期即时执行（dynamic-turn 的行动期由玩家自行调度），不在此列。
-        自动交易与外交拒签也只在这里按既有轮换次序执行，与谁先结束行动无关。"""
+        """行动结束后按轮换次序处理自动交易、外交拒签和可选建筑队列。"""
         construction_queue=self.runtime.feature_enabled('construction_queue')
         for actor in self.turn_order():
             try:player=self.player(actor)
@@ -201,10 +197,6 @@ class NativeSession(NativeObserver,GridSession):
                     place=self.world.buildings.site(receipt.site).position
                     self._record_production_start(player,'build',{'kind':receipt.kind,'x':place[0],'y':place[1]},receipt)
                     started=True
-            for row in self.world.military.advance_recruit_orders(actor):
-                place=row['position']
-                self._record_production_start(player,'military',{'action':'recruit','kind':row['kind'],'count':row['count'],'x':place[0],'y':place[1]},row['units'])
-                started=True
             # 只有真的推进了队列才需要演出刷新；并发行动期 AI 侧不发布演出。
             if started and self._batch_callback:self._batch_callback(actor,None)
 

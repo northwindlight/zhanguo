@@ -203,11 +203,8 @@ class TestReplaceExistingContent(unittest.TestCase):
             host.world.buildings.seed(site, 'native:barracks')
             receipt=player.submit('military', {'action': 'recruit', 'site': site, 'kind': 'native:infantry'})
             if not receipt['ok']:return kinds, receipt['message']
-            # 入队只预付；电网门槛在回合末出兵时判定，停电则排队等待。
-            host.cycle()
-            if host.world.military.snapshot('scenario:qin'):return kinds, None
-            rows=host.world.military.recruit_orders('scenario:qin')
-            return kinds, (rows[0]['reason'] if rows else '')
+            self.assertTrue(host.world.military.snapshot('scenario:qin'))
+            return kinds, None
 
         native_kinds, native_error = verdict(EXAMPLES / 'recipes_dist')
         plain_kinds, plain_error = verdict(EXAMPLES / 'no_power_dist')

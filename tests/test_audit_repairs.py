@@ -34,13 +34,14 @@ class AuditRepairs(unittest.TestCase):
         self.assertEqual(w.resources.balance(Q,'native:gold'),before)
         with self.assertRaises(ValueError):f.call(w,Q,'declare_war',target=C)
 
-    def test_barracks_stack_and_recruit_affordable_partial_count(self):
+    def test_barracks_stack_and_recruit_counts_validate_the_full_batch(self):
         f,w=self.world();site=Q+'/capital'
         w.buildings.seed(site,'native:barracks',3)
         w.resources.consume(Q,'native:equipment',w.resources.balance(Q,'native:equipment')-11)
-        # 征兵入队只预付本次数量；11 装备只够 2 支，超额部分不再静默截断。
-        receipt=f.call(w,Q,'recruit',site=site,count=2)
-        self.assertEqual(receipt['remaining'],2)
+        with self.assertRaises(ValueError):f.call(w,Q,'recruit',site=site,count=3)
+        self.assertEqual(w.resources.balance(Q,'native:equipment'),11)
+        units=f.call(w,Q,'recruit',site=site,count=2)
+        self.assertEqual(len(units),2)
         self.assertEqual(w.resources.balance(Q,'native:equipment'),1)
         self.assertEqual(w.buildings.effects(site,'native:barracks')['recruit_cap'],3)
 

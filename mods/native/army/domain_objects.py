@@ -12,7 +12,6 @@ from engine.state import active_unit
 from .objects import Unit
 from . import navigation
 from .defense import cover, defense_pct
-from .recruit_queue import RecruitmentQueue
 from .march_orders import MarchOrders
 from .parameters import ARMY_GID_BASE, ARMY_STARVE_DAMAGE, ARMY_HEAL_PER_TURN, HEAL_EQUIP_COST, COMBAT_DIE_MOD, RETREAT_ATK_PENALTY, RETREAT_DEF_COVER
 
@@ -29,10 +28,9 @@ class MilitaryReceipt:
     items: tuple = ()
 
 
-class Military(RecruitmentQueue,MarchOrders):
+class Military(MarchOrders):
     def __init__(self, units, call, parameter):
         self._units,self._call,self._parameter=units,call,parameter
-        self._recruit_queue={};self._next_recruit_order=1
         self._march_orders={}
         self._recruited={};self._facts=[];self._rng=None;self._seed=None;self._grid_short={};self._events=[]
         self._envelope_cache={};self._envelope_period=None
@@ -115,7 +113,7 @@ class Military(RecruitmentQueue,MarchOrders):
         if kind not in self._units.type_ids:raise ValueError(f'未知兵种：{kind}。可用兵种与短键见 unit_catalog')
         if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
         return tuple(deepcopy(self._units.spawn(owner,kind,x,y)) for _ in range(count))
-    def recruit_quote(self, owner, site: str, kind: str, count=1, *, energy_short=False, for_queue=False, starting=False):
+    def recruit_quote(self, owner, site: str, kind: str, count=1, *, energy_short=False):
         self._living(owner);integer(count,1)
         place=self._call('native:buildings','site',site)
         if place.owner!=owner:raise ValueError('只能在本国地块征召：该地块不属于你。用 land 查本国国土与坐标')
@@ -131,16 +129,15 @@ class Military(RecruitmentQueue,MarchOrders):
             per=effect.get('militia_per_turn',0)
             cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
             have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
-            reserved=0 if starting else self._reserved_militia(owner)
-            if have+reserved+count>cap:raise ValueError(f'全国民兵编制已满：军屯每座可驻 2 支，上限 {cap} 支，现有 {have} 支、队列预留 {reserved} 支，本次还要再加 {count} 支。先增建军屯，或裁撤旧民兵')
+            if have+count>cap:raise ValueError(f'全国民兵编制已满：军屯每座可驻 2 支，上限 {cap} 支，现有 {have} 支，本次还要再加 {count} 支。先增建军屯，或裁撤旧民兵')
         else:
             if not effect.get('recruit_cap'):raise ValueError(
                 '该地没有兵营：步兵与骑兵只能在自有已落成的兵营征召，每兵营每回合 1 支；'
                 '用 query(panel=quote, action=recruit) 查可征站点')
             per=effect.get('recruit_cap',0)
-            if energy_short and not for_queue:raise ValueError('上期电网不足，征兵停摆：电网不足时补给厂/装备厂/兵营/市政厅全部停摆。先补燃料与电厂，结算后再征')
+            if energy_short:raise ValueError('上期电网不足，征兵停摆：电网不足时补给厂/装备厂/兵营/市政厅全部停摆。先补燃料与电厂，结算后再征')
         used=self._recruited.get(key,0)
-        if not for_queue and used+count>per:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一座兵营')
+        if used+count>per:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一座兵营')
         x,y=place.position;self._call('native:territory','check',x,y)
         if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
         costs=self.recruit_costs(owner,kind,count)
@@ -152,7 +149,7 @@ class Military(RecruitmentQueue,MarchOrders):
         recipe=overrides.get(kind,self._units.definition(kind)['recruit'])
         return {key:integer(value,1)*count for key,value in recipe.items()}
 
-    def planning(self, owner, site, count=1, *, queued=False):
+    def planning(self, owner, site, count=1):
         self._living(owner);integer(count,1)
         place=self._call('native:buildings','site',site)
         if place.owner!=owner:raise ValueError('只能预览本国征兵地块')
@@ -167,43 +164,36 @@ class Military(RecruitmentQueue,MarchOrders):
             used=self._recruited.get((period,site,militia),0)
             costs=self.recruit_costs(owner,kind,count)
             requirements=[{'text':'需要已落成的军屯' if militia else '需要已落成的兵营','met':per>0},
-                {'text':f'本回合剩余征兵额度 {max(0,per-used)}，本次征召 {count}'+('；不足部分自动分期' if queued else ''),'met':queued or per-used>=count}]
+                {'text':f'本回合剩余征兵额度 {max(0,per-used)}，本次征召 {count}','met':per-used>=count}]
             if militia:
                 cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
                 have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
-                reserved=self._reserved_militia(owner)
-                requirements.append({'text':f'全国民兵编制 {have}，队列预留 {reserved}，上限 {cap}','met':have+reserved+count<=cap})
-            else:requirements.append({'text':'上期电网正常'+('；停电期间排队等待' if queued else ''),'met':queued or not short})
+                requirements.append({'text':f'全国民兵编制 {have}，上限 {cap}','met':have+count<=cap})
+            else:requirements.append({'text':'上期电网正常','met':not short})
             for key,amount in costs.items():
                 balance=wallet[key] if key in wallet else self._stock(owner,key)
                 requirements.append({'text':'征召材料','resource':key,'current':balance,'required':amount,'met':balance>=amount})
             error=None;quote=None
-            try:quote=self.recruit_quote(owner,site,kind,count,energy_short=short,for_queue=queued)
+            try:quote=self.recruit_quote(owner,site,kind,count,energy_short=short)
             except ValueError as exc:error=str(exc)
             rows.append({'kind':kind,'costs':costs,'count':count,'quota':max(0,per-used),'has_facility':per>0,
                 'requirements':requirements,'available':error is None and all(r['met'] for r in requirements),'reason':error,'quote':quote})
         return rows
 
-    def recruit(self, owner, site: str, kind: str, count=1, *, energy_short=False, _prepaid=None):
+    def recruit(self, owner, site: str, kind: str, count=1, *, energy_short=False):
         self._action(owner)
-        integer(count,1)
-        first=self.recruit_quote(owner,site,kind,1,energy_short=energy_short,starting=_prepaid is not None)
-        affordable=count if _prepaid is not None else min((max(0,self._stock(owner,key))//value for key,value in first['costs'].items()),default=count)
-        actual=min(count,first['quota'],int(affordable))
-        if kind=='native:militia':
-            cap=sum(self._effect(t.tile.id,'native:militia-camp').get('militia_cap',0) for t in self._call('native:territory','owned',owner))
-            actual=min(actual,cap-sum(u.kind==kind and u.alive for u in self._units.of(owner))-(self._reserved_militia(owner) if _prepaid is None else 0))
-        if actual<1:raise ValueError('征召材料或本回合额度不足；请补充粮食/装备或等待下回合')
-        count=actual
-        quote=self.recruit_quote(owner,site,kind,count,energy_short=energy_short,starting=_prepaid is not None)
-        costs=quote['costs'] if _prepaid is None else {key:value*count for key,value in _prepaid.items()};period=quote['period'];x,y=quote['position'];key=(period,site,kind=='native:militia')
-        short={key:value-self._stock(owner,key) for key,value in costs.items() if _prepaid is None and self._stock(owner,key)<value}
-        if short:raise ValueError('征兵材料不足：'+'、'.join(f'{key.split(":",1)[-1]} 缺 {value}' for key,value in short.items())+'。先补料、减少数量，或等下回合产出')
-        if _prepaid is None:self._call('native:resource-exchange','exchange',owner,costs,{})
+        quote=self.recruit_quote(owner,site,kind,count,energy_short=energy_short)
+        costs=quote['costs'];period=quote['period'];x,y=quote['position']
+        missing={resource:amount-self._stock(owner,resource) for resource,amount in costs.items()
+                 if self._stock(owner,resource)<amount}
+        if missing:
+            raise ValueError('征兵材料不足：'+'、'.join(f'{resource.split(":",1)[-1]} 缺 {amount}' for resource,amount in missing.items()))
+        self._call('native:resource-exchange','exchange',owner,costs,{})
         created=tuple(self._units.spawn(owner,kind,x,y,turn=period,newborn=True) for _ in range(count))
+        key=(period,site,kind=='native:militia')
         self._recruited[key]=self._recruited.get(key,0)+count
         self._facts.append({'id':f'native:recruit/{owner.split(":",1)[1]}/{created[0].gid}', 'owner':owner,'period':period,'category':'recruit','inputs':tuple(costs.items())})
-        return tuple(deepcopy(u) for u in created)
+        return tuple(deepcopy(unit) for unit in created)
 
     def _hostile(self, a, b):
         return a!=b and (a=='野人' or b=='野人' or self._call('native:diplomacy','war_between',a,b))
@@ -280,16 +270,23 @@ class Military(RecruitmentQueue,MarchOrders):
     def action_conflicts(self, actors):
         """行动期必须顺序处理的“可能互相干扰”国家对。
 
-        两国任一军队本回合可能到达/占据/进攻到同一格，或军令目标重叠，即视为
-        可能干扰；有重叠的国家按行动顺序串行处理，没有重叠的国家可以并行，
-        因此不需要额外的观察时序隔离。结果按周期缓存军队可达范围。"""
+        包络重叠可改变行动结果。在视野内的征召也能改变另一方的决策依据。"""
         actors=list(actors)
         envelopes={actor:self._action_envelope(actor) for actor in actors}
-        pairs=[]
-        for index,left in enumerate(actors):
-            for right in actors[index+1:]:
-                if envelopes[left] & envelopes[right]:pairs.append((left,right))
-        return tuple(pairs)
+        recruits={actor:set() for actor in actors}
+        facilities=set(self._call('native:buildings','kinds_with_role','recruiter'))
+        facilities.update(self._call('native:buildings','kinds_with_role','militia'))
+        snapshot=self._call('native:buildings','snapshot')
+        completed={building.site for building in snapshot.instances
+                   if building.kind in facilities and not building.remaining}
+        for site in snapshot.sites:
+            if site.owner in recruits and site.id in completed:
+                recruits[site.owner].add(site.position)
+        sight={actor:{tile.position for tile in self._call('native:vision','tiles',actor)}
+               for actor in actors} if any(recruits.values()) else dict.fromkeys(actors, frozenset())
+        return tuple((left,right) for index,left in enumerate(actors) for right in actors[index+1:]
+                     if (envelopes[left] & envelopes[right] or recruits[left] & sight[right]
+                         or recruits[right] & sight[left]))
 
     def _batch(self, owner, ids, x, y, attack):
         self._action(owner);self._call('native:territory','check',x,y)
@@ -454,8 +451,6 @@ class Military(RecruitmentQueue,MarchOrders):
     def remove_nation(self, owner):
         self._write()
         self.clear_march_orders(owner,[aid for nation,aid in self._march_orders if nation==owner])
-        for order in tuple(self._recruit_queue.values()):
-            if order.owner==owner:self._refund_recruit_order(order)
         for unit in tuple(self._units.of(owner)):self._units.remove(unit)
     def _feeding(self,owner):
         units=[u for u in self._units.of(owner) if u.alive];exempt=set()
@@ -736,13 +731,13 @@ class Military(RecruitmentQueue,MarchOrders):
 
     def to_save(self):
         rng=self._rng.getstate() if self._rng else None
-        return {'march_orders':self._save_march_orders(),'recruit_queue':self._save_recruit_orders(),'next_recruit_order':self._next_recruit_order,'recruited':[{'period':p,'site':s,'militia':m,'count':n} for (p,s,m),n in self._recruited.items()],
+        return {'march_orders':self._save_march_orders(),'recruited':[{'period':p,'site':s,'militia':m,'count':n} for (p,s,m),n in self._recruited.items()],
                 'facts':deepcopy(self._facts),'seed':self._seed,'grid_short':dict(self._grid_short),'events':deepcopy(self._events),
                 'rng':None if rng is None else [rng[0],list(rng[1]),rng[2]]}
     def restore(self, data, *, units=None):
         self._write()
         expected={'recruited','facts','seed','rng','grid_short','events'}
-        if not isinstance(data,dict) or set(data) not in (expected,expected|{'recruit_queue','next_recruit_order'},expected|{'recruit_queue','next_recruit_order','march_orders'}) or not isinstance(data['recruited'],list) or not isinstance(data['facts'],list) or not isinstance(data['events'],list):raise ValueError('Invalid military save')
+        if not isinstance(data,dict) or set(data) not in (expected,expected|{'march_orders'}) or not isinstance(data['recruited'],list) or not isinstance(data['facts'],list) or not isinstance(data['events'],list):raise ValueError('Invalid military save')
         if not isinstance(data['grid_short'],dict) or any(type(value) is not bool for value in data['grid_short'].values()):raise ValueError('Invalid military grid facts')
         for owner in data['grid_short']:self._call('native:nation-inspection','get',owner)
         recruited={}
@@ -779,14 +774,12 @@ class Military(RecruitmentQueue,MarchOrders):
                 self._call('native:territory','check',*event['position'])
             if not isinstance(event['parties'],(list,tuple)) or len(set(event['parties']))!=len(event['parties']):raise ValueError('Invalid military event recipients')
             for owner in event['parties']:self._call('native:nation-inspection','get',owner)
-        queued=self._restore_recruit_orders(data.get('recruit_queue',[]),data.get('next_recruit_order',1))
         marches=self._restore_march_orders(data.get('march_orders',[]))
         troops=self._units if units is None else units
         for owner,aid in marches:
             unit=troops.by_id(aid,owner)
             if unit is None or not unit.alive:raise ValueError('March order has no living owned unit')
         self._march_orders=marches
-        self._recruit_queue=queued;self._next_recruit_order=data.get('next_recruit_order',1)
         self._recruited,self._facts,self._seed,self._rng=recruited,deepcopy(data['facts']),data['seed'],rng
         self._grid_short=dict(data['grid_short'])
         self._events=deepcopy(data['events'])

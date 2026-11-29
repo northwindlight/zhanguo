@@ -25,7 +25,7 @@ class TestKnownSaveUpgrade(unittest.TestCase):
                 expected=deepcopy(old)
                 expected['dependencies']=upgraded['dependencies']
                 expected['modules']['native:buildings']['queued']=[]
-                expected['modules']['native:army']['military'].update(recruit_queue=[],next_recruit_order=1,march_orders=[])
+                expected['modules']['native:army']['military'].update(march_orders=[])
                 self.assertEqual(upgraded,expected)
                 host=GameHost(GameHost.prepare(cfg));host.session.restore(upgraded)
                 api=HumanAPI(host);site=api.state(A)['facts']['building_sites']['sites'][0]
@@ -60,7 +60,19 @@ class TestKnownSaveUpgrade(unittest.TestCase):
         for edition,mods in (('native','mods.toml'),('experimental','mods.experimental.toml')):
             data=json.loads(gzip.decompress((Path(__file__).parent/'fixtures'/f'v07-production-{edition}.json.gz').read_bytes()))
             upgraded=prepare_upgrade(data,with_pending_queue_features(data,config(mods)));expected=deepcopy(data)
-            expected['dependencies']=upgraded['dependencies'];expected['modules']['native:army']['military']['march_orders']=[]
+            expected['dependencies']=upgraded['dependencies']
+            military=expected['modules']['native:army']['military']
+            military['march_orders']=[]
+            orders=military.pop('recruit_queue')
+            military.pop('next_recruit_order')
+            self.assertTrue(orders)
+            before=expected['modules']['native:resources']
+            from mods.native.resources.objects import ResourceAccounts
+            host=GameHost(GameHost.prepare(config(mods)))
+            accounts=ResourceAccounts.from_save(before,resource_types=host.world.resources._types.values())
+            for order in orders:
+                for resource,amount in order['unit_costs'].items():
+                    accounts.credit(order['owner'],resource,amount*order['remaining'])
+            expected['modules']['native:resources']=accounts.to_save()
             self.assertEqual(upgraded,expected)
             self.assertTrue(upgraded['modules']['native:buildings']['queued'])
-            self.assertTrue(upgraded['modules']['native:army']['military']['recruit_queue'])

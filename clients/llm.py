@@ -280,6 +280,8 @@ class LLMClient:
             except Exception:
                 stream('failed')
                 raise
+            if str(msg.get('reasoning_content') or '').strip() == ctx.ARCHIVED_REASONING:
+                msg.pop('reasoning_content', None)
             # Authoritative reconciliation also removes any aborted continuation.
             stream('complete',thinking=msg.get('reasoning_content') or '',body=msg.get('content') or '',
                    tokens=stats.get('out_tokens'),estimated=bool(stats.get('estimated')),seconds=stats.get('wall'))

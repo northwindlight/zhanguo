@@ -448,9 +448,9 @@ public partial class Desktop
         if(_humanSubmittedOperation=="build"&&S(d?["status"])!="queued")return $"{title} {HumanLabel(S(d?["kind"]))} · 已动工\n实际材料：{Resources(d?["costs"])}";
         if(_humanSubmittedOperation=="queue_orders")return $"已更新 {d?["units"]?.AsArray().Count??0} 支军队的路线 · 当前可执行部分已处理，其余按期继续。";
         if(_humanSubmittedOperation=="cancel_orders")return "已取消指定后续军令；已发生的移动与战斗保留。";
-        if(_humanSubmittedOperation is "build" or "queue_build" or "queue_recruit")return $"{HumanLabel(S(d?["kind"]))} #{d?["id"]} · "+
-            (_humanSubmittedOperation=="queue_recruit"?$"待生成 {d?["remaining"]} 支":S(d?["status"])=="construction"?"已开工":"已排入待建队列")+"\n预付材料："+Resources(d?["paid"]);
-        if(_humanSubmittedOperation is "cancel_build_order" or "cancel_recruit_order")return "已取消未开始部分 · 全额返还："+Resources(d?["refunds"]);
+        if(_humanSubmittedOperation is "build" or "queue_build")return $"{HumanLabel(S(d?["kind"]))} #{d?["id"]} · "+
+            (S(d?["status"])=="construction"?"已开工":"已排入待建队列")+"\n预付材料："+Resources(d?["paid"]);
+        if(_humanSubmittedOperation=="cancel_build_order")return "已取消未开始部分 · 全额返还："+Resources(d?["refunds"]);
         if(_humanSubmittedOperation=="demolish")return $"{(Yes(d?["completed"])?"已拆除":"已撤销施工")} {HumanLabel(S(d?["kind"]))} #{d?["id"]}\n实际返还：{Resources(d?["refunds"])}";
         if(_humanSubmittedOperation=="auto_trade")return $"{HumanLabel(S(d?["resource"]))}自动交易设置已保存；{(Yes(d?["enabled"])?"本国结束行动时按条件执行":"已暂停")}。";
         if(_humanSubmittedOperation=="borrow")return $"已借入 {Quantity(d?["principal"])} 金 · 当前应还 {Quantity(d?["due"])} 金 · 剩余 {d?["remaining"]} 回合。";

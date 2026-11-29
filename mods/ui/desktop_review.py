@@ -79,7 +79,7 @@ def build_extinction_fixture():
 
 def build_fixture():
     host=build(seed=20261023,config=build_config({'nations':[{'client':'rule','rule_ai':'v13'}]},20261023))
-    # 征兵回合末才出兵，规则AI到第9期才首次调兵交战；前8期空跑，录第9期以覆盖军令、战斗与军需演出。
+    # 前8期用于建立军队与产业，第9期起覆盖军令、战斗与军需演出。
     for _ in range(8):host.cycle()
     frame=host.ui.desktop_frame(host.observer_snapshot())
     capture=TimelineCapture(host);actor='scenario:qin'

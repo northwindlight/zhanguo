@@ -49,6 +49,9 @@ class TestDesktopSetup(unittest.TestCase):
                 history=source.with_suffix('.json.audit');history.mkdir();(history/'segment.json').write_text('synthetic audit')
                 result=upgrade_bundle(source,c,p/'copy');upgraded=json.loads(Path(result['session']).read_text())
                 expected=deepcopy(data);expected['dependencies']=upgraded['dependencies']
+                military=expected['modules']['native:army']['military']
+                self.assertEqual(military.pop('recruit_queue'),[])
+                military.pop('next_recruit_order')
                 self.assertEqual(upgraded,expected);self.assertEqual(source.read_bytes(),original)
                 self.assertTrue(upgraded['modules']['native:army']['military']['march_orders'])
                 if edition=='experimental':self.assertTrue(upgraded['modules']['experimental:python'])

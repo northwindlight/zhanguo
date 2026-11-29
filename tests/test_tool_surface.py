@@ -49,7 +49,7 @@ class TestToolSurface(unittest.TestCase):
                         self.assertEqual(name in operations,march)
                     self.assertEqual('construction_queue' in runtime.panel_map,construction)
                     self.assertEqual('march_orders' in runtime.panel_map,march)
-                    self.assertIn('recruitment_queue',runtime.panel_map)
+                    self.assertNotIn('recruitment_queue',runtime.panel_map)
                     if not construction:
                         self.assertNotIn('enqueue',runtime.api_writes['native:buildings'])
                     if not march:
@@ -112,7 +112,7 @@ class TestToolSurface(unittest.TestCase):
         military = schemas['military']
         self.assertEqual(military['required'], ['action'])
         branches = {b['properties']['action']['enum'][0]: b for b in military['oneOf']}
-        self.assertEqual(set(branches), {'recruit', 'queue_recruit', 'cancel_recruit_order', 'move', 'attack', 'retreat', 'disband'})
+        self.assertEqual(set(branches), {'recruit', 'move', 'attack', 'retreat', 'disband'})
         self.assertEqual(branches['disband']['required'], ['action'])
         self.assertIn({'required': ['id']}, branches['disband']['anyOf'])
         # 地点写法约束随动作分支带出：recruit 分支仍要求 site/place/x,y 三选一。

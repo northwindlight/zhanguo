@@ -185,7 +185,7 @@ class TimelineCapture:
         text=' '.join(text.splitlines())
         position=[args['x'],args['y']] if type(args.get('x')) is int and type(args.get('y')) is int else self.home(actor)
         name=self.names.get(actor,actor)
-        # 回合末统一开工/出兵的回执属于结算演出，不切换行动横幅。
+        # 回合末统一开工的回执属于结算演出，不切换行动横幅。
         automatic_receipt=bool(receipt.get('automatic'))
         if actor!=self.actor and not automatic_receipt:
             self.actor=actor

@@ -128,10 +128,9 @@ class TestHumanPlanning(unittest.TestCase):
         args={'kind':'native:militia','count':1,'x':self.site.position[0],'y':self.site.position[1]}
         result=self.api.submit(A,'recruit',args)
         self.assertTrue(result['ok'])
-        # 征兵也是入队：行动期不扣编制、不出兵，队列里预占。
-        self.assertEqual(result['data']['status'],'queued')
-        self.assertTrue(self.item(self.read(),'militia','units')['available'])
-        self.assertTrue(any(r['kind']=='native:militia' for r in self.read()['recruitment_orders']))
+        self.assertEqual(result['data'][0]['kind'],'native:militia')
+        self.assertFalse(self.item(self.read(),'militia','units')['available'])
+        self.assertEqual(len(w.units.of(A)),1)
 
     def test_material_shortage_and_previous_power_failure_disable_recruitment(self):
         w=self.h.world;w.buildings.seed(self.site.id,'native:barracks')

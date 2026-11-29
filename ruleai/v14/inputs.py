@@ -22,7 +22,6 @@ def collect(player, *, manage_military=True):
         'stocks':{r['id']:r['amount'] for r in econ['stocks']},
         'market':market,'desired_recruits':desired,
         'orders':player.call_api('native:buildings','orders'),
-        'recruit_orders':player.call_api('native:army','recruit_orders'),
         'army':[r for r in observed['facts']['army'] if r['owner']==player.actor],
         'manage_military':manage_military,
         'bank':player.call_api('economy:bank','position')}

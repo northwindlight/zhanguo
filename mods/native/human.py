@@ -11,7 +11,7 @@ from .tools.commands import COMMANDS
 
 LABELS = {
     'queue_orders':'规划路线','cancel_orders':'取消路线',
-    'queue_build':'加入建设队列','cancel_build_order':'取消待建','queue_recruit':'加入征兵队列','cancel_recruit_order':'取消待征',
+    'queue_build':'加入建设队列','cancel_build_order':'取消待建',
     'build':'建设','demolish':'拆除建筑','recruit':'征兵','move':'移动','attack':'攻击','retreat':'撤退','disband':'遣散',
     'buy':'买入','sell':'卖出','auto_trade':'自动交易','remove_auto_trade':'删除自动交易','borrow':'贷款','buy_report':'购买经济报表','buy_map':'购买地图',
     'send_letter':'写信','gift':'赠礼','share_map':'共享地图','spy':'派谍',
@@ -98,8 +98,7 @@ class HumanAPI:
         player=self.player(actor)
         if type(x) is not int or type(y) is not int:raise ValueError('请选择地块')
         planning=player.call_api('native:buildings','planning',x=x,y=y,queued=queued)
-        planning['units']=player.call_api('native:army','planning',x=x,y=y,count=count,queued=queued)
-        planning['recruitment_orders']=[r for r in player.call_api('native:army','recruit_orders') if r['site']==planning['site']]
+        planning['units']=player.call_api('native:army','planning',x=x,y=y,count=count)
         planning['catalog']=player.call_api('native:buildings','catalog')
         planning['unit_catalog']=player.call_api('native:army','unit_catalog')
         planning['estimates']=player.query('query',{'panel':'building_economics','other_slots':planning['completed']})
@@ -158,8 +157,7 @@ class HumanAPI:
         result.update({
                 'experimental_features':self.host.runtime.distribution.get('Features',{}),
                 'army_orders':player.call_api('native:army','orders') if self.host.runtime.feature_enabled('march_orders') else [],
-                'production_queue':{'construction':player.call_api('native:buildings','orders'),
-                                    'recruitment':player.call_api('native:army','recruit_orders')},
+                'production_queue':{'construction':player.call_api('native:buildings','orders')},
                 'operations':self.operations(actor),
                 'map_offers':player.call_api('native:intelligence','map_offers'),
                 'reports':player.query('query',{'panel':'report','all':True}),
