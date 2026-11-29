@@ -111,7 +111,11 @@ class TestDiplomats(TestCase):
             self.assertFalse(turn.submit('query', {'panel': panel})['ok'])
         self.assertFalse(turn.submit('query', {'panel': 'host', 'arguments': {'target': QIN}})['ok'])
         quote = turn.submit('query', {'panel': 'travel_quote', 'arguments': {'target': QIN}})['data']
-        self.assertEqual(quote['gold'], 30 - 6 - 6 + 12)
+        self.assertEqual(quote['gold'], 200 - 6 - 6 + 12)
+        self.assertEqual({key: quote[key] for key in ('distance', 'fee', 'walk_turns')},
+                         {'distance': 7, 'fee': 21, 'walk_turns': 4})
+        self.assertEqual(turn.observe()['facts']['routes'][QIN],
+                         {'name': '秦', 'distance': 7, 'fee': 21, 'walk_turns': 4})
         self.assertTrue(turn.submit('travel', {'target': QIN})['ok'])
         self.assertEqual(host.diplomat_call('read', SU)['gold'], quote['gold'] - quote['fee'])
         self.assertFalse(turn.submit('donate', {'amount': 1})['ok'])
@@ -166,7 +170,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(trace[:3], ['minister', 'minister', 'su-audience'])
         self.assertEqual(trace[-1], 'zhang-turn')
         su_row = host.diplomat_call('read', SU)
-        self.assertEqual(su_row['gold'], 33)
+        self.assertEqual(su_row['gold'], 203)
         self.assertEqual(len(su_row['history'][-1]['turns']), 16)
         self.assertTrue(any(e['kind'] == 'diplomat-audience-ended' for e in host.player(ZHOU).query('news')))
         with TemporaryDirectory() as directory:
@@ -261,7 +265,7 @@ class TestDiplomats(TestCase):
         self.assertTrue(qin.submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 7, 'text': '可充路费'})['ok'])
         self.assertTrue(qin.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '愿足下入秦商讨国策。'})['ok'])
         self.assertEqual(host.world.resources.balance(QIN, 'native:gold'), balance - 7 - letter_fee('愿足下入秦商讨国策。'))
-        self.assertEqual(host.diplomat_call('read', SU)['gold'], 37)
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], 207)
         for diplomacy in host.player(ZHOU).query('news'), host.player(ZHOU).query('intel'):
             self.assertNotIn('愿足下入秦商讨国策', json.dumps(diplomacy, ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'], [])
@@ -275,3 +279,33 @@ class TestDiplomats(TestCase):
             path = Path(directory) / 'session.json'
             host.save(path)
             self.assertEqual(GameHost.load(path, cfg).diplomat_call('read', SU)['inbox'], inbox)
+
+    def test_resident_survives_host_extinction_with_wallet_and_mail(self):
+        cfg = config()
+        cfg['map_size'] = 16
+        cfg['nations'].append({'id': 'scenario:chu', 'name': '楚', 'client': 'rule'})
+        def court(*_):
+            return reply(call('policy', 'plan', text='整顿仓储'), call('end', 'end_turn', summary='朝廷结束本期行动。'))
+        def idle(*_):
+            return reply(call('end', 'end_turn', summary='等待朝廷回复。'))
+        host = self.start(cfg, {'zhou': court, 'su': idle, 'zhang': idle})
+        turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertTrue(turn.submit('request_audience', {'text': '愿献策'})['ok'])
+        self.assertTrue(turn.submit('request_funds', {'amount': 10, 'text': '愿整顿仓储'})['ok'])
+        self.assertTrue(host.player(QIN).submit('court', {'action': 'gift', 'diplomat': SU, 'amount': 13})['ok'])
+        self.assertTrue(host.player(QIN).submit('court', {'action': 'letter', 'diplomat': SU, 'text': '欢迎赴秦。'})['ok'])
+        snapshot = host.world.buildings.snapshot()
+        sites = {site.id: site.owner for site in snapshot.sites}
+        for building in snapshot.instances:
+            if building.kind == 'native:town-hall' and sites[building.site] == ZHOU:
+                host.world.buildings.demolish(ZHOU, building.id)
+        host.cycle()
+        self.assertNotIn(ZHOU, host.actors())
+        person = host.diplomat_call('read', SU)
+        self.assertEqual((person['host'], person['gold']), (QIN, 213))
+        self.assertIsNone(person['audience'])
+        self.assertIsNone(person['funds'])
+        self.assertEqual([message['kind'] for message in person['inbox']], ['gift', 'letter'])
+        self.assertTrue(any(e['kind'] == 'diplomat-arrival' and '避难' in e['text'] for e in host.player(QIN).query('news')))
+        host.cycle()
+        self.assertEqual(host.diplomat_call('read', SU)['last_period'], 1)

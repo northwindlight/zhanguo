@@ -114,8 +114,8 @@ class DiplomatTurn:
         facts['recent_inbox'] = [{**message, 'text': message['text'][:250]} for message in p['inbox'][-4:]]
         if not self.ended:
             facts['roles'] = self.call('status', self.host)['roles']
-            facts['routes'] = {key: {'name': self.session.roster[key]['name'], 'fee': fee, 'walk_turns': fee}
-                               for key, fee in self.routes.items()}
+            facts['routes'] = {key: {'name': self.session.roster[key]['name'], **terms}
+                               for key, terms in self.routes.items()}
         return {'actor': self.actor, 'period': self.period, 'can_act': not self.ended, 'facts': facts}
 
     def events(self, cursor=0):

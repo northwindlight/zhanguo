@@ -10,7 +10,7 @@ public partial class MainMenu
     {
         public string Name="";
         public ApiProfile? Profile;
-        public int Gold=30;
+        public int Gold=200;
     }
 
     private readonly List<DiplomatDraft> _diplomats=new();

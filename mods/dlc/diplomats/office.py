@@ -219,8 +219,14 @@ class DiplomatOffice:
         if host not in centers:
             return {}
         x, y = centers[host]
-        return {actor: max(1, ceil(hypot(centers[actor][0] - x, centers[actor][1] - y)))
-                for actor in self._alive() if actor != host and actor in centers}
+        routes = {}
+        for actor in self._alive():
+            if actor == host or actor not in centers:
+                continue
+            tx, ty = centers[actor]
+            distance = max(1, ceil(hypot(tx - x, ty - y)))
+            routes[actor] = {'distance': distance, 'fee': 3 * distance, 'walk_turns': (distance + 1) // 2}
+        return routes
 
     def quote(self, ident, target):
         person = self._person(ident)
@@ -228,9 +234,9 @@ class DiplomatOffice:
         routes = self.routes(person['host'])
         if target not in routes:
             raise ValueError('目的地须为异国，且两国均须有已落成的市政厅')
-        distance = routes[target]
-        return {'from': person['host'], 'target': target, 'fee': distance, 'walk_turns': distance,
-                'gold': person['gold'], 'can_walk': person['gold'] < distance}
+        route = routes[target]
+        return {'from': person['host'], 'target': target, **route,
+                'gold': person['gold'], 'can_walk': person['gold'] < route['fee']}
 
     def travel(self, ident, target, mode):
         self._write()

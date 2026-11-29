@@ -81,14 +81,14 @@ public partial class Desktop
             await PointerClick(StartupControl<Button>("AddDiplomat"));
             var secondDiplomat=StartupControl<LineEdit>("DiplomatName1");
             secondDiplomat.Text="张仪";secondDiplomat.EmitSignal(LineEdit.SignalName.TextChanged,secondDiplomat.Text);
-            if(StartupControl<SpinBox>("DiplomatGold0").Value!=30)throw new Exception("纵横家默认本金显示错误");
+            if(StartupControl<SpinBox>("DiplomatGold0").Value!=200)throw new Exception("纵横家默认本金显示错误");
             StartupControl<SpinBox>("DiplomatGold1").Value=17;
             var diplomatModel=StartupControl<OptionButton>("DiplomatProfile1");
             diplomatModel.Select(1);diplomatModel.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
             var diplomats=_menu.BuildConfig(out error,out string? diplomatConfig)?["diplomats"]?.AsArray();
             if(diplomatConfig==null||diplomats?.Count!=2||diplomats[0]?["name"]?.ToString()!="苏秦"
                 ||diplomats[0]?["opencode_session"]==null||diplomats[1]?["provider"]?.ToString()!="gemini"
-                ||diplomats[0]?["start_gold"]?.GetValue<int>()!=30||diplomats[1]?["start_gold"]?.GetValue<int>()!=17)
+                ||diplomats[0]?["start_gold"]?.GetValue<int>()!=200||diplomats[1]?["start_gold"]?.GetValue<int>()!=17)
                 throw new Exception("两名纵横家没有各自生成模型配置："+error);
             var diplomatValidation=await DesktopSetup.Call(_runtime,new JsonObject { ["action"]="validate",["config"]=diplomatConfig });
             if(diplomatValidation["dlc"]?["diplomats"]?["enabled"]?.GetValue<bool>()!=true)

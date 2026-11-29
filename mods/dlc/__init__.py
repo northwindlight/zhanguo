@@ -18,7 +18,7 @@ CATALOG = {
         'name': '纵横家',
         'short_name': '纵横家',
         'description': '无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。',
-        'version': '1.0.0',
+        'version': '1.1.0',
         'clients': ['llm'],
         'editions': ['native', 'experimental'],
     },
@@ -59,9 +59,15 @@ def install(distribution, cfg):
 
 
 def canonical_dependencies(manifest):
-    """Map the shipped experimental toggle to its original DLC contract."""
+    """Translate known old declarations before checking the full manifest."""
     distribution = manifest.get('distribution') if isinstance(manifest, dict) else None
-    if not isinstance(distribution, dict) or 'DLC' in distribution:
+    if not isinstance(distribution, dict):
+        return manifest
+    if 'DLC' in distribution:
+        enabled = distribution['DLC']
+        if isinstance(enabled, dict) and enabled.get(DIPLOMATS) == '1.0.0':
+            # Travel orders store their arrival date. The rate change leaves that state intact.
+            return {**manifest, 'distribution': {**distribution, 'DLC': {**enabled, DIPLOMATS: '1.1.0'}}}
         return manifest
     flags = distribution.get('Features')
     if not isinstance(flags, dict) or flags.get(ORCHESTRATION) is not True:

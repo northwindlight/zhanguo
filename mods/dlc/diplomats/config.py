@@ -6,7 +6,7 @@ from engine.config import ConfigError, Field, Schema
 from engine.identifiers import content_id
 
 ZHOU = 'scenario:zhou'
-START_GOLD = 30
+START_GOLD = 200
 SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
                  'start_gold': Field((int,), minimum=0, maximum=2**53 - 1),
                  'max_steps': Field((int,), minimum=1), 'client': Field((str,), choices=('llm',))})
