@@ -55,8 +55,8 @@ class HumanAPI:
         if not isinstance(arguments, dict):raise ValueError('操作参数须为对象')
         args = deepcopy(arguments)
         if operation=='court':
-            if args.get('action') not in ('pay','decline_funds','gift','letter'):
-                raise ValueError('真人朝廷操作为处理资助、赠金或写信')
+            if args.get('action') not in ('pay','decline_funds','gift','letter','spy'):
+                raise ValueError('真人朝廷操作为处理资助、赠金、写信或调查')
         elif 'action' in args:raise ValueError('不能覆盖操作种类')
         if operation in ('move','attack','retreat'):
             # The UI keeps the original checked set; only this target's legal

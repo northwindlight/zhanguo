@@ -42,7 +42,11 @@ def validate(cfg,session=None):
     if session:
         host=GameHost(prepared);host.session.restore(json.loads(Path(session).read_text(encoding='utf-8')))
         if not host.finished() and host.clock()<prepared.data.get('max_turns',300):require_ready(prepared)
-    else:require_ready(prepared)
+    else:
+        if prepared.runtime.dlc_enabled('diplomats'):
+            from mods.dlc.diplomats.config import require_nations
+            require_nations(prepared.data)
+        require_ready(prepared)
     return describe(prepared.runtime)
 
 

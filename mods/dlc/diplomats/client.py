@@ -46,10 +46,10 @@ def end_turn(turn, actor, summary: str = ''):
 
 
 TOOLS = {tool.name: tool for tool in (
-    Tool('query', query, description='state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，inbox 查各国来信与赠金，history 查个人活动，guide 查《纵横家指南》。'),
+    Tool('query', query, description='state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，inbox 查各国来信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'),
     Tool('write_letter', write_letter, description='给存续国家写私人署名信，费用为 5 金加每满十字 1 金，支付后即入收件国信箱。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 写明目的、证据和对该国的收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, description='向驻在国申请在下一次可用的活动席接见。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中不行动。'),
     Tool('propose_reform', propose_reform, description='向驻在国君主或首辅免费送达改革建议，写明事实、执行顺序、代价和检验办法。'),
@@ -111,6 +111,7 @@ class DiplomatTurn:
              **({'turns': len(row['turns']), 'last': row['turns'][-1]['text'][:250] if row['turns'] else ''} if 'turns' in row else {})}
             for row in p['history'][-4:]
         ]
+        facts['recent_notices'] = p['notices'][-6:]
         facts['recent_inbox'] = [{**message, 'text': message['text'][:250]} for message in p['inbox'][-4:]]
         if not self.ended:
             facts['roles'] = self.call('status', self.host)['roles']
@@ -132,8 +133,10 @@ class DiplomatTurn:
             return self.observe()['facts']
         if panel == 'guide':
             return GUIDE
-        if panel in ('history', 'inbox'):
+        if panel in ('history', 'inbox', 'notices'):
             return self._office('read')[panel]
+        if panel == 'manual':
+            return self.session.runtime.object_call(self.session.world, 'native:manuals', 'read', 'manual')['body']
         if panel == 'memory':
             return self.client.search_memory(**args)
         if panel == 'travel_quote':
@@ -145,7 +148,7 @@ class DiplomatTurn:
                 raise ValueError('letter_quote 需要 arguments.text')
             return {'fee': letter_fee(args['text']), 'gold': self._office('read')['gold']}
         if panel == 'panels':
-            return ['state', 'host', 'inbox', 'history', 'memory', 'guide', 'travel_quote', 'letter_quote']
+            return ['state', 'host', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')

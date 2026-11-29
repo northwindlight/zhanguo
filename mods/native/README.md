@@ -77,4 +77,4 @@ world.phase = '行动'  # 宿主开启下一行动期；周期由 government 自
 
 当前领域实现以各模块的对象和声明为入口；旧 core、balance、DomainMod 与兼容展示转口已删除。地图算法只保留 `map_generation/algorithm.py`，不再由领土模块持有副本。
 
-[游戏说明书](docs/游戏说明书.md) 与四本策略讲义（[基础指南](docs/基础指南.md)、[经济学手册](docs/经济学手册.md)、[战争手册](docs/战争手册.md)、[战略手册](docs/战略手册.md)）都在 `mods/native/docs/` 手写维护。它们不注册为模块、不进入 `rule_sections()`、不拼接、不参与运行时装配；`native:manuals` 只提供只读 `query(panel=manual, doc=…)` 面板按需读取。数值以 `building_catalog`、`unit_catalog` 和实际回执为准。
+[游戏说明书](docs/游戏说明书.md) 与四本策略讲义（[基础指南](docs/基础指南.md)、[经济学手册](docs/经济学手册.md)、[战争手册](docs/战争手册.md)、[战略手册](docs/战略手册.md)）都在 `mods/native/docs/` 手写维护。它们由 `native:manuals` 提供给只读面板 `query(panel=manual, doc=…)`。游戏说明书按当前对局实际启用的 DLC 追加章节。四本讲义与 `rule_sections()` 各用原有阅读入口。数值以 `building_catalog`、`unit_catalog` 和实际回执为准。

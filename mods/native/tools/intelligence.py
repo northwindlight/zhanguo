@@ -76,6 +76,9 @@ def _letter(action):
         data = receipt.get('data')
         if not isinstance(data, dict):
             return None
+        if action == 'spy' and 'diplomat' in data:
+            cost = ctx.text('tool.intel.cost', value=_num(data['fee']))
+            return ctx.text('tool.intel.spy', target=data['diplomat'], cost=cost, arrive=data['ready'])
         target = ctx.name(data['target'], ctx._names)
         fee = data['fee']
         cost = ctx.text('tool.intel.cost', value=_num(fee)) if fee else ctx.text('tool.intel.free')

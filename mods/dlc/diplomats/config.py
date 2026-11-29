@@ -62,3 +62,9 @@ def require_ready(cfg):
         if issues:
             missing = '、'.join(issues[0][2])
             raise ConfigError(f'config.diplomats[{index}]（{row["name"]}）：缺少 {missing}')
+
+
+def require_nations(cfg):
+    active = [n for n in cfg['nations'] if n.get('enabled', True) and n['appearance'] == 'initial']
+    if len(active) < 4:
+        raise ConfigError('启用「纵横家」DLC 至少需要四个开局参赛国')

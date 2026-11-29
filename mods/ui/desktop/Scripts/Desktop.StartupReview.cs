@@ -149,6 +149,12 @@ public partial class Desktop
             await PointerClick(_menu.PlayerNextButton);_menu.StartRequested=MenuBegin;
             await PointerClick(StartupControl<CheckButton>("Dlc_model_orchestration"));
             await PointerClick(StartupControl<Button>("StartGame"));await HumanIdle();
+            OpenHumanGuide();
+            await WaitFor(()=>_humanContent.FindChild("GuideBody",true,false) is RichTextLabel t
+                &&t.GetParsedText().Contains("附录 · 君主与首辅（双执政）"),"本局双执政附录未出现在游戏说明书",30);
+            var manual=(RichTextLabel)_humanContent.FindChild("GuideBody",true,false)!;
+            if(manual.GetParsedText().Contains("附录 · 纵横家"))throw new Exception("游戏说明书显示了未启用的 DLC 附录");
+            CloseHumanGuide();
             OpenPauseMenu();
             if(!_gameRulesLabel.Visible||!_gameRulesLabel.Text.Contains("实验版")||_gameRulesLabel.Text.Contains(" 开")
                 ||!_gameRulesLabel.Text.Contains("DLC · 君主与首辅 1.0.0"))throw new Exception("游戏内未显示实际规则及 DLC");
@@ -158,7 +164,7 @@ public partial class Desktop
             File.WriteAllText(path+".json",new JsonObject {
                 ["edition_selection"]=true,["real_feature_switches"]=true,["model_preflight"]=true,["registered_clients"]=true,["model_orchestration"]=true,["dlc_selection"]=true,["diplomats_setup"]=true,
                 ["save_copy_upgrade"]=true,["originals_unchanged"]=true,["audit_preserved"]=true,["routes_preserved"]=true,
-                ["scripts_preserved"]=true,["resume_uses_save_rules"]=true,["actual_game_rules"]=true,["layouts"]=layouts }.ToJsonString());
+                ["scripts_preserved"]=true,["resume_uses_save_rules"]=true,["actual_game_rules"]=true,["active_dlc_manual"]=true,["layouts"]=layouts }.ToJsonString());
             GD.Print("STARTUP_GUI_OK "+path);GetTree().Quit();
         }
         catch(Exception e){GD.PrintErr(e);GD.PrintErr(_menu?.SetupMessage);if(_host is {HasExited:false})_host.StandardInput.WriteLine("{\"command\":\"disconnect\"}");GetTree().Quit(3);}

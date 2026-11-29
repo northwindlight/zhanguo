@@ -270,6 +270,7 @@ public partial class Desktop : Control
     private void StartHost(string? configPath=null,string? resumePath=null)
     {
         _selectedArmies.Clear();_replaceNextRoute=false;_armyRangeSuspended=false;_armyRangeDirty=true;
+        _guideCache.Clear();
         string output=Path.Combine(_runtime.DataRoot,"archive","desktop",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
         var info=_runtime.Host(output,configPath,resumePath);
         if(_humanReviewDiagnostics)info.Environment["ZHANGUO_REVIEW_TRACE"]="1";

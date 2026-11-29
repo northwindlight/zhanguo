@@ -412,6 +412,10 @@ class Controller:
         self.status('running' if self.running else 'paused')
 
     def run(self):
+        finalize = getattr(self.host, 'finalize_diplomats', None)
+        if finalize:
+            with redirect_stdout(sys.stderr):
+                finalize(emit=self.model_line)
         self.persist();self.snapshot();self.status('paused')
         deadline = time.monotonic()
         while not self.stopping:
@@ -465,7 +469,7 @@ def main(argv=None):
         if not resume:require_ready(prepared)
         with redirect_stdout(sys.stderr):
             host = GameHost.load(resume, prepared) if resume else GameHost.new(prepared)
-        max_turns = int(cfg.get('max_turns') or 300)
+        max_turns = int(cfg.get('max_turns', 300))
         if resume and not host.finished() and host.clock()<max_turns:require_ready(prepared)
     elif resume:
         cfg = json.loads(resume.with_name('config.json').read_text(encoding='utf-8'))

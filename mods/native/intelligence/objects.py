@@ -334,7 +334,18 @@ class Intelligence:
         self._pruned_at=period
     def pending_archive(self):return tuple(self._archive)
     def archive_committed(self):self._write();self._archive=[]
-    def restore_archive(self,rows):self._write();self._archive=deepcopy(list(rows))
+    @staticmethod
+    def _private_audience(row):
+        if row['kind'] != 'diplomat-audience-ended':
+            return row
+        details = row.get('details')
+        return {**row, 'text':row['text'].split(' 对方最后陈述：', 1)[0],
+                'details':{key:value for key,value in details.items() if key != 'turns'} if details else details}
+
+    def restore_archive(self,rows):
+        self._write()
+        self._archive=deepcopy([{**row,'value':self._private_audience(row['value'])}
+                                if row.get('kind')=='event' else row for row in rows])
 
     def records(self):
         return {'events':tuple(self._events),'messages':tuple(freeze(m) for m in self._messages)}
@@ -415,6 +426,7 @@ class Intelligence:
                 if not isinstance(pos,list) or len(pos)!=2:raise ValueError('Invalid event position')
                 pos=tuple(integer(v) for v in pos)
             if row['details'] is not None and not isinstance(row['details'],dict):raise ValueError('Invalid event details')
+            row=self._private_audience(row)
             events.append(Event(row['id'],row['period'],row['kind'],row['text'],pos,tuple(row['recipients']),deepcopy(row['details'])))
         integer(data['next_dispatch'],1);integer(data['next_event'],1)
         all_dispatch=candidate['pending']+candidate['transit']+candidate['results']

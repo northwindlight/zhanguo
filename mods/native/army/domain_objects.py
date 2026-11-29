@@ -352,10 +352,17 @@ class Military(MarchOrders):
             else:self._call('native:territory','transfer',fact.tile.id,by)
         else:self._call('native:territory','create_claim',f'native:tile/{x}-{y}',by,x,y)
         claimed=self._call('native:territory','cell',x,y)
+        loss = {}
+        if halls and fact.owner and self._world is not None and self._world.runtime.dlc_enabled('diplomats'):
+            snapshot = self._call('native:buildings', 'snapshot')
+            remaining = {site.id for site in snapshot.sites if site.owner == fact.owner}
+            capital_kinds = self._call('native:buildings', 'kinds_with_role', 'capital')
+            loss['last_capital'] = not any(
+                b.site in remaining and b.kind in capital_kinds and not b.remaining for b in snapshot.instances)
         self._events.append({'kind':'occupation','text':f'{self._name(by)} 占领 ({x},{y})，原属 {self._name(fact.owner) if fact.owner else "无主失地" if fact.tile.core is not None else "野地"}；守军已清除，归属已变更。',
             'position':(x,y),'parties':seen,'snapshot_only':True,
             'details':{'importance':'major','previous_owner':fact.owner,'previous_core':fact.tile.core,'owner':by,'core':claimed.tile.core,
-                       'name':claimed.tile.name,'town_halls':halls}})
+                       'name':claimed.tile.name,'town_halls':halls,**loss}})
     def attack(self, owner, ids, x, y):
         result=self._batch(owner,ids,x,y,True)
         if isinstance(result,MilitaryReceipt):return result

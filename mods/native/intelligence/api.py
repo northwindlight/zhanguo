@@ -1,5 +1,7 @@
 """Player-facing intelligence API; tool schemas live in the distribution tool layer."""
 
+from engine.state import unit_context
+
 
 class IntelligenceAPI:
     def __init__(self, world):
@@ -19,6 +21,11 @@ class IntelligenceAPI:
         return self.world.intelligence.submit(actor, target, 'map')
 
     def spy(self, actor, target):
+        world = self.world
+        if world.runtime.dlc_enabled('diplomats') and isinstance(target, str) and target.startswith('diplomat:'):
+            # The player action gate already bound the issuing nation.
+            with unit_context(None):
+                return world.runtime.object_call(world, 'native:diplomats', 'investigate', actor, target)
         return self.world.intelligence.submit(actor, target, 'spy')
 
     def intel(self, actor, kind=None):

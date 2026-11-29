@@ -1,6 +1,6 @@
 # DLC 装配与存档
 
-DLC 随游戏提供，玩家在建局时选择启用。原生版与实验版的首款 DLC 是「君主与首辅」，ID 为 `model_orchestration`，版本为 `1.0.0`，默认关闭。桌面玩家模式和看海模式共用同一扩展目录。命令行在顶层配置 `"dlc": ["model_orchestration"]`，再为参与编排的模型国家填 `monarch`。[玩法及配置示例](../../mods/native/docs/游戏说明书.md#君主与首辅-dlc)。
+DLC 随游戏提供，玩家在建局时选择启用。原生版与实验版的首款 DLC 是「君主与首辅」，ID 为 `model_orchestration`，版本为 `1.0.0`，默认关闭。桌面玩家模式和看海模式共用同一扩展目录。命令行在顶层配置 `"dlc": ["model_orchestration"]`，再为参与编排的模型国家填 `monarch`。[玩法及配置示例](../../mods/native/docs/附录-君主与首辅.md)。
 
 ## 装配
 

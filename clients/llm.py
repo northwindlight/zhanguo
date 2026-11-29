@@ -158,6 +158,9 @@ class LLMClient:
 
     def _receipt(self,player,action,arguments,receipt):pass
     def _exchange(self,player,assistant,replies):pass
+
+    def _opening_dialogue(self, messages):
+        return [messages[0], messages[-1]]
     def _after_batch(self,player,messages,emit):return False
     def _schemas(self,player):
         schemas=player.actions()
@@ -248,7 +251,7 @@ class LLMClient:
         self._allowed_actions={tool['function']['name'] for tool in tools}
         self._observed_period=obs['period']
         messages,plan=self._context(player,obs,batch,tools)
-        self._dialogue(player,[messages[0],messages[-1]])
+        self._dialogue(player,self._opening_dialogue(messages))
         cache_key=self._cache_key(player)
         description=self.ui.context_plan(plan);hit=ctx.rolling_hit(cache_key)
         if hit is not None:description+=self.ui.text('context.observed',ratio=hit)
@@ -299,18 +302,24 @@ class LLMClient:
             ids=[call.get('id') for call in calls]
             if any(not isinstance(ident,str) or not ident for ident in ids) or len(set(ids))!=len(ids):raise ValueError('Invalid provider tool IDs')
             self._dialogue(player,[assistant])
-            batch_receipts=[];batch_contents=[]
+            batch_receipts=[];batch_contents=[];dialogue_replies=[]
             for call in calls:
                 fn=call.get('function') or {};action=fn.get('name');arguments={}
                 try:arguments=json.loads(fn.get('arguments') or '{}')
                 except (ValueError,TypeError):
                     receipt=self._submit(player,action,[])
                 else:receipt=self._submit(player,action,arguments)
+                private = receipt.pop('_private_dialogue', None)
                 receipts.append(receipt);batch_receipts.append(receipt)
                 if receipt.get('code')=='tool_not_exposed' and emit:emit('⚠ '+receipt['message'])
                 render=getattr(self.ui,'receipt',None)
-                content=render(receipt,arguments) if callable(render) else json.dumps(receipt,ensure_ascii=False)
-                messages.append({'role':'tool','tool_call_id':call['id'],'content':content})
+                public_content=render(receipt,arguments) if callable(render) else json.dumps(receipt,ensure_ascii=False)
+                content=public_content
+                if private is not None:
+                    content += '\n' + json.dumps(private,ensure_ascii=False)
+                message={'role':'tool','tool_call_id':call['id'],'content':content}
+                messages.append(message)
+                dialogue_replies.append({**message,'content':public_content})
                 batch_contents.append(content if callable(render) and isinstance(content,str) else '')
                 self._receipt(player,action,fn.get('arguments'),receipt)
                 if on_result:on_result(action,fn.get('arguments'),receipt)
@@ -322,7 +331,7 @@ class LLMClient:
             memory.record(self.state.history,obs['period'],memory.action_text(assistant,calls,batch_receipts,batch_contents))
             if on_call:on_call(step,receipts)
             assert_paired(messages[start:])
-            self._dialogue(player,messages[-len(calls):] if calls else [])
+            self._dialogue(player,dialogue_replies)
             self._exchange(player,assistant,messages[-len(calls):] if calls else [])
             if hasattr(player,'action_state') and not player.action_state()['active']:
                 if emit:emit(player.action_state()['context'].get('prompt','Actor control changed'))

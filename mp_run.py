@@ -464,7 +464,11 @@ def report_config(cfg,runtime=None):
             print(str(exc))
         return 2
     try:
-        if runtime is not None:require_ready(PreparedConfig(runtime,cfg))
+        if runtime is not None:
+            if runtime.dlc_enabled('diplomats'):
+                from mods.dlc.diplomats.config import require_nations
+                require_nations(cfg)
+            require_ready(PreparedConfig(runtime,cfg))
     except ValueError as exc:
         print('\n扩展功能配置未就绪：'+str(exc));return 2
     print('\n配置就绪。')
@@ -489,7 +493,13 @@ def run(argv=None):
     if args.turns is not None:overrides['max_turns']=args.turns
     ui=None
     try:
-        prepared=GameHost.prepare(read_config(args.config),overrides=overrides)
+        raw_config = read_config(args.config)
+        has_diplomats = isinstance(raw_config.get('dlc'), list) and 'diplomats' in raw_config['dlc']
+        if has_diplomats:
+            # A CLI segment can stop early without ending the configured game.
+            overrides.pop('max_turns', None)
+            raw_config.setdefault('max_turns', 200)
+        prepared=GameHost.prepare(raw_config,overrides=overrides)
         cfg=prepared.data
         if args.check_config:
             return report_config(cfg,prepared.runtime)
@@ -527,7 +537,12 @@ def run(argv=None):
     observer.line(ui.text('console.commands'))
     observer.events()
     stop=cfg.get('max_turns',200)
+    if has_diplomats and args.turns is not None:
+        stop = min(stop, args.turns)
     try:
+        finalize = getattr(host, 'finalize_diplomats', None)
+        if finalize and finalize(emit=observer.model_output):
+            host.save(save_path)
         while host.clock()<stop:
             finished=getattr(host,'finished',None)
             if callable(finished) and finished():break

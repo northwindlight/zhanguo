@@ -3,7 +3,8 @@ from copy import deepcopy
 from math import ceil, hypot
 
 from engine.player import wire
-from engine.runtime import GameMod, Tool
+from engine.runtime import GameMod, RuleSection, Tool
+from mods.dlc import DIPLOMAT_COURT_DESCRIPTION
 from engine.state import active_unit
 from .config import ZHOU
 
@@ -14,6 +15,8 @@ ROLES = ('monarch', 'minister')
 AUDIENCE_LIMIT = 8
 TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
+SPY_FEE = 100
+SPY_DELAY = 1
 
 
 def text_field(text, *, limit=TEXT_LIMIT):
@@ -49,6 +52,8 @@ class DiplomatOffice:
         self.call = call
         self.people = {}
         self.roles = {}
+        self.investigations = []
+        self.ranking = None
 
     def _write(self):
         if active_unit.get() not in (None, CAPABILITY):
@@ -71,7 +76,11 @@ class DiplomatOffice:
             self._nation(ZHOU)
         self.people = {cfg['id']: {'name': cfg['name'], 'host': ZHOU, 'gold': cfg['start_gold'],
                                   'last_period': -1, 'funds': None, 'audience': None,
-                                  'journey': None, 'history': [], 'inbox': [], 'model_state': None}
+                                  'journey': None, 'history': [], 'inbox': [], 'model_state': None,
+                                  'evidence': {'complete': True, 'income': [{
+                                      'period': self._period(), 'source': ZHOU, 'kind': 'opening',
+                                      'amount': cfg['start_gold']}], 'letters': []},
+                                  'notices': []}
                        for cfg in configs}
         for ident, person in self.people.items():
             self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室等待召见。', id=ident)
@@ -80,26 +89,39 @@ class DiplomatOffice:
         self._write()
         self.roles[actor] = list(roles)
 
-    def advance_visitors(self):
+    def advance_visitors(self, captors):
         self._write()
         alive = self._alive()
         if not alive:
             return
         period = self._period()
         refuge = ZHOU if ZHOU in alive else alive[0]
+        def successor(nation, default):
+            seen = set()
+            while nation not in alive:
+                if nation in seen or nation not in captors:
+                    return default
+                seen.add(nation)
+                nation = captors[nation]
+            return nation
+
         for ident, person in self.people.items():
             journey = person['journey']
             if journey:
                 if period < journey['arrival']:
                     continue
-                target = next(a for a in (journey['target'], journey['from'], refuge) if a in alive)
+                fallback = journey['from'] if journey['from'] in alive else refuge
+                target = successor(journey['target'], fallback)
                 person['host'], person['journey'] = target, None
                 self._history(person, 'walk_arrival', host=target)
                 self._notice('arrival', person, target, f'{person["name"]} 徒步抵达，可以召见。', id=ident)
             elif person['host'] not in alive:
-                person['host'] = refuge
+                previous = person['host']
+                target = successor(previous, refuge)
+                person['host'] = target
                 person['funds'] = person['audience'] = None
-                self._notice('arrival', person, refuge, f'{person["name"]} 避难抵达。', id=ident)
+                self._history(person, 'refuge', source=previous, host=target)
+                self._notice('arrival', person, target, f'{person["name"]} 避难抵达。', id=ident)
 
     def _person(self, ident, host=None):
         if not isinstance(ident, str) or ident not in self.people:
@@ -109,8 +131,8 @@ class DiplomatOffice:
             raise ValueError('该纵横家目前不在本国')
         return person
 
-    def _notice(self, kind, person, host, message, **details):
-        self.call('native:intelligence', 'emit', f'diplomat-{kind}', message,
+    def _notice(self, category, person, host, message, **details):
+        self.call('native:intelligence', 'emit', f'diplomat-{category}', message,
                   parties=(host,), details={'diplomat': person['name'], **details})
 
     def _history(self, person, action, **data):
@@ -128,6 +150,13 @@ class DiplomatOffice:
     def status(self, actor):
         return {'roles': list(self.roles.get(actor, ())),
                 'contacts': [{'id': ident, 'name': person['name']} for ident, person in self.people.items()],
+                'investigations': [{key: deepcopy(value) for key, value in row.items()
+                                   if key != 'evidence' or row['ready'] <= self._period()}
+                                  for row in self.investigations if row['investigator'] == actor],
+                'ranking': None if self.ranking is None else [
+                    {**row, 'ratings': [
+                        vote if vote['country'] == actor else {key: value for key, value in vote.items() if key != 'reason'}
+                        for vote in row['ratings']]} for row in deepcopy(self.ranking)],
                 'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
                               'funds': deepcopy(p['funds'])}
                              for ident, p in self.people.items() if p['host'] == actor]}
@@ -136,20 +165,27 @@ class DiplomatOffice:
         self._write()
         if action in ('gift', 'letter'):
             return self.send_from_court(actor, diplomat, action, amount, text)
+        if action == 'spy':
+            return self.investigate(actor, diplomat)
         self._nation(actor)
         person = self._person(diplomat, actor)
         if action == 'invite':
-            data = {'role': self._role(actor, role), 'accepted': True,
-                    'text': text_field(text or '国君邀请你面谈。')}
-            if person['audience'] == data:
-                raise ValueError('该召见已经登记')
+            if person['audience'] is not None:
+                raise ValueError('已有请见待办，请先处理')
+            if person['last_period'] >= self._period():
+                raise ValueError('该纵横家本回合已活动')
+            data = {'role': self._role(actor, role), 'accepted': False, 'kind': 'invitation',
+                    'text': text_field(text or '朝廷邀请你面谈。')}
             person['audience'] = data
         elif action in ('accept', 'decline'):
             existing = person['audience']
-            if not existing or existing['accepted']:
-                raise ValueError('该纵横家没有待答复的接见请求')
+            if not existing or existing['kind'] != 'request' or existing['accepted']:
+                raise ValueError('该纵横家没有待答复的请见请求')
             if action == 'accept':
-                existing['role'] = self._role(actor, role or existing['role'])
+                if role and role != existing['role']:
+                    raise ValueError('请见对象以纵横家申请为准')
+                if person['last_period'] >= self._period():
+                    raise ValueError('该纵横家本回合已活动')
                 existing['accepted'] = True
                 data = deepcopy(existing)
             else:
@@ -163,7 +199,7 @@ class DiplomatOffice:
             data = {'text': text_field(text or '本次资助请求未获同意。')}
             person['funds'] = None
         else:
-            raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay 或 decline_funds')
+            raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds 或 spy')
         self._history(person, action, host=actor, **data)
         return {'diplomat': diplomat, **data}
 
@@ -187,8 +223,14 @@ class DiplomatOffice:
         if self.call(GOLD, 'balance', actor) < cost:
             raise ValueError('本国国库金币不足')
         self.call(GOLD, 'consume', actor, cost)
+        evidence = person['evidence']
         if action == 'gift':
             person['gold'] += message['amount']
+            evidence['income'].append({'period': message['period'], 'source': actor,
+                                       'kind': 'gift', 'amount': message['amount']})
+        else:
+            evidence['letters'].append({'period': message['period'], 'nation': actor,
+                                        'direction': 'received', 'text': message['text']})
         person['inbox'].append(message)
         del person['inbox'][:-HISTORY_LIMIT]
         return {'diplomat': ident, 'fee': fee, **deepcopy(message)}
@@ -203,11 +245,29 @@ class DiplomatOffice:
             raise ValueError('本国国库金币不足')
         self.call(GOLD, 'consume', actor, amount)
         person['gold'] += amount
+        person['evidence']['income'].append({'period': self._period(), 'source': actor,
+                                             'kind': 'payment', 'amount': amount})
         person['funds'] = None
         self._history(person, 'paid', host=actor, amount=amount, text=reason)
         self._notice('payment', person, actor, f'{person["name"]} 获得本国国库支付的 {amount} 金。',
                      amount=amount, text=reason)
         return {'diplomat': ident, 'amount': amount, 'text': reason}
+
+    def investigate(self, actor, ident):
+        self._write()
+        nation = self._nation(actor)
+        person = self._person(ident, actor)
+        period = self._period()
+        if self.call(GOLD, 'balance', actor) < SPY_FEE:
+            raise ValueError('本国国库金币不足，调查需 100 金')
+        evidence = deepcopy(person['evidence'])
+        self.call(GOLD, 'consume', actor, SPY_FEE)
+        record = {'id': len(self.investigations) + 1, 'investigator': actor,
+                  'diplomat': ident, 'sampled': period, 'ready': period + SPY_DELAY, 'evidence': evidence}
+        self.investigations.append(record)
+        person['notices'].append({'kind': 'spy', 'period': period, 'investigator': actor,
+                                  'text': f'{nation.name} 已开始调查你的资金来源和历史书信，可照常行动。'})
+        return {key: value for key, value in record.items() if key != 'evidence'} | {'fee': SPY_FEE}
 
     def _spend(self, person, amount):
         if person['gold'] < amount:
@@ -275,6 +335,8 @@ class DiplomatOffice:
         fee = letter_fee(text)
         self._spend(person, fee)
         message = self.call('native:intelligence', 'receive_diplomat_letter', target, ident, person['name'], text)
+        person['evidence']['letters'].append({'period': self._period(), 'nation': target,
+                                              'direction': 'sent', 'text': text})
         self._history(person, 'letter', target=target, amount=fee, text=text)
         return {'target': target, 'message': message, 'fee': fee, 'gold': person['gold']}
 
@@ -297,7 +359,7 @@ class DiplomatOffice:
         person = self._person(ident)
         host = person['host']
         self._nation(host)
-        data = {'role': self._role(host, role), 'accepted': False, 'text': text_field(text)}
+        data = {'role': self._role(host, role), 'accepted': False, 'kind': 'request', 'text': text_field(text)}
         if person['audience'] is not None:
             raise ValueError('已有待答复的请见或已受邀接见')
         person['audience'] = data
@@ -347,14 +409,35 @@ class DiplomatOffice:
         person['last_period'] = period
         return True
 
-    def take_audience(self, ident):
+    def pending_minister(self, host):
+        return [{'id': ident, 'name': p['name']} for ident, p in self.people.items()
+                if p['host'] == host and p['audience'] and p['audience']['kind'] == 'request'
+                and p['audience']['role'] == 'minister' and not p['audience']['accepted']]
+
+    def reopen_audience(self, ident, host):
         self._write()
-        person = self._person(ident)
+        meeting = self._person(ident, host)['audience']
+        if meeting and meeting['kind'] == 'request':
+            meeting['accepted'] = False
+
+    def take_audience(self, ident, host, *, consent=True):
+        self._write()
+        person = self._person(ident, host)
         meeting = person['audience']
-        if meeting and meeting['accepted']:
-            person['audience'] = None
+        if not meeting or (meeting['kind'] == 'request' and not meeting['accepted']):
+            return None
+        person['audience'] = None
+        if not consent:
+            self._history(person, 'decline_invitation', host=host, role=meeting['role'])
+            return None
+        if self.begin(ident, host):
             return meeting
         return None
+
+    def publish_ranking(self, ranking):
+        self._write()
+        if self.ranking is None:
+            self.ranking = deepcopy(ranking)
 
     def finish_audience(self, ident, role, turns, *, interrupted):
         self._write()
@@ -362,31 +445,35 @@ class DiplomatOffice:
         host = person['host']
         self._history(person, 'audience', host=host, role=role, turns=turns, interrupted=interrupted)
         reference = '接见中断' if interrupted else '接见结束'
-        subject = next((row['text'] for row in reversed(turns) if row['speaker'] == 'diplomat'), '')
-        title = f'{person["name"]} 的{reference}。'
-        if subject:
-            title += f' 对方最后陈述：{subject}'
-        self._notice('audience-ended', person, host, title, id=ident, role=role,
-                     interrupted=interrupted, turns=turns)
+        self._notice('audience-ended', person, host, f'{person["name"]} 的{reference}。',
+                     id=ident, role=role, interrupted=interrupted)
 
     def remember(self, ident, state):
         self._write()
         self._person(ident)['model_state'] = deepcopy(state)
 
     def to_save(self):
-        return deepcopy({'people': self.people, 'roles': self.roles})
+        return deepcopy({'people': self.people, 'roles': self.roles,
+                         'investigations': self.investigations, 'ranking': self.ranking})
 
     def restore(self, data):
         self._write()
-        if not isinstance(data, dict) or set(data) != {'people', 'roles'}:
+        if not isinstance(data, dict) or set(data) not in (
+                {'people', 'roles'}, {'people', 'roles', 'investigations', 'ranking'}):
             raise ValueError('Invalid diplomat save')
+        data = deepcopy(data)
+        legacy = 'investigations' not in data
         people, roles = data['people'], data['roles']
+        investigations, ranking = data.get('investigations', []), data.get('ranking')
+        if not isinstance(investigations, list) or ranking is not None and not isinstance(ranking, list):
+            raise ValueError('Invalid diplomat investigations or ranking')
         if not isinstance(people, dict) or not isinstance(roles, dict):
             raise ValueError('Invalid diplomat records')
         for ident, row in people.items():
             if not isinstance(ident, str) or not ident.startswith('diplomat:') or not isinstance(row, dict):
                 raise ValueError('Invalid diplomat identity')
-            if set(row) != {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}:
+            fields = {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}
+            if set(row) != (fields if legacy else fields | {'evidence', 'notices'}):
                 raise ValueError('Invalid diplomat record')
             journey = row['journey']
             if journey is None:
@@ -442,15 +529,47 @@ class DiplomatOffice:
                 text_field(funds['text'])
             if row['audience'] is not None:
                 audience = row['audience']
-                if (not isinstance(audience, dict) or set(audience) != {'role', 'text', 'accepted'}
+                keys = {'role', 'text', 'accepted'}
+                if (not isinstance(audience, dict) or set(audience) != (keys if legacy else keys | {'kind'})
                         or audience['role'] not in ROLES or type(audience['accepted']) is not bool):
                     raise ValueError('Invalid diplomat audience')
                 text_field(audience['text'])
+                if legacy:
+                    if audience['accepted']:
+                        row['audience'] = None
+                    else:
+                        audience['kind'] = 'request'
+                if row['audience'] is not None and audience['kind'] not in ('invitation', 'request'):
+                    raise ValueError('Invalid diplomat audience kind')
+            if legacy:
+                row['notices'] = []
+                row['evidence'] = self._legacy_evidence(row)
+            evidence = row['evidence']
+            if (not isinstance(row['notices'], list) or not isinstance(evidence, dict)
+                    or set(evidence) != {'complete', 'income', 'letters'} or type(evidence['complete']) is not bool
+                    or any(not isinstance(evidence[key], list) for key in ('income', 'letters'))):
+                raise ValueError('Invalid diplomat evidence')
         for actor, values in roles.items():
             self.call('native:nation-inspection', 'get', actor)
             if not isinstance(values, list) or values not in ([], ['monarch'], ['minister', 'monarch']):
                 raise ValueError('Invalid court delegation')
-        self.people, self.roles = deepcopy(people), deepcopy(roles)
+        self.people, self.roles = people, roles
+        self.investigations, self.ranking = investigations, ranking
+
+    @staticmethod
+    def _legacy_evidence(row):
+        income = [{'period': m['period'], 'source': m['from'], 'kind': 'gift', 'amount': m['amount']}
+                  for m in row['inbox'] if m['kind'] == 'gift']
+        income.extend({'period': record['period'], 'source': record['host'], 'kind': 'payment',
+                       'amount': record['amount']}
+                      for record in row['history'] if record['action'] == 'paid')
+        letters = [{'period': m['period'], 'nation': m['from'], 'direction': 'received', 'text': m['text']}
+                   for m in row['inbox'] if m['kind'] == 'letter']
+        letters.extend({'period': record['period'], 'nation': record['target'],
+                        'direction': 'sent', 'text': record['text']}
+                       for record in row['history'] if record['action'] == 'letter')
+        return {'complete': False, 'income': sorted(income, key=lambda row: row['period']),
+                'letters': sorted(letters, key=lambda row: row['period'])}
 
 
 class DiplomatMod(GameMod):
@@ -463,6 +582,13 @@ class DiplomatMod(GameMod):
 
     def objects(self, world):
         return {CAPABILITY: world.diplomats}
+
+    def rule_sections(self, world=None):
+        return (RuleSection('纵横家往来',
+            'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、待办和本国调查。'
+            'court 可赠金、寄信、处理请见。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
+            '次回合得资金来源和真实书信。接见在国事期间进行。首辅结束回合前先处理请见首辅的待办。',
+            keywords=('纵横家','court','spy','接见'), system=True),)
 
     def player_api(self, world):
         return world.diplomats
@@ -483,7 +609,7 @@ def tools(runtime):
 
     return (
         Tool('court', court, owner=CAPABILITY, api=('court',),
-             description='查 diplomat_status 取得纵横家 ID。gift 向任何纵横家赠送 amount 金，可附 text；letter 寄署名信，可邀请来本国，费用 5 金加每满十字 1 金。驻在本国的纵横家可用 invite 召见、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助。接见在本国结束国事后进行，role 可选本国 monarch 或 minister。'),
+             description=DIPLOMAT_COURT_DESCRIPTION),
         Tool('diplomat_status', diplomat_status, owner=CAPABILITY, api=('status',), read_only=True,
              fact=True, panel=True, description='查询可远程联系的纵横家，以及本国来访者的请见与资金请求。'),
     )

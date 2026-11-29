@@ -125,8 +125,9 @@ class MonarchClient(LLMClient):
         self._action_snapshot = ''
         self.publish = publish
         self.term = None
+        self._private_meeting = ''
 
-    def decide(self, player, reason, *, emit, allow_control_request, on_stream=None):
+    def decide(self, player, reason, *, emit, allow_control_request, on_stream=None, private_meeting=''):
         self.reason = reason
         self.allow_control_request = allow_control_request
         observation = player.observe()
@@ -140,8 +141,12 @@ class MonarchClient(LLMClient):
             report=getattr(player,'report_model',None)
             shown=report and report('batch',step=step,receipts=receipts)
             if not shown and emit:emit(self.ui.text('orchestration.progress',actor=player.actor,step=step+1,limit=MONARCH_STEPS))
-        self.play(player,max_steps=MONARCH_STEPS,on_call=progress,on_stream=on_stream,
-                  on_result=lambda action,args,receipt:self._report_receipt(player,action,args,receipt))
+        self._private_meeting = private_meeting
+        try:
+            self.play(player,max_steps=MONARCH_STEPS,on_call=progress,on_stream=on_stream,
+                      on_result=lambda action,args,receipt:self._report_receipt(player,action,args,receipt))
+        finally:
+            self._private_meeting = ''
         return self.published, self.proposal if self.published or self.had_valid_plan else None
 
     def govern(self, player, term, *, max_steps=None, on_result=None, **callbacks):
@@ -192,6 +197,10 @@ class MonarchClient(LLMClient):
         plan_description = 'orchestration.governing_plan' if self.term else 'orchestration.plan'
         schemas += [schema('plan',self.ui.text(plan_description),sections,(*POLICY_SECTIONS,'gdp_growth_pct')),
                     log_schema('action_log',self.ui.text('orchestration.log_tool'))]
+        if self.term is None and hasattr(player, 'court_as_monarch'):
+            schemas.append(schema('court','以君主身份给纵横家寄信或赠金，或召见本国访客。召见须对方同意。',
+                                  {'action':{'type':'string','enum':['gift','letter','invite']},'diplomat':{'type':'string'},
+                                   'text':{'type':'string'},'amount':{'type':'integer'}},('action','diplomat')))
         if self.term is None and self.allow_control_request:
             schemas.append(schema('request_control',self.ui.text('orchestration.request_tool'),
                                   {'reason':{'type':'string','minLength':1,'maxLength':1200}},('reason',)))
@@ -207,7 +216,14 @@ class MonarchClient(LLMClient):
         if total:
             tail += '\n'+self.ui.text('orchestration.log_hint',total=total,after=max(0,total-LOG_PAGE))
         self._action_snapshot = self._opening_actions()
-        return tail+self._action_snapshot, image
+        return tail+self._private_meeting+self._action_snapshot, image
+
+    def _opening_dialogue(self, messages):
+        system, opening = super()._opening_dialogue(messages)
+        private = self._private_meeting
+        if private:
+            opening = {**opening, 'content': opening['content'].replace(private, '', 1)}
+        return [system, opening]
 
     def _opening_actions(self):
         heading = '\n\n'+self.ui.text('orchestration.log_snapshot')
@@ -258,6 +274,10 @@ class MonarchClient(LLMClient):
             return local_receipt(player,self.period,action,self.ui.text('orchestration.inactive'),code='unavailable_action')
         try:
             if not isinstance(arguments,dict):raise ValueError(self.ui.text('orchestration.invalid_arguments'))
+            if action=='court':
+                if arguments.get('action') not in ('gift','letter','invite'):
+                    raise ValueError('议事时君主可给纵横家赠金、寄信或召见')
+                return player.court_as_monarch(arguments)
             if action=='plan':
                 if self.published is not None:raise ValueError(self.ui.text('orchestration.already_published'))
                 receipt = self.publish(player,self.period,{'text':self._policy_text(arguments)})
@@ -411,8 +431,11 @@ class OrchestratedClient(LLMClient):
         reason = arguments['reason']
         if not valid_reason(reason):
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.invalid_help'),code='invalid_arguments')
-        state = player.action_state()
-        if not state['can_act']:
+        return self.consult(player, reason)
+
+    def consult(self, player, reason, *, meeting=None):
+        period = player.query('government')['period']
+        if not player.action_state()['can_act']:
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.inactive'),code='unavailable_action')
         self.requests = [used for used in self.requests if period-used<HELP_WINDOW]
         if len(self.requests)>=HELP_LIMIT:
@@ -427,9 +450,10 @@ class OrchestratedClient(LLMClient):
         try:
             # Planner chat is independent. The seat emits the policy via the
             # regular action receipt and keeps each role's replay private.
-            allow_request = self._pending_control is None and not self.monarch_in_control(period+1)
+            private_meeting = meeting() if meeting is not None else ''
+            allow_request = meeting is None and self._pending_control is None and not self.monarch_in_control(period+1)
             receipt, proposal = self.monarch.decide(player,reason,emit=self._emit,
-                                                    allow_control_request=allow_request,on_stream=self._stream)
+                                                    allow_control_request=allow_request,on_stream=self._stream, private_meeting=private_meeting)
         except (EndpointError,TimeoutError) as exc:
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__,**budget),
                                  code='monarch_endpoint',data=budget)

@@ -50,7 +50,7 @@
           "name": "纵横家",
           "short_name": "纵横家",
           "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
-          "version": "1.1.0",
+          "version": "1.2.0",
           "clients": [
             "llm"
           ],
@@ -188,7 +188,7 @@
           "name": "纵横家",
           "short_name": "纵横家",
           "description": "无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。",
-          "version": "1.1.0",
+          "version": "1.2.0",
           "clients": [
             "llm"
           ],

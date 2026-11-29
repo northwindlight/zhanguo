@@ -22,6 +22,25 @@ class TestManualPanel(unittest.TestCase):
         self.assertIn('游戏说明书', via_query['title'])
         self.assertEqual(host.to_save(), before)
 
+    def test_manual_appendices_follow_the_game_dlcs(self):
+        headings = {'diplomats': '## 附录 · 纵横家',
+                    'model_orchestration': '## 附录 · 君主与首辅（双执政）'}
+        roster = [{'id': f'scenario:{actor}', 'name': name, 'client': 'rule'}
+                  for actor, name in (('zhou', '周'), ('qin', '秦'), ('chu', '楚'), ('qi', '齐'))]
+        basics = None
+        for dlc in ([], ['diplomats'], ['model_orchestration'], list(headings)):
+            with self.subTest(dlc=dlc):
+                host = GameHost.new({'map_size': 18, 'seed': 73, 'nations': roster, 'dlc': dlc})
+                for actor in ('scenario:zhou', 'scenario:qin'):
+                    player = host.player(actor)
+                    data = player.query('manual', {'doc': 'manual'})
+                    for name, heading in headings.items():
+                        self.assertEqual(data['body'].count(heading), int(name in dlc))
+                    guide = player.query('manual', {'doc': 'basics'})
+                    if basics is None:
+                        basics = guide
+                    self.assertEqual(guide, basics)
+
     def test_manual_panel_rejects_unknown_document(self):
         player = self.host().player('s:q')
         for bad in ('../etc/passwd', 'nope', ''):

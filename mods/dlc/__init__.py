@@ -5,6 +5,8 @@ ORCHESTRATION = 'model_orchestration'
 DIPLOMATS = 'diplomats'
 ORCHESTRATION_VERSION = '1.0.0'
 _LEGACY_ORCHESTRATION_VERSION = '1.0.0'
+_PREVIOUS_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 向任何纵横家赠送 amount 金，可附 text；letter 寄署名信，可邀请来本国，费用 5 金加每满十字 1 金。驻在本国的纵横家可用 invite 召见、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助。接见在本国结束国事后进行，role 可选本国 monarch 或 minister。'
+DIPLOMAT_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 远程赠金，letter 寄信。驻在本国的纵横家可 invite 召见（其同意后开谈）、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助、spy 调查。接见在国事中进行，role 可选 monarch 或 minister。'
 CATALOG = {
     ORCHESTRATION: {
         'name': '君主与首辅',
@@ -18,7 +20,7 @@ CATALOG = {
         'name': '纵横家',
         'short_name': '纵横家',
         'description': '无地的独立模型从周王室出发，周游诸国、献策、受邀接见和争取资助。',
-        'version': '1.1.0',
+        'version': '1.2.0',
         'clients': ['llm'],
         'editions': ['native', 'experimental'],
     },
@@ -65,9 +67,13 @@ def canonical_dependencies(manifest):
         return manifest
     if 'DLC' in distribution:
         enabled = distribution['DLC']
-        if isinstance(enabled, dict) and enabled.get(DIPLOMATS) == '1.0.0':
-            # Travel orders store their arrival date. The rate change leaves that state intact.
-            return {**manifest, 'distribution': {**distribution, 'DLC': {**enabled, DIPLOMATS: '1.1.0'}}}
+        if isinstance(enabled, dict) and enabled.get(DIPLOMATS) in ('1.0.0', '1.1.0'):
+            # The office restores prior records and keeps the declared arrival date.
+            tools = manifest.get('tools')
+            if isinstance(tools, list):
+                tools = [_upgrade_court_description(tool) for tool in tools]
+            return {**manifest, 'distribution': {**distribution, 'DLC': {**enabled, DIPLOMATS: '1.2.0'}},
+                    'tools': tools}
         return manifest
     flags = distribution.get('Features')
     if not isinstance(flags, dict) or flags.get(ORCHESTRATION) is not True:
@@ -79,3 +85,10 @@ def canonical_dependencies(manifest):
             'DLC': {ORCHESTRATION: _LEGACY_ORCHESTRATION_VERSION},
         },
     }
+
+
+def _upgrade_court_description(tool):
+    fn = tool.get('function') if isinstance(tool, dict) else None
+    if isinstance(fn, dict) and fn.get('name') == 'court' and fn.get('description') == _PREVIOUS_COURT_DESCRIPTION:
+        return {**tool, 'function': {**fn, 'description': DIPLOMAT_COURT_DESCRIPTION}}
+    return tool

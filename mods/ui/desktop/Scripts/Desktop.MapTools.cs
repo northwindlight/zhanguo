@@ -73,7 +73,7 @@ public partial class Desktop
         _guideTools=new HBoxContainer { Visible=false };parent.AddChild(_guideTools);
         var back=Button(_guideTools,"← 返回操作",CloseHumanGuide);back.Name="GuideBack";HumanArt.Style(back);
         _guidePicker=new OptionButton { Name="GuideDocument",SizeFlagsHorizontal=SizeFlags.ExpandFill };
-        foreach(string title in new[]{"游戏说明书 · 建设与地形","基础指南","经济学手册","战争手册","战略手册"})_guidePicker.AddItem(title);
+        foreach(string title in new[]{"游戏说明书","基础指南","经济学手册","战争手册","战略手册"})_guidePicker.AddItem(title);
         _guideTools.AddChild(_guidePicker);_guidePicker.AddThemeFontSizeOverride("font_size",15);
         _guidePicker.ItemSelected+=i=>{_guideDoc=new[]{"manual","basics","economics","war","strategy"}[(int)i];RenderHumanPage();};
     }

@@ -18,7 +18,7 @@
 }
 ```
 
-这三个开关未指定时均为 `true`，且只接受布尔值。原生版和实验版还可分别开启 `construction_queue` 与 `march_orders`，两者默认关闭。「君主与首辅」通过独立的 [DLC 选项](../native/docs/游戏说明书.md#君主与首辅-dlc) 启用。
+这三个开关未指定时均为 `true`，且只接受布尔值。原生版和实验版还可分别开启 `construction_queue` 与 `march_orders`，两者默认关闭。「君主与首辅」通过独立的 [DLC 选项](../native/docs/附录-君主与首辅.md) 启用。
 
 | 开关 | 实际影响 | 接入要求 |
 | --- | --- | --- |

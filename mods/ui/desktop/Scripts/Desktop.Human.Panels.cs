@@ -442,6 +442,8 @@ public partial class Desktop
             {
                 string name=S(visitor?["name"]),id=S(visitor?["id"]);
                 HumanText(name);
+                HumanButton("调查资金与书信 · 100 金",()=>ConfirmHuman("调查纵横家",$"花费 100 金调查{name}，报告下回合送达。",
+                    ()=>SubmitHuman("court",new JsonObject {["action"]="spy",["diplomat"]=id})),"intelligence",true);
                 if(visitor?["funds"] is not JsonObject funds)continue;
                 long amount=funds["amount"]!.GetValue<long>();
                 HumanText($"请求 {amount} 金 · {S(funds["text"])}");
@@ -449,6 +451,27 @@ public partial class Desktop
                     ()=>SubmitHuman("court",new JsonObject {["action"]="pay",["diplomat"]=id,["amount"]=amount})),"market",true);
                 HumanButton("拒绝资助",()=>SubmitHuman("court",new JsonObject {["action"]="decline_funds",["diplomat"]=id}),"intelligence",true);
             }
+        }
+        if(HumanFacts["diplomat_status"]?["investigations"] is JsonArray probes&&probes.Count>0)
+        {
+            HumanText("纵横家调查报告",true);
+            foreach(var probe in probes)
+            {
+                string ident=S(probe?["diplomat"]);
+                HumanText($"#{S(probe?["id"])} · {ident} · 第 {I(probe?["ready"])+1} 期");
+                if(probe?["evidence"] is not JsonObject evidence){HumanText("在途");continue;}
+                if(evidence["complete"]?.GetValue<bool>()==false)HumanText("旧存档的历史档案只保留可恢复条目。");
+                if(evidence["income"] is JsonArray income)
+                    foreach(var row in income)HumanText($"{NationLabel(S(row?["source"]))} · {row?["amount"]} 金 · 第 {I(row?["period"])+1} 期");
+                if(evidence["letters"] is JsonArray letters)
+                    foreach(var row in letters)HumanText($"{(S(row?["direction"])=="sent"?"寄往":"来自")} {NationLabel(S(row?["nation"]))} · 第 {I(row?["period"])+1} 期 · {S(row?["text"])}");
+            }
+        }
+        if(HumanFacts["diplomat_status"]?["ranking"] is JsonArray ranks&&ranks.Count>0)
+        {
+            HumanText("纵横家终局排名",true);
+            foreach(var rank in ranks)
+                HumanText(rank?["position"]==null?$"{S(rank?["name"])} · 未排名 · {S(rank?["reason"])}":$"{rank["position"]}. {S(rank["name"])} · {rank["score"]} 分");
         }
         HumanText("已取得的报告与来信",true);
         foreach(var message in HumanFacts["intel"]!.AsArray().Reverse())
@@ -492,6 +515,7 @@ public partial class Desktop
         if(_humanSubmittedOperation=="demolish")return $"{(Yes(d?["completed"])?"已拆除":"已撤销施工")} {HumanLabel(S(d?["kind"]))} #{d?["id"]}\n实际返还：{Resources(d?["refunds"])}";
         if(_humanSubmittedOperation=="auto_trade")return $"{HumanLabel(S(d?["resource"]))}自动交易设置已保存；{(Yes(d?["enabled"])?"本国结束行动时按条件执行":"已暂停")}。";
         if(_humanSubmittedOperation=="borrow")return $"已借入 {Quantity(d?["principal"])} 金 · 当前应还 {Quantity(d?["due"])} 金 · 剩余 {d?["remaining"]} 回合。";
+        if(_humanSubmittedOperation=="court"&&d?["ready"]!=null)return $"调查已启动 · 第 {I(d["ready"])+1} 期收到报告。";
         if(_humanSubmittedOperation=="court")return S(d?["kind"]) switch {
             "letter"=>$"已寄信 · 支付 {d?["fee"]} 金","gift"=>$"已赠送 {d?["amount"]} 金",_=>d?["amount"]!=null?$"已资助 {d["amount"]} 金":"已处理资助请求。" };
         if(_humanSubmittedOperation=="remove_auto_trade")return "自动交易已删除。";
