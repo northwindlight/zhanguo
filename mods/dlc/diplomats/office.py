@@ -108,12 +108,19 @@ class DiplomatOffice:
         for ident, person in self.people.items():
             journey = person['journey']
             if journey:
+                redirects = journey.get('redirects', [])
+                target = redirects[-1]['destination'] if redirects else journey['target']
+                if target not in alive:
+                    fallback = journey['from'] if journey['from'] in alive else refuge
+                    destination = successor(target, fallback)
+                    redirects.append({'source': target, 'destination': destination, 'captor': captors.get(target)})
+                    journey['redirects'] = redirects
+                    target = destination
                 if period < journey['arrival']:
                     continue
-                fallback = journey['from'] if journey['from'] in alive else refuge
-                target = successor(journey['target'], fallback)
                 person['host'], person['journey'] = target, None
                 self._history(person, 'walk_arrival', host=target)
+                self._walk_notices(person, journey)
                 self._notice('arrival', person, target, f'{person["name"]} 徒步抵达，可以召见。', id=ident)
             elif person['host'] not in alive:
                 previous = person['host']
@@ -122,6 +129,22 @@ class DiplomatOffice:
                 person['funds'] = person['audience'] = None
                 self._history(person, 'refuge', source=previous, host=target)
                 self._notice('arrival', person, target, f'{person["name"]} 避难抵达。', id=ident)
+
+    def _walk_notices(self, person, journey):
+        period = self._period()
+        def name(actor):
+            return self.call('native:nation-inspection', 'get', actor).name
+
+        for route in journey.get('redirects', ()):
+            text = f'你原准备前往的{name(route["source"])}已灭国。'
+            if route['captor'] is not None:
+                text += f'{name(route["captor"])}占领了该国最后一座市政厅。'
+            text += f'你的徒步行程改往{name(route["destination"])}。'
+            person['notices'].append({'kind': 'destination_extinct', 'period': period, **route, 'text': text})
+        waiting = journey.get('letters_waiting', 0)
+        if waiting:
+            person['notices'].append({'kind': 'travel_mail', 'period': period, 'count': waiting,
+                                      'text': f'你在徒步途中收到 {waiting} 封来信，现已抵达，可查阅个人信箱。'})
 
     def _person(self, ident, host=None):
         if not isinstance(ident, str) or ident not in self.people:
@@ -203,6 +226,30 @@ class DiplomatOffice:
         self._history(person, action, host=actor, **data)
         return {'diplomat': diplomat, **data}
 
+    def correspondents(self, ident):
+        self._person(ident)
+        return {
+            'nations': [{'id': actor, 'name': self._nation(actor).name} for actor in self._alive()],
+            'diplomats': [{'id': actor, 'name': person['name']} for actor, person in self.people.items()
+                          if actor != ident],
+        }
+
+    @staticmethod
+    def _receive_mail(person, message):
+        journey = person['journey']
+        if journey is not None and message['kind'] == 'letter':
+            journey['letters_waiting'] = journey.get('letters_waiting', 0) + 1
+        person['inbox'].append(message)
+        del person['inbox'][:-HISTORY_LIMIT]
+
+    def _record_letter(self, person, correspondent, direction, text):
+        peer = self.people.get(correspondent)
+        identity = ({'diplomat': correspondent, 'name': peer['name']} if peer is not None
+                    else {'nation': correspondent})
+        person['evidence']['letters'].append({
+            'period': self._period(), **identity, 'direction': direction, 'text': text,
+        })
+
     def send_from_court(self, actor, ident, action, amount, text):
         self._write()
         sender = self._nation(actor)
@@ -229,10 +276,8 @@ class DiplomatOffice:
             evidence['income'].append({'period': message['period'], 'source': actor,
                                        'kind': 'gift', 'amount': message['amount']})
         else:
-            evidence['letters'].append({'period': message['period'], 'nation': actor,
-                                        'direction': 'received', 'text': message['text']})
-        person['inbox'].append(message)
-        del person['inbox'][:-HISTORY_LIMIT]
+            self._record_letter(person, actor, 'received', message['text'])
+        self._receive_mail(person, message)
         return {'diplomat': ident, 'fee': fee, **deepcopy(message)}
 
     def pay(self, actor, ident, amount, *, text=''):
@@ -306,7 +351,8 @@ class DiplomatOffice:
             if not quote['can_walk']:
                 raise ValueError('可负担车马费用，徒步用于资金不足时离境')
             arrival = self._period() + quote['walk_turns']
-            p['journey'] = {'from': p['host'], 'target': target, 'departure': self._period(), 'arrival': arrival}
+            p['journey'] = {'from': p['host'], 'target': target,
+                            'departure': self._period(), 'arrival': arrival, 'letters_waiting': 0}
             p['host'] = p['funds'] = p['audience'] = None
             self._history(p, 'walk', source=quote['from'], target=target, arrival=arrival)
             return {**quote, 'fee': 0, 'arrival': arrival, 'ended': True}
@@ -330,15 +376,25 @@ class DiplomatOffice:
     def write_letter(self, ident, target, text):
         self._write()
         person = self._person(ident)
-        self._nation(target)
+        if target == ident:
+            raise ValueError('不能给自己寄信')
+        peer = self.people.get(target)
+        if peer is None:
+            self._nation(target)
         text = text_field(text)
         fee = letter_fee(text)
         self._spend(person, fee)
-        message = self.call('native:intelligence', 'receive_diplomat_letter', target, ident, person['name'], text)
-        person['evidence']['letters'].append({'period': self._period(), 'nation': target,
-                                              'direction': 'sent', 'text': text})
+        if peer is None:
+            message = self.call('native:intelligence', 'receive_diplomat_letter', target, ident, person['name'], text)
+        else:
+            message = {'period': self._period(), 'from': ident, 'sender': person['name'],
+                       'kind': 'letter', 'text': text}
+            self._receive_mail(peer, message)
+            self._record_letter(peer, ident, 'received', text)
+        self._record_letter(person, target, 'sent', text)
         self._history(person, 'letter', target=target, amount=fee, text=text)
-        return {'target': target, 'message': message, 'fee': fee, 'gold': person['gold']}
+        return {'target': target, 'message': message if peer is None else deepcopy(message),
+                'fee': fee, 'gold': person['gold']}
 
     def request_funds(self, ident, amount, text):
         self._write()
@@ -479,7 +535,9 @@ class DiplomatOffice:
             if journey is None:
                 self.call('native:nation-inspection', 'get', row['host'])
             else:
-                if (not isinstance(journey, dict) or set(journey) != {'from', 'target', 'departure', 'arrival'}
+                fields = {'from', 'target', 'departure', 'arrival'}
+                if (not isinstance(journey, dict) or fields - journey.keys()
+                        or journey.keys() - fields - {'letters_waiting', 'redirects'}
                         or any(row[key] is not None for key in ('host', 'funds', 'audience'))
                         or journey['from'] == journey['target']
                         or type(journey['departure']) is not int or type(journey['arrival']) is not int
@@ -487,6 +545,7 @@ class DiplomatOffice:
                     raise ValueError('Invalid diplomat journey')
                 for key in ('from', 'target'):
                     self.call('native:nation-inspection', 'get', journey[key])
+                self._validate_redirects(journey)
             text_field(row['name'], limit=40)
             if type(row['gold']) is not int or row['gold'] < 0 or type(row['last_period']) is not int:
                 raise ValueError('Invalid diplomat gold or period')
@@ -520,7 +579,17 @@ class DiplomatOffice:
                     positive_gold(message.get('amount'))
                 if set(message) != keys:
                     raise ValueError('Invalid diplomat mail fields')
-                self.call('native:nation-inspection', 'get', message['from'])
+                sender = message['from']
+                if not isinstance(sender, str):
+                    raise ValueError('Invalid diplomat mail sender')
+                if sender in people:
+                    if sender == ident or message['kind'] != 'letter':
+                        raise ValueError('Invalid peer diplomat mail')
+                else:
+                    self.call('native:nation-inspection', 'get', sender)
+            if journey is not None and 'letters_waiting' not in journey:
+                journey['letters_waiting'] = sum(
+                    m['kind'] == 'letter' and m['period'] >= journey['departure'] for m in inbox)
             if row['funds'] is not None:
                 funds = row['funds']
                 if not isinstance(funds, dict) or set(funds) != {'amount', 'text'}:
@@ -555,6 +624,21 @@ class DiplomatOffice:
                 raise ValueError('Invalid court delegation')
         self.people, self.roles = people, roles
         self.investigations, self.ranking = investigations, ranking
+
+    def _validate_redirects(self, journey):
+        waiting, redirects = journey.get('letters_waiting', 0), journey.get('redirects', [])
+        if type(waiting) is not int or waiting < 0 or not isinstance(redirects, list):
+            raise ValueError('Invalid diplomat journey notices')
+        origin = journey['target']
+        for redirect in redirects:
+            if (not isinstance(redirect, dict) or set(redirect) != {'source', 'destination', 'captor'}
+                    or redirect['source'] != origin or not isinstance(redirect['destination'], str)
+                    or redirect['destination'] == origin):
+                raise ValueError('Invalid diplomat journey redirect')
+            for actor in (redirect['destination'], redirect['captor']):
+                if actor is not None:
+                    self.call('native:nation-inspection', 'get', actor)
+            origin = redirect['destination']
 
     @staticmethod
     def _legacy_evidence(row):

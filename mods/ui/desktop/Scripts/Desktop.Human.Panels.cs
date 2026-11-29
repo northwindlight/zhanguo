@@ -464,7 +464,11 @@ public partial class Desktop
                 if(evidence["income"] is JsonArray income)
                     foreach(var row in income)HumanText($"{NationLabel(S(row?["source"]))} · {row?["amount"]} 金 · 第 {I(row?["period"])+1} 期");
                 if(evidence["letters"] is JsonArray letters)
-                    foreach(var row in letters)HumanText($"{(S(row?["direction"])=="sent"?"寄往":"来自")} {NationLabel(S(row?["nation"]))} · 第 {I(row?["period"])+1} 期 · {S(row?["text"])}");
+                    foreach(var row in letters)
+                    {
+                        string correspondent=row?["diplomat"]!=null?S(row["name"]):NationLabel(S(row?["nation"]));
+                        HumanText($"{(S(row?["direction"])=="sent"?"寄往":"来自")} {correspondent} · 第 {I(row?["period"])+1} 期 · {S(row?["text"])}");
+                    }
             }
         }
         if(HumanFacts["diplomat_status"]?["ranking"] is JsonArray ranks&&ranks.Count>0)

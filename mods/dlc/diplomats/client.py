@@ -9,10 +9,17 @@ from engine.runtime import Tool
 from engine.session import SaveFormatError
 from .office import letter_fee
 
-GUIDE = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
-GUIDE_INTRO = ('这是给你阅读的一次性《战国纵横家指南》原文。行事策略供参考，'
-               '费用、权限、时序和胜利条件以本局工具、回执与游戏说明书附录为准。\n\n' + GUIDE)
-GUIDE_TOKENS = est_tokens(GUIDE_INTRO)
+GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
+STRATEGY = Path(__file__).with_name('strategy.md').read_text(encoding='utf-8')
+GUIDE = GUIDE_ORIGINAL + '\n\n' + STRATEGY
+GUIDE_MESSAGES = (
+    '这是给你阅读的一次性《战国纵横家指南》原文和新增《谋略篇》。'
+    '费用、权限、时序和胜利条件以本局工具、回执与游戏说明书附录为准。\n\n' + GUIDE,
+    '你已经读过《战国纵横家指南》原文。这是新增的《谋略篇》，随本次活动送达一次。\n\n' + STRATEGY,
+    '',
+)
+GUIDE_TOKENS = tuple(est_tokens(message) if message else 0 for message in GUIDE_MESSAGES)
+GUIDE_REVISION = len(GUIDE_MESSAGES) - 1
 
 
 def query(turn, actor, panel: str = 'state', arguments: dict | None = None):
@@ -51,8 +58,8 @@ def end_turn(turn, actor, summary: str = ''):
 
 
 TOOLS = {tool.name: tool for tool in (
-    Tool('query', query, description='state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，inbox 查各国来信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'),
-    Tool('write_letter', write_letter, description='给存续国家写私人署名信，费用为 5 金加每满十字 1 金，支付后即入收件国信箱。'),
+    Tool('query', query, description='state 查个人余额，host 查驻在国当期谍报，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的书信与赠金，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'),
+    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金，支付后即入收件方信箱。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 写明目的、证据和对该国的收益。只有对方实际批准支付才到账。'),
     Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
@@ -64,40 +71,48 @@ TOOLS = {tool.name: tool for tool in (
 
 class DiplomatClient(LLMClient):
     kind = 'diplomat'
-    version = '2'
+    version = '3'
 
     def __init__(self, cfg, state=None, *, ui):
-        self.guide_seen = False
-        if isinstance(state, dict) and state.get('version') == self.version:
+        self.guide_revision = 0
+        if isinstance(state, dict) and state.get('version') in ('1', '2', self.version):
+            version = state['version']
             saved = state.get('state')
-            if not isinstance(saved, dict) or type(saved.get('guide_seen')) is not bool:
-                raise SaveFormatError('Invalid diplomat guide state')
-            self.guide_seen = saved['guide_seen']
-            state = {**state, 'state': {key: value for key, value in saved.items() if key != 'guide_seen'}}
-        elif isinstance(state, dict) and state.get('version') == '1':
-            state = {**state, 'version': self.version}
+            if not isinstance(saved, dict):
+                raise SaveFormatError('Invalid diplomat model state')
+            saved = dict(saved)
+            if version == '2':
+                seen = saved.pop('guide_seen', None)
+                if type(seen) is not bool:
+                    raise SaveFormatError('Invalid diplomat guide state')
+                self.guide_revision = int(seen)
+            elif version == self.version:
+                revision = saved.pop('guide_revision', None)
+                if type(revision) is not int or not 0 <= revision <= GUIDE_REVISION:
+                    raise SaveFormatError('Invalid diplomat guide revision')
+                self.guide_revision = revision
+            state = {**state, 'version': self.version, 'state': saved}
         super().__init__(cfg, record=state, ui=ui, role='diplomat')
 
     def to_save(self):
         saved = super().to_save()
-        saved['state']['guide_seen'] = self.guide_seen
+        saved['state']['guide_revision'] = self.guide_revision
         return saved
 
     def _chat_turn(self, messages, tools, **kwargs):
-        if not self.guide_seen:
-            introduction = {'role': 'user', 'content': GUIDE_INTRO}
-            messages = [messages[0], introduction, *messages[1:]]
-            result = super()._chat_turn(messages, tools, **kwargs)
-            self.guide_seen = True
-            return result
-        return super()._chat_turn(messages, tools, **kwargs)
+        opening = GUIDE_MESSAGES[self.guide_revision]
+        if opening:
+            messages = [messages[0], {'role': 'user', 'content': opening}, *messages[1:]]
+        result = super()._chat_turn(messages, tools, **kwargs)
+        self.guide_revision = GUIDE_REVISION
+        return result
 
     def _system(self, player):
         return (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。'
                 '可用 query(panel=guide) 重读私人指南，query(panel=manual) 查本局规则。')
 
     def _context(self, player, obs, batch, tools):
-        return super()._context(player, obs, batch, tools, extra_input_tokens=0 if self.guide_seen else GUIDE_TOKENS)
+        return super()._context(player, obs, batch, tools, extra_input_tokens=GUIDE_TOKENS[self.guide_revision])
 
     def _tail(self, obs, batch, tool_tokens):
         return json.dumps(obs['facts'], ensure_ascii=False), None
@@ -165,6 +180,8 @@ class DiplomatTurn:
             return self.observe()['facts']
         if panel == 'guide':
             return GUIDE
+        if panel == 'contacts':
+            return self._office('correspondents')
         if panel in ('history', 'inbox', 'notices'):
             return self._office('read')[panel]
         if panel == 'manual':
@@ -180,7 +197,7 @@ class DiplomatTurn:
                 raise ValueError('letter_quote 需要 arguments.text')
             return {'fee': letter_fee(args['text']), 'gold': self._office('read')['gold']}
         if panel == 'panels':
-            return ['state', 'host', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
+            return ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')

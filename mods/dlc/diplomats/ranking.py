@@ -59,7 +59,7 @@ def _score(args):
 def _score_evidence(person, country):
     records = person['evidence']
     history = [entry for entry in person['history'] if entry.get('host') == country]
-    letters = [entry for entry in records['letters'] if entry['nation'] == country]
+    letters = [entry for entry in records['letters'] if entry.get('nation') == country]
     payments = [entry for entry in records['income'] if entry['source'] == country and entry['kind'] != 'opening']
     reforms = [entry['text'] for entry in history if entry['action'] == 'reform']
     audiences = [entry for entry in history if entry['action'] == 'audience' and entry['role'] == 'monarch']
@@ -107,7 +107,7 @@ def calculate(session, people):
                 {**{key: value for key, value in entry.items() if key not in ('turns', 'text')},
                  **({'text': entry['text'][:400]} if 'text' in entry else {})}
                 for entry in person['history'][-12:]],
-             'correspondence_with': list(dict.fromkeys(m['nation'] for m in person['evidence']['letters']))},
+             'correspondence_with': list(dict.fromkeys(m['nation'] for m in person['evidence']['letters'] if 'nation' in m))},
             lambda args: _selection(args, roster))
         session.diplomat_call('remember', ident, client.to_save())
         if selection is None:

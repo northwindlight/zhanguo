@@ -138,15 +138,17 @@ class DiplomatSession(NativeSession):
 
     def cycle(self, **callbacks):
         period = self.clock()
+        starting_actors = set(self.actors())
         receipts = super().cycle(**callbacks)
         captors = {}
         for event in self.world.intelligence.records()['events']:
-            if event.period != period or event.kind != 'occupation':
+            if event.kind != 'occupation':
                 continue
             details = event.details or {}
             if details.get('town_halls'):
                 captors.pop(details['owner'], None)
-            if details.get('last_capital'):
+            # Retained occupations also let an in-flight save catch up after updating.
+            if details.get('last_capital') and (event.period == period or details['previous_owner'] not in starting_actors):
                 captors[details['previous_owner']] = details['owner']
         self.diplomat_call('advance_visitors', captors)
         self.finalize_diplomats(emit=callbacks.get('emit'))

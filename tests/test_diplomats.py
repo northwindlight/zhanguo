@@ -10,7 +10,7 @@ from unittest.mock import patch
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
-from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, TOOLS
+from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, STRATEGY, TOOLS
 from mods.dlc.diplomats.office import letter_fee, town_centers
 from tests.test_orchestration import POLICY, reply
 from tests.test_player_clients import call
@@ -507,6 +507,7 @@ class TestDiplomats(TestCase):
     def test_each_diplomat_gets_the_full_guide_once_including_after_resume(self):
         cfg = config()
         guides = {ident: 0 for ident in ('su', 'zhang')}
+        strategy_only = dict.fromkeys(guides, 0)
         requests = {ident: 0 for ident in guides}
 
         def court(*_):
@@ -516,12 +517,17 @@ class TestDiplomats(TestCase):
         def visitor(name):
             def act(messages, tools):
                 requests[name] += 1
-                self.assertNotIn(GUIDE, messages[0]['content'])
+                self.assertNotIn(GUIDE_ORIGINAL, messages[0]['content'])
+                self.assertNotIn(STRATEGY, messages[0]['content'])
                 for message in messages:
                     if GUIDE in message['content']:
                         self.assertEqual(message['role'], 'user')
                         self.assertTrue(message['content'].endswith(GUIDE))
                         guides[name] += 1
+                    elif STRATEGY in message['content']:
+                        self.assertEqual(message['role'], 'user')
+                        self.assertNotIn(GUIDE_ORIGINAL, message['content'])
+                        strategy_only[name] += 1
                 if requests[name] == 1:
                     return reply(call('cash', 'query', panel='state'))
                 return reply(call('end', 'end_turn'))
@@ -537,15 +543,142 @@ class TestDiplomats(TestCase):
             path = Path(directory) / 'session.json'
             host.save(path)
             host = GameHost.load(path, cfg)
-            self.assertTrue(all(client.guide_seen for client in host.diplomat_clients.values()))
+            self.assertTrue(all(client.guide_revision == GUIDE_REVISION for client in host.diplomat_clients.values()))
             host.cycle()
             self.assertEqual(guides, {'su': 1, 'zhang': 1})
             self.assertEqual(requests, {'su': 3, 'zhang': 3})
             old = json.loads(path.read_text(encoding='utf-8'))
             model = old['modules']['native:diplomats']['people'][SU]['model_state']
+            del model['state']['guide_revision']
             model['version'] = '1'
-            del model['state']['guide_seen']
             path.write_text(json.dumps(old), encoding='utf-8')
             old_host = GameHost.load(path, cfg)
             old_host.cycle()
             self.assertEqual(guides, {'su': 2, 'zhang': 1})
+            self.assertEqual(strategy_only, {'su': 0, 'zhang': 0})
+
+            model['version'] = '2'
+            model['state']['guide_seen'] = True
+            path.write_text(json.dumps(old), encoding='utf-8')
+            old_host = GameHost.load(path, cfg)
+            old_host.cycle()
+            self.assertEqual(guides, {'su': 2, 'zhang': 1})
+            self.assertEqual(strategy_only, {'su': 1, 'zhang': 0})
+            old_host.save(path)
+            GameHost.load(path, cfg).cycle()
+            self.assertEqual(strategy_only, {'su': 1, 'zhang': 0})
+
+    def test_peer_letters_charge_sender_and_reach_a_traveler_privately(self):
+        cfg = config()
+        cfg['diplomats'][1]['start_gold'] = 1
+
+        def court(*_):
+            return reply(call('policy', 'plan', text='整顿内政'),
+                         call('end', 'end_turn', summary='办完当前朝廷国事。'))
+
+        def idle(*_):
+            return reply(call('end', 'end_turn'))
+
+        def walk(*_):
+            return reply(call('walk', 'travel', target=QIN, mode='walk'))
+
+        host = self.start(cfg, {'zhou': court, 'su': idle, 'zhang': walk})
+        host.cycle()
+        self.assertIsNone(host.diplomat_call('read', ZHANG)['host'])
+        sender = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        contacts = sender.submit('query', {'panel': 'contacts'})['data']
+        self.assertEqual(contacts['diplomats'], [{'id': ZHANG, 'name': '张仪'}])
+        self.assertIn({'id': QIN, 'name': '秦'}, contacts['nations'])
+        text = '核对采样回合再转告我'
+        mail = sender.submit('write_letter', {'target': ZHANG, 'text': text})
+        self.assertTrue(mail['ok'], mail)
+        self.assertEqual(mail['data']['fee'], 6)
+        self.assertFalse(sender.submit('write_letter', {'target': SU, 'text': '给自己写信'})['ok'])
+        self.assertFalse(sender.submit('write_letter', {'target': 'diplomat:absent', 'text': '找不到收信人'})['ok'])
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], 194)
+        receiver = host.diplomat_call('read', ZHANG)
+        self.assertEqual(receiver['gold'], 1)
+        self.assertEqual(receiver['inbox'], [
+            {'period': 1, 'from': SU, 'sender': '苏秦', 'kind': 'letter', 'text': text},
+        ])
+        self.assertEqual(receiver['evidence']['letters'], [
+            {'period': 1, 'diplomat': SU, 'name': '苏秦', 'direction': 'received', 'text': text},
+        ])
+        for actor in (ZHOU, QIN):
+            messages = host.player(actor).query('intel')
+            self.assertFalse(any(row.get('kind') == 'diplomat-letter' for row in messages))
+            self.assertNotIn(text, json.dumps(host.player(actor).query('news'), ensure_ascii=False))
+        self.assertTrue(host.player(ZHOU).submit('court', {'action': 'spy', 'diplomat': SU})['ok'])
+        host.cycle()
+        source = host.player(ZHOU).query('diplomat_status')
+        self.assertEqual(source['investigations'][0]['evidence']['letters'], [
+            {'period': 1, 'diplomat': ZHANG, 'name': '张仪', 'direction': 'sent', 'text': text},
+        ])
+        self.assertEqual(host.player(QIN).query('diplomat_status')['investigations'], [])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            loaded = GameHost.load(path, cfg)
+            self.assertEqual(loaded.to_save(), host.to_save())
+            self.assertEqual(loaded.diplomat_call('read', ZHANG)['inbox'], receiver['inbox'])
+
+    def test_walker_redirects_to_actual_captor_and_gets_notices_on_arrival(self):
+        cfg = config()
+        cfg['diplomats'][0]['start_gold'] = 1
+        visits = []
+
+        def court(*_):
+            return reply(call('policy', 'plan', text='办好本国国事'),
+                         call('end', 'end_turn', summary='完成本回合的本国政务。'))
+
+        def traveler(messages, tools):
+            facts = json.loads(messages[-1]['content'])
+            visits.append((facts['period'], facts['host'], facts['recent_notices']))
+            if facts['period'] == 0:
+                return reply(call('walk', 'travel', target=QIN, mode='walk'))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': court, 'su': traveler,
+                                'zhang': lambda *_: reply(call('end', 'end_turn'))})
+        predicted_arrival = host.diplomat_call('quote', SU, QIN)['walk_turns']
+        self.assertGreater(predicted_arrival, 2)
+        host.cycle()
+        self.assertEqual(visits, [(0, ZHOU, [])])
+        sender = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)
+        self.assertTrue(sender.submit('write_letter', {'target': SU, 'text': '到站后约个时间谈。'})['ok'])
+        self.assertTrue(host.player(QIN).submit('court', {'action': 'letter', 'diplomat': SU, 'text': '欢迎来秦。'})['ok'])
+        for hall in host.world.buildings.snapshot().instances:
+            if hall.kind == 'native:town-hall':
+                tile = host.world.territory.get(hall.site)
+                if tile.owner == QIN:
+                    host.world.military._claim(CHU, *tile.tile.position)
+        host.cycle()
+        self.assertNotIn(QIN, host.actors())
+        person = host.diplomat_call('read', SU)
+        self.assertIsNone(person['host'])
+        self.assertEqual(person['notices'], [])
+        self.assertEqual(person['journey']['arrival'], predicted_arrival)
+        self.assertEqual(person['journey']['redirects'], [
+            {'source': QIN, 'destination': CHU, 'captor': CHU},
+        ])
+        self.assertEqual(person['journey']['letters_waiting'], 2)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            loaded = GameHost.load(path, cfg)
+            self.assertEqual(loaded.diplomat_call('read', SU)['journey'], person['journey'])
+            while loaded.clock() < predicted_arrival:
+                loaded.cycle()
+            self.assertEqual(visits, [(0, ZHOU, [])])
+            arrived = loaded.diplomat_call('read', SU)
+            self.assertEqual(arrived['host'], CHU)
+            self.assertIsNone(arrived['journey'])
+            change, mail = arrived['notices']
+            self.assertEqual((change['period'], change['kind'], change['destination']),
+                             (predicted_arrival, 'destination_extinct', CHU))
+            self.assertIn('秦已灭国', change['text'])
+            self.assertIn('楚占领了该国最后一座市政厅', change['text'])
+            self.assertEqual((mail['period'], mail['kind'], mail['count']), (predicted_arrival, 'travel_mail', 2))
+            self.assertEqual([m['from'] for m in arrived['inbox']], [ZHANG, QIN])
+            loaded.cycle()
+            self.assertEqual(visits[-1], (predicted_arrival, CHU, arrived['notices']))
