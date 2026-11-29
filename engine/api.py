@@ -73,6 +73,9 @@ class BoundPlayer:
 
     @api_entry
     def submit(self, action, arguments=None):
+        return self._submit(action, arguments)
+
+    def _submit(self, action, arguments, *, finish=None):
         session = self.__session
         with session.lock:
             receipt = None
@@ -110,8 +113,23 @@ class BoundPlayer:
                 session._dirty()
                 session.record(self, action, detached, receipt, error=exc)
                 raise
-            session.record(self, action, detached, receipt)
-            return receipt
+            if finish is None or not receipt['ok']:
+                session.record(self, action, detached, receipt)
+                return receipt
+        # A distribution may need an external reply before publishing the result.
+        # Release the world lock while it waits and keep private content out of audit.
+        try:
+            receipt = finish(receipt)
+            public = wire({key: value for key, value in receipt.items() if key != '_private_dialogue'})
+            if public.get('actor') != self.actor or public.get('action') != action:
+                raise ValueError('Invalid final submission receipt')
+        except Exception as exc:
+            with session.lock:
+                session._dirty()
+                session.record(self, action, detached, None, error=exc)
+            raise
+        session.record(self, action, detached, public)
+        return receipt
 
     @api_entry
     def call_api(self, capability=None, method=None, arguments=None, action_label=None, **extra):

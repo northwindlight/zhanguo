@@ -156,6 +156,7 @@ def build(runtime):
         from mods.dlc.diplomats import office, presentation
         tools.extend(office.tools(runtime))
         _merge(captions, presentation.CAPTIONS, '抬头')
+        _merge(receipts, presentation.RECEIPTS, '回执')
     if 'native:query' in runtime.capabilities:
         tools.append(query.build(runtime, [tool for tool in tools if isinstance(tool, Tool)]))
     tools, actions, command_map = commands.wrap(runtime, tools)

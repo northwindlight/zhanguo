@@ -156,6 +156,19 @@ class ReceiptPresentation(QueryPresentation):
             parts.append(f'{self.label("field",key)}={value}')
         return title+(' '+' '.join(parts) if parts else '')
 
+    def action_record(self, row, *, summary=False):
+        receipt = row['receipt']
+        action, actor = row['action'], receipt.get('actor')
+        arguments = row.get('arguments')
+        args = arguments if isinstance(arguments, dict) else {}
+        caption = self.call_caption(action, args, actor, receipt)
+        header = self.t('orchestration.log_entry', '第 {number} 条，第 {period} 回合。',
+                        number=row['id'], period=row['period'])
+        if summary:
+            return header + self.t('orchestration.log_entry_short', '{caption}。正文较长，可按条目号查原文。', caption=caption)
+        result = self.receipt_body(action, args, receipt, actor)
+        return header + (result if result.startswith(caption) else caption + '\n' + result)
+
     def receipt_body(self,action,args,receipt,actor):
         """所有工具回执的统一出口：正文之外附一条标准的调用进度提醒。
 
@@ -206,6 +219,36 @@ class ReceiptPresentation(QueryPresentation):
             if rendered is not None:return rendered
         query=self.query_body(action,args,data,actor)
         if query is not None:return query
+        if action == 'ask_monarch' and isinstance(data, dict):
+            lines = [message] if message else []
+            if data.get('remaining') is not None:
+                lines.append(self.t('orchestration.receipt_remaining', '还可以请君主议事 {remaining} 次。',
+                                    remaining=data['remaining']))
+                used = data.get('used_periods') or []
+                if used:
+                    lines.append(self.t('orchestration.receipt_used', '议事额度用在第 {periods} 回合。',
+                                        periods=', '.join(map(str, used))))
+                restores = data.get('restore_periods') or []
+                if not restores and data.get('next_restore_period') is not None:
+                    restores = [data['next_restore_period']]
+                if restores:
+                    lines.append(self.t('orchestration.receipt_restores', '额度将在第 {periods} 回合恢复。',
+                                        periods=', '.join(map(str, restores))))
+            if data.get('plan'):
+                lines.append(self.receipt_body('plan', {}, {'ok': True, 'data': data['plan']}, actor))
+            return '\n'.join(lines)
+        if action == 'decide_control' and message:
+            return message
+        if action == 'request_control' and isinstance(data, dict):
+            return self.t('orchestration.receipt_requested', '已申请从第 {start} 回合执政到第 {end} 回合，理由是{reason}。',
+                          start=data['start'], end=data['end'], reason=data['reason'])
+        if action in ('action_log', 'control_history') and isinstance(data, dict):
+            records = data.get('records', [])
+            page = self.t('orchestration.log_page', '这次查到 {count} 条行动。', count=len(records))
+            if data.get('has_more'):
+                page += self.t('orchestration.log_more', '还有后续记录，把 after 设为 {cursor} 可以接着查。',
+                               cursor=data['next_after'])
+            return '\n\n'.join([page, *(self.action_record(row) for row in records)])
         if action=='player_rules' and isinstance(data,list):
             if not data:return self.t('console.rule_not_found','未找到该主题；省略主题可查看全部规则。')
             return '\n\n'.join('【'+r['title']+'】\n'+r['body'] for r in data)

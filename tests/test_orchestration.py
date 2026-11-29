@@ -169,10 +169,12 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('memory_search',self.monarch.tools[0])
         brief=self.monarch.requests[0][-1]['content']
         self.assertIn('共享看板',self.monarch.requests[0][0]['content'])
-        self.assertIn('"quantity":5',brief)
+        self.assertIn('木头×5',brief)
+        self.assertNotIn('"quantity":5',brief)
         self.assertIn('【国策规划】',brief)
         log_reply=next(message['content'] for message in self.monarch.requests[1] if message.get('tool_call_id')=='log')
-        self.assertIn('数量：5',log_reply)
+        self.assertIn('木头×5',log_reply)
+        self.assertIn('这次查到 2 条行动。',log_reply)
         for secret in ('外国私有国策','首辅的私有正文','首辅的私有思考'):
             self.assertNotIn(secret,str(self.monarch.requests))
         for secret in ('君主的私有正文','君主的私有思考'):
@@ -213,7 +215,8 @@ class TestOrchestration(unittest.TestCase):
         initial_request=self.monarch.requests[0]
         self.assertLess(ctx.est_tokens(initial_request[-1]['content']),15000)
         self.assertIn('action_log(after=20)',initial_request[-1]['content'])
-        self.assertIn('"id":60,"period":0,"action":"economy","truncated":true',initial_request[-1]['content'])
+        self.assertIn('第 60 条，第 0 回合。',initial_request[-1]['content'])
+        self.assertIn('正文较长，可按条目号查原文。',initial_request[-1]['content'])
         self.assertNotIn('回执正文',str(initial_request))
         self.assertIn('回执正文',str(self.monarch.requests[1]))
         for request in self.monarch.requests:

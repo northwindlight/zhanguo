@@ -217,10 +217,11 @@ class DiplomatOffice:
     def court(self, actor, action, diplomat, *, role='', amount=0, text=''):
         self._write()
         diplomat = self.resolve_diplomat(diplomat)
+        name = {'diplomat_name': self.people[diplomat]['name']}
         if action in ('gift', 'letter'):
-            return self.send_from_court(actor, diplomat, action, amount, text)
+            return {**self.send_from_court(actor, diplomat, action, amount, text), **name}
         if action == 'spy':
-            return self.investigate(actor, diplomat)
+            return {**self.investigate(actor, diplomat), **name}
         self._nation(actor)
         person = self._person(diplomat, actor)
         if action == 'invite':
@@ -257,7 +258,7 @@ class DiplomatOffice:
                 data = {'text': text_field(text or '本次请见未获同意。')}
                 person['audience'] = None
         elif action == 'pay':
-            return self.pay(actor, diplomat, amount, text=text)
+            return {**self.pay(actor, diplomat, amount, text=text), **name}
         elif action == 'decline_funds':
             if person['funds'] is None:
                 raise ValueError('该纵横家没有待答复的资金请求')
@@ -266,7 +267,7 @@ class DiplomatOffice:
         else:
             raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds 或 spy')
         self._history(person, action, host=actor, **data)
-        return {'diplomat': diplomat, **data}
+        return {'diplomat': diplomat, **name, **data}
 
     def correspondents(self, ident):
         self._person(ident)

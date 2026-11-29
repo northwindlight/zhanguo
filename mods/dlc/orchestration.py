@@ -1,7 +1,6 @@
 """One LLM seat, with consultation and consent-based temporary rule."""
 from copy import deepcopy
 from dataclasses import dataclass
-import json
 import math
 import re
 
@@ -136,7 +135,7 @@ class MonarchClient(LLMClient):
         self.had_valid_plan = bool(policy and policy['valid_until']>=self.period)
         self.published = None
         self.proposal = None
-        self._submitted_plan_receipt = None
+        self._submitted_receipt = None
         def progress(step, receipts):
             report=getattr(player,'report_model',None)
             shown=report and report('batch',step=step,receipts=receipts)
@@ -152,7 +151,7 @@ class MonarchClient(LLMClient):
     def govern(self, player, term, *, max_steps=None, on_result=None, **callbacks):
         self.period = player.query('government')['period']
         self.published = None
-        self._submitted_plan_receipt = None
+        self._submitted_receipt = None
         self.term = term
         self.ui.role = 'governing_monarch'
         def result(action,args,receipt):
@@ -165,9 +164,9 @@ class MonarchClient(LLMClient):
             self.ui.role = 'monarch'
 
     def _report_receipt(self,player,action,args,receipt):
-        # A bound policy submission already reaches the observer through Session.record.
+        # A bound submission already reaches the observer through Session.record.
         report=getattr(player,'report_model',None)
-        if report and receipt is not self._submitted_plan_receipt:
+        if report and receipt is not self._submitted_receipt:
             report('receipt',action=action,arguments=args,receipt=receipt)
 
     def _completion_action(self):return 'end_turn' if self.term else 'plan'
@@ -231,12 +230,10 @@ class MonarchClient(LLMClient):
         remaining = row_limit
         lines = []
         for row in reversed(self.action_log[-LOG_PAGE:]):
-            line = json.dumps(row,ensure_ascii=False,separators=(',',':'))
+            line = self.ui.receipts.action_record(row)
             size = ctx.est_tokens(line)+1
             if size>row_limit:
-                brief = {key:row[key] for key in ('id','period','action')}
-                brief['truncated'] = True
-                line = json.dumps(brief,ensure_ascii=False,separators=(',',':'))
+                line = self.ui.receipts.action_record(row, summary=True)
                 size = ctx.est_tokens(line)+1
             if size>remaining:break
             lines.append(line)
@@ -277,11 +274,13 @@ class MonarchClient(LLMClient):
             if action=='court':
                 if arguments.get('action') not in ('gift','letter','invite'):
                     raise ValueError('议事时君主可给纵横家赠金、寄信或召见')
-                return player.court_as_monarch(arguments)
+                receipt = player.court_as_monarch(arguments)
+                self._submitted_receipt = receipt
+                return receipt
             if action=='plan':
                 if self.published is not None:raise ValueError(self.ui.text('orchestration.already_published'))
                 receipt = self.publish(player,self.period,{'text':self._policy_text(arguments)})
-                self._submitted_plan_receipt = receipt
+                self._submitted_receipt = receipt
                 if receipt['ok']:self.published = receipt
                 return receipt
             if action=='action_log':

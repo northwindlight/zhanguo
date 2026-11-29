@@ -328,7 +328,7 @@ class LLMClient:
                 public_content=render(receipt,arguments) if callable(render) else json.dumps(receipt,ensure_ascii=False)
                 content=public_content
                 if private is not None:
-                    content += '\n' + json.dumps(private,ensure_ascii=False)
+                    content += '\n' + (private if isinstance(private,str) else json.dumps(private,ensure_ascii=False))
                 message={'role':'tool','tool_call_id':call['id'],'content':content}
                 messages.append(message)
                 dialogue_replies.append({**message,'content':public_content})

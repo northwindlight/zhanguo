@@ -593,6 +593,59 @@ class TestDiplomats(TestCase):
         self.assertNotIn('密议方案仅在本次留存', json.dumps(host.player(ZHOU).query('news'), ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['history'][-1]['action'], 'decline_invitation')
 
+    def test_monarch_summons_publish_a_single_plain_receipt(self):
+        for consent in (True, False):
+            with self.subTest(consent=consent), TemporaryDirectory() as directory:
+                seen = set()
+                model_receipts = []
+
+                def minister(messages, tools):
+                    if host.clock() not in seen:
+                        seen.add(host.clock())
+                        return reply(call('ask', 'ask_monarch', reason='请整理本期国策'))
+                    return reply(call('end', 'end_turn', summary='本期国事已结束。'))
+
+                def king(messages, tools):
+                    if tools == ['audience_reply']:
+                        return reply(call('farewell', 'audience_reply', text='本席已了解，请便。', done=True))
+                    if host.clock() == 1:
+                        received = next((row['content'] for row in messages if row.get('tool_call_id')=='summon'), None)
+                        if received is None:
+                            return reply(call('summon', 'court', action='invite', diplomat=SU))
+                        model_receipts.append(received)
+                    return reply(call('policy', 'plan', **POLICY))
+
+                def su(messages, tools):
+                    if tools == ['decide_invitation']:
+                        return reply(call('consent', 'decide_invitation', accept=consent))
+                    if tools == ['audience_reply']:
+                        return reply(call('greeting', 'audience_reply', text='私下所谈之事。'))
+                    return reply(call('end', 'end_turn'))
+
+                host = self.start(config(ministers=True), {'zhou': minister, 'king': king, 'su': su,
+                                  'zhang': lambda *_: reply(call('end', 'end_turn'))})
+                host.cycle()
+                path = Path(directory) / 'journal.md'
+                with patch('mp_run.CONSOLE', Mock(panel_on=True, queue=Queue())) as console:
+                    observer = Observer(host, path)
+                    host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
+                               on_call=observer.on_call, on_model=observer.model_event)
+                    terminal = '\n'.join(row.args[0] for row in console.write.call_args_list)
+                result = ('苏秦接受了召见，已和君主谈完，本回合不能再自行活动。' if consent
+                          else '苏秦谢绝了君主的召见，这回合仍可自行活动。')
+                self.assertEqual(len(model_receipts), 1)
+                for output in (path.read_text(), terminal, model_receipts[0]):
+                    self.assertEqual(output.count(result), 1)
+                    self.assertNotIn('meeting：', output)
+                    self.assertNotIn('accepted：', output)
+                court_rows = [row for row in host.audit if row['action']=='court']
+                self.assertEqual(len(court_rows), 1)
+                audit = court_rows[0]['receipt']
+                self.assertEqual(audit['data']['meeting'], 'completed' if consent else 'declined')
+                self.assertNotIn('私下所谈之事', str(audit))
+                if consent:
+                    self.assertIn('苏秦说「私下所谈之事。」', model_receipts[0])
+
     def test_interrupted_audience_logs_the_failing_speaker_and_exception(self):
         secret = 'synthetic-provider-credential'
         for ordered, expected in ((False, 'ValueError'), (True, 'EndpointError (HTTP 403)')):
@@ -637,6 +690,9 @@ class TestDiplomats(TestCase):
                 record = next(row for row in host.diplomat_call('read', SU)['history'] if row['action']=='audience')
                 self.assertTrue(record['interrupted'])
                 self.assertEqual(len(record['turns']), 2)
+                action = next(row['receipt'] for row in host.audit if row['action']=='court')
+                self.assertEqual(action['data']['meeting'], 'interrupted')
+                self.assertNotIn('_private_dialogue', action)
                 self.assertTrue(any(r['actor']==ZHOU and r['action']=='end_turn' and r['ok'] for r in receipts))
                 log = path.read_text()
                 self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 1)

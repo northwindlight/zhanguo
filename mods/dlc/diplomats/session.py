@@ -15,6 +15,7 @@ from .config import require_nations
 from .library import DiplomatLibrary, library_path
 from .ranking import calculate
 from .office import AUDIENCE_LIMIT, CAPABILITY, positive_gold, text_field
+from .presentation import dialogue_text
 
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
 
@@ -83,10 +84,9 @@ class DiplomatPlayer(BoundPlayer):
 
     @api_entry
     def submit(self, action, arguments=None):
-        receipt = super().submit(action, arguments)
-        if action == 'court' and receipt['ok'] and isinstance(arguments, dict):
-            return self.session.after_court(self, arguments, receipt)
-        return receipt
+        if action == 'court' and isinstance(arguments, dict) and arguments.get('action') in ('accept', 'invite'):
+            return self._submit(action, arguments, finish=lambda receipt: self.session.after_court(self, arguments, receipt))
+        return super().submit(action, arguments)
 
     @api_entry
     def call_api(self, capability=None, method=None, arguments=None, action_label=None, **extra):
@@ -277,7 +277,6 @@ class DiplomatSession(NativeSession):
         client = self.diplomat_clients[ident]
         turn = DiplomatTurn(self, client, ident, host)
         watching = not any(c.kind == 'human' for c in self.clients.values())
-        emit = self._emit if watching else None
         visitor = f'{client.cfg["name"]}（纵横家）'
         court = f'{self.roster[host]["name"]}{ROLE_NAMES[role]}'
 
@@ -305,32 +304,34 @@ class DiplomatSession(NativeSession):
             if meeting is None:
                 return None
             try:
-                return self._audience(turn, meeting, report=report, emit=emit)
+                return self._audience(turn, meeting, report=report)
             finally:
                 self.diplomat_call('remember', ident, client.to_save())
 
         if verb == 'accept' and role == 'monarch' and self._chief_marshal(host):
             national = self.clients[host]
-            transcript = None
+            outcome = None
 
             def prepare_policy():
-                nonlocal transcript
-                transcript = meet()
-                return ('\n\n你刚接见了纵横家，请结合谈话完成当轮国策。\n'
-                        + json.dumps(transcript, ensure_ascii=False)) if transcript is not None else ''
+                nonlocal outcome
+                outcome = meet()
+                if outcome is None:
+                    return ''
+                return '\n\n' + self.presentation.text('diplomat.dialogue.policy') + '\n' + outcome['dialogue']
 
             result = national.consult(player, data['text'], meeting=prepare_policy)
-            if transcript is None:
+            if outcome is None:
                 self.diplomat_call('reopen_audience', ident, host)
                 return {**receipt, 'ok': False, 'status': 'rejected', 'code': result['code'], 'message': result['message']}
             if result.get('ok'):
                 national.record_coordination(player, {'reason': '接见纵横家', 'diplomat': ident}, result)
-            return {**receipt, 'data': {**data, 'meeting': 'completed', 'policy': result},
+            return {**receipt, 'data': {**data, 'meeting': outcome['status'], 'policy': result},
                     'message': result['message']}
-        transcript = meet()
-        if transcript is None:
-            return {**receipt, 'message': '本场接见未开始。'}
-        return {**receipt, 'data': {**data, 'meeting': 'completed'}, '_private_dialogue': {'transcript': transcript}}
+        outcome = meet()
+        if outcome is None:
+            return {**receipt, 'data': {**data, 'meeting': 'unavailable'}, 'message': '本场接见未开始。'}
+        return {**receipt, 'data': {**data, 'accepted': True, 'meeting': outcome['status']},
+                '_private_dialogue': outcome['dialogue']}
 
     def _invite_consent(self, turn, meeting):
         lines = {'host': turn.observe()['facts']['host_name'], 'role': ROLE_NAMES[meeting['role']],
@@ -415,7 +416,7 @@ class DiplomatSession(NativeSession):
                 note = ('已收入图书馆' if data['published'] else '馆内已有同一部书') + f'《{data["title"]}》'
             emit(f'【纵横家】{client.cfg["name"]} · {action} · {note}')
 
-    def _audience(self, turn, meeting, *, report, emit):
+    def _audience(self, turn, meeting, *, report):
         role = meeting['role']
         national = self.clients[turn.host]
         court = national.monarch if role == 'monarch' and hasattr(national, 'monarch') else national
@@ -478,11 +479,7 @@ class DiplomatSession(NativeSession):
         finally:
             report('close')
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
-        if emit:
-            result = '接见中断' if interrupted else '接见结束'
-            emit(f'【纵横家】{personal["name"]} · {title}{result} · 双方共发言 {len(transcript)} 次')
-        memory.record(turn.client.state.history, turn.period,
-                      json.dumps({'audience': context['host'], 'transcript': transcript}, ensure_ascii=False))
-        memory.record(court.state.history, turn.period,
-                      json.dumps({'audience': turn.actor, 'transcript': transcript}, ensure_ascii=False))
-        return transcript
+        dialogue = dialogue_text(self.presentation.text, transcript, personal['name'], personal['host_name'])
+        memory.record(turn.client.state.history, turn.period, dialogue)
+        memory.record(court.state.history, turn.period, dialogue)
+        return {'status': 'interrupted' if interrupted else 'completed', 'dialogue': dialogue}
