@@ -1,8 +1,8 @@
 # Windows 便携体验包
 
-[v0.7.1 预发布页](https://github.com/northwindlight/zhanguo/releases/tag/v0.7.1) · [Windows x64 下载](https://github.com/northwindlight/zhanguo/releases/download/v0.7.1/zhanguo-0.7.1-windows-x64.zip) · [SHA-256 校验值](https://github.com/northwindlight/zhanguo/releases/download/v0.7.1/SHA256SUMS)
+[v0.8.0 发布页](https://github.com/northwindlight/zhanguo/releases/tag/v0.8.0) · [Windows x64 下载](https://github.com/northwindlight/zhanguo/releases/download/v0.8.0/zhanguo-0.8.0-windows-x64.zip) · [SHA-256 校验值](https://github.com/northwindlight/zhanguo/releases/download/v0.8.0/SHA256SUMS)
 
-上一正式版为 [v0.5.1](https://github.com/northwindlight/zhanguo/releases/tag/v0.5.1)。新版本默认先供试玩，确认满意后再转为正式 Release。
+历史版本可从[发行列表](https://github.com/northwindlight/zhanguo/releases)下载。v0.6.0 至 v0.7.1 的旧试玩版已转为正式发布，文件与校验值沿用原版。
 
 用于让朋友直接体验地图、界面与演出，并给音乐、美术提建议。
 目标为 Windows 10/11、x64。完整解压后双击 `Zhanguo.exe`，无需安装 Godot、Python 或 .NET SDK。

@@ -6,7 +6,7 @@
 
 看点不只是天下最后归谁，还在过程里：模型记不记得自己的承诺？打输了会不会调整？账上很富，为什么前线的军队却饿着？
 
-[English](README.en.md) · [游戏说明书](mods/native/docs/游戏说明书.md) · [下载 Windows 版](https://github.com/northwindlight/zhanguo/releases/tag/v0.7.1) · [Mod 开发文档](https://northwindlight.github.io/zhanguo/) · [文档索引](docs/README.md)
+[English](README.en.md) · [游戏说明书](mods/native/docs/游戏说明书.md) · [下载 Windows 版](https://github.com/northwindlight/zhanguo/releases/tag/v0.8.0) · [Mod 开发文档](https://northwindlight.github.io/zhanguo/) · [文档索引](docs/README.md)
 
 ![桌面上帝视角](docs/design/media/gui-national-production-20261026.png)
 
@@ -32,7 +32,7 @@
 
 ### Windows：下载即玩
 
-[下载 v0.7.1 试玩版（Windows x64 便携包）](https://github.com/northwindlight/zhanguo/releases/download/v0.7.1/zhanguo-0.7.1-windows-x64.zip)，完整解压后双击 `Zhanguo.exe`。包里自带运行环境，不用另装 Python 或开发工具。主菜单里可以选“玩家模式”亲自上阵，或“看海模式”全交给 AI。[版本说明](docs/releases/v0.7.1.md)
+[下载 v0.8.0（Windows x64 便携包）](https://github.com/northwindlight/zhanguo/releases/download/v0.8.0/zhanguo-0.8.0-windows-x64.zip)，完整解压后双击 `Zhanguo.exe`。包里自带运行环境，不用另装 Python 或开发工具。主菜单里可以选“玩家模式”亲自上阵，或“看海模式”全交给 AI。[版本说明](docs/releases/v0.8.0.md)
 
 ### 源码运行桌面版
 
@@ -96,7 +96,7 @@ SDK 版本固定在 `requirements/llm.txt`，Windows 便携包已内置。Linux�
 
 Windows 用 `.\start.ps1 --config mp_config.json --new`。API key 只写在本地的 `mp_config.json` 里（不入库），整局存档不含接入凭据。上下文窗口、推理预算等字段见[配置与启动](https://northwindlight.github.io/zhanguo/开始/03-配置与启动.html)。
 
-原生版和实验版可为 LLM 席位开启**君主与首辅**编排。首辅操作国家，君主受邀后查询本国局势并颁布十回合国策。两个角色可以使用不同模型和接入协议。[配置与玩法](mods/native/docs/游戏说明书.md#实验功能君主与首辅)
+原生版和实验版可为 LLM 席位开启**君主与首辅**编排。首辅操作国家，君主受邀后查询本国局势并颁布十回合国策。桌面建局时可逐国选择君主档案或单模型执政，两个角色可以使用不同模型和接入协议。[配置与玩法](mods/native/docs/游戏说明书.md#实验功能君主与首辅)
 
 ### 八国剧本：战国七雄与周王室
 

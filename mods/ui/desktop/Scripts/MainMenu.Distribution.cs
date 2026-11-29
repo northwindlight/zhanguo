@@ -25,6 +25,7 @@ public partial class MainMenu
     private string EditionId=>SelectedEdition["id"]!.ToString();
     private bool ClientSupported(int client)=>SelectedEdition["clients"]!.AsArray().Any(c=>c!.ToString()==new[]{"rule","sim","llm","human"}[client]);
     private JsonObject EditionFeatures=>SelectedEdition["features"]!.AsObject();
+    private bool OrchestrationEnabled=>EditionFeatures.ContainsKey("model_orchestration")&&_featureSelection.GetValueOrDefault("model_orchestration");
     private JsonObject SelectedFeatures()=>new(EditionFeatures.Select(p=>new KeyValuePair<string,JsonNode?>(p.Key,JsonValue.Create(_featureSelection[p.Key]))));
     public void SelectEdition(int index){_editionIndex=index;_hint.Text="";RefreshEditionControls();}
     public void SelectFeature(string key,bool enabled){_featureSelection[key]=enabled;_hint.Text="";RefreshEditionControls();}
@@ -47,7 +48,7 @@ public partial class MainMenu
         }
         var reviewer=new OptionButton { Name="CouncilReviewer",TooltipText="议会启用时，规则AI使用所选档案审核；模型国家默认使用自己的模型。" };
         experimental.AddChild(reviewer);_reviewerPickers.Add(reviewer);reviewer.ItemSelected+=i=>{_reviewerProfile=(int)i;_hint.Text="";RefreshEditionControls();};
-        var monarch=new OptionButton { Name="MonarchProfile",TooltipText="为模型国家指定默认君主。某国可在附加 JSON 中用 monarch 单独配置。" };
+        var monarch=new OptionButton { Name="MonarchProfile",TooltipText="为选择沿用本局默认的模型国家指定君主。" };
         experimental.AddChild(monarch);_monarchPickers.Add(monarch);monarch.ItemSelected+=i=>{_monarchProfile=(int)i;_hint.Text="";RefreshEditionControls();};
         var summary=new Label { Name="EditionSummary",AutowrapMode=TextServer.AutowrapMode.WordSmart,Modulate=new Color("b7c9ae") };
         summary.AddThemeFontSizeOverride("font_size",14);parent.AddChild(summary);_editionSummaries.Add(summary);
@@ -72,14 +73,37 @@ public partial class MainMenu
         _monarchProfile=Math.Clamp(_monarchProfile,0,_profiles.Count);
         foreach(var pick in _monarchPickers)
         {
-            pick.Clear();pick.AddItem("君主模型：按国配置");
+            pick.Clear();pick.AddItem("默认君主：未设置");
             foreach(var profile in _profiles)pick.AddItem("默认君主："+profile.Name);
-            pick.Select(_monarchProfile);pick.Visible=_featureSelection.GetValueOrDefault("model_orchestration");
+            pick.Select(_monarchProfile);pick.Visible=OrchestrationEnabled;
         }
         string features=string.Join(" · ",EditionFeatures.Select(p=>p.Value!["name"]+(_featureSelection[p.Key]?" 开":" 关")));
         foreach(var summary in _editionSummaries)summary.Text=$"本局规则：{SelectedEdition["name"]} {SelectedEdition["version"]}\n{features}";
         if(refreshClients&&_nationList!=null)RestoreNationEditor(_nations.ToList());
     }
+
+    private HBoxContainer BuildNationMonarch(NationDraft draft)
+    {
+        var row=new HBoxContainer();row.AddChild(FieldLabel("君主"));
+        var pick=new OptionButton { Name="NationMonarch",SizeFlagsHorizontal=SizeFlags.ExpandFill,ClipText=true };
+        pick.AddItem("沿用本局默认");pick.AddItem("单模型执政");
+        foreach(var profile in _profiles)pick.AddItem(profile.Name);
+        int selected=draft.MonarchProfile==null?-1:_profiles.IndexOf(draft.MonarchProfile);
+        pick.Select(draft.SingleModel?1:selected>=0?selected+2:0);
+        pick.ItemSelected+=i=>{
+            draft.SingleModel=i==1;
+            draft.MonarchProfile=i>=2?_profiles[(int)i-2]:null;
+        };
+        row.AddChild(pick);return row;
+    }
+
+    private static void SetGoSession(JsonObject model)
+    {
+        if(model["opencode_session"]!=null||!Uri.TryCreate(model["base_url"]?.ToString(),UriKind.Absolute,out var url)||url.Host!="opencode.ai")return;
+        if(url.AbsolutePath.StartsWith("/inference/go/",StringComparison.Ordinal)||url.AbsolutePath.StartsWith("/zen/go/",StringComparison.Ordinal))
+            model["opencode_session"]=Guid.NewGuid().ToString("N");
+    }
+
     private bool ApplyEdition(JsonObject config,ref string error)
     {
         string entry=SelectedEdition["entry"]!.ToString();
@@ -89,13 +113,23 @@ public partial class MainMenu
         var flags=SelectedFeatures();
         if(config["experimental_features"]!=null&&!JsonNode.DeepEquals(config["experimental_features"],flags)){error="附加JSON的实验开关与上方选择不一致。";return false;}
         if(EditionId=="experimental"||flags.Any(p=>p.Value!.GetValue<bool>()))config["experimental_features"]=flags;
-        if(_monarchProfile>0&&_featureSelection.GetValueOrDefault("model_orchestration"))
+        if(OrchestrationEnabled)
         {
-            var profile=_profiles[_monarchProfile-1];
-            var monarch=new JsonObject { ["provider"]=profile.Provider,["base_url"]=profile.BaseUrl,["api_key"]=profile.ApiKey,["model"]=profile.Model };
-            ParseObject(profile.ExtraJson,"君主模型档案",ref error,monarch);
             foreach(var nation in config["nations"]!.AsArray())
-                if(nation!["client"]!.ToString()=="llm"&&nation["monarch"]==null)nation["monarch"]=monarch.DeepClone();
+            {
+                if(nation is not JsonObject seat||seat["client"]?.ToString()!="llm")continue;
+                var draft=_nations.FirstOrDefault(item=>Presets[item.Preset].Id==seat["id"]?.ToString());
+                if(draft?.SingleModel==true){seat.Remove("monarch");continue;}
+                var profile=draft?.MonarchProfile;
+                if(profile==null||!_profiles.Contains(profile))
+                {
+                    if(seat["monarch"]!=null||_monarchProfile==0)continue;
+                    profile=_profiles[_monarchProfile-1];
+                }
+                var monarch=new JsonObject { ["provider"]=profile.Provider,["base_url"]=profile.BaseUrl,["api_key"]=profile.ApiKey,["model"]=profile.Model };
+                ParseObject(profile.ExtraJson,"君主模型档案",ref error,monarch);
+                seat["monarch"]=monarch;
+            }
         }
         if(EditionId=="experimental")
         {

@@ -1,5 +1,14 @@
 """Context-budget prose shared by the console and the model client."""
 
+MODEL_PROTOCOLS = {'openai':'OpenAI Chat Completions','responses':'OpenAI Responses',
+                   'anthropic':'Anthropic Messages','gemini':'Gemini API'}
+
+
+def model_role(text, role):
+    if role=='minister':return text('console.role_minister')
+    if role in ('monarch','governing_monarch'):return text('console.role_monarch')
+    return ''
+
 
 def _k(n):
     n = int(n or 0)

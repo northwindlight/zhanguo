@@ -10,9 +10,48 @@ from ui.desktop import Controller
 from tests.sdk_fakes import fake_endpoint
 from tests.test_llm_provider import _FakeResp
 from tests.test_llm_provider_anthropic import _Transport, _cfg, _msg_start, _thinking_block, _text_block, _stop
+from tests.test_orchestration import POLICY, QIN, cfg as orchestration_config, reply
+from tests.test_player_clients import FakeBackend, call
 
 
 class TestLiveDialogue(unittest.TestCase):
+    def test_observer_switches_between_minister_and_monarch_during_consultation(self):
+        host=GameHost.new(orchestration_config());rows=[]
+
+        class StreamingBackend(FakeBackend):
+            def chat_turn(self,messages,tools,cfg,on_retry=None,on_delta=None):
+                response,stats=super().chat_turn(messages,tools,cfg,on_retry)
+                if response.get('reasoning_content'):on_delta('thinking',response['reasoning_content'])
+                return response,stats
+
+        client=host.clients[QIN]
+        client._backend=StreamingBackend([
+            reply(call('ask','ask_monarch',reason='请确认本国发展路线'),reasoning='首辅准备请示'),
+            reply(call('end','end_turn',summary='按国策完成本回合')),
+        ])
+        client.monarch._backend=StreamingBackend([
+            reply(call('query','query',panel='army'),reasoning='君主先查军力'),
+            reply(call('policy','plan',**POLICY)),
+        ])
+        with tempfile.TemporaryDirectory() as d:
+            def output(row):
+                rows.append(row)
+                if row['type']=='timeline' and row['stage']=='action':
+                    control.commands.put({'command':'playback_ack','generation':row['generation'],'sequence':row['sequence']})
+            control=Controller(host,Path(d)/'session.json',output,playback=True)
+            control.advance()
+
+        activity=[' '.join((r.get('model_identity',''),r['text'])) for r in rows if r['type']=='activity' and r['actor']==QIN]
+        first=next(i for i,text in enumerate(activity) if '[首辅] minister-a · OpenAI Chat Completions' in text)
+        consult=next(i for i,text in enumerate(activity) if '[君主] monarch-b · Anthropic Messages' in text)
+        self.assertLess(first,consult)
+        self.assertTrue(any('第 2/20' in text for text in activity[consult:]))
+        self.assertTrue(any('[首辅] minister-a' in text for text in activity[consult+1:]))
+        self.assertTrue(any(r['type']=='stream' and r.get('event')=='complete' and r.get('thinking')=='君主先查军力' for r in rows))
+        beats=[b for r in rows if r['type']=='timeline' and r['stage']=='action' for b in r['beats']]
+        self.assertTrue(any(b['phase']=='plan' and b['text'].startswith('[君主]') for b in beats))
+        self.assertTrue(any(b['phase']=='turn-end' and b['text'].startswith('[首辅]') for b in beats))
+
     def test_openai_deltas_arrive_before_stream_exhaustion_and_exclude_tools(self):
         seen=[]
         def lines():

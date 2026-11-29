@@ -46,10 +46,10 @@ def difference(before, after):
 
 class TimelineCapture:
     LIMIT=2048
-    def __init__(self,host,contexts=None,activity=None):
+    def __init__(self,host,contexts=None,activity=None,role_marker=None):
         self.host=host;self.period=host.clock();self.beats=[];self.warning=None;self.actor=None
         self.contexts=contexts if contexts is not None else {}
-        self.activity=activity
+        self.activity=activity;self.role_marker=role_marker
         self.turn_started=None;self.turn_tokens=None
         self.count=0
         self.previous=self.scene()
@@ -62,10 +62,10 @@ class TimelineCapture:
 
     def _token_total(self,actor):
         """LLM 客户端累计 token 用量；规则 AI 无模型调用，计 0。"""
-        state=getattr(self.host.clients.get(actor),'state',None)
-        usage=getattr(state,'usage',None)
-        if not isinstance(usage,dict):return 0
-        return sum(value for key,value in usage.items() if 'token' in key and isinstance(value,(int,float)))
+        client=self.host.clients.get(actor)
+        states=(getattr(client,'state',None),getattr(getattr(client,'monarch',None),'state',None))
+        return sum(value for state in states for key,value in getattr(state,'usage',{}).items()
+                   if 'token' in key and isinstance(value,(int,float)))
 
     def _turn_meta(self,actor,closing=False):
         """上下文/用时/token 概览：上下文来自宿主缓存的模型 emit，用时为实测。"""
@@ -183,6 +183,9 @@ class TimelineCapture:
         source=f'audit/{self.host.audit[-1]["id"]}'
         text=self.host.ui.console.action(self.period+1,actor,action,args,receipt,self.names)
         text=' '.join(text.splitlines())
+        if self.role_marker and not receipt.get('automatic'):
+            role=self.role_marker(actor)
+            if role:text=f'{role} {text}'
         position=[args['x'],args['y']] if type(args.get('x')) is int and type(args.get('y')) is int else self.home(actor)
         name=self.names.get(actor,actor)
         # 回合末统一开工的回执属于结算演出，不切换行动横幅。

@@ -36,6 +36,7 @@ public partial class MainMenu : Control
         public string Color = "";
         public string RuleAi = ""; public int Strategy; public string RuleSeed = "";
         public int Profile; public string Model = "", Thinking = "enabled", Effort = "low";
+        public ApiProfile? MonarchProfile; public bool SingleModel;
         public string Temperature = "0.3", MaxTokens = "16384", MaxSteps = "28", ExtraJson = "";
     }
     private static readonly (string Id, string Name, string Extra)[] Presets =
@@ -266,6 +267,7 @@ public partial class MainMenu : Control
         client.Select(client.GetItemIndex(draft.Client));
         var rule = new HBoxContainer();
         var llm = new HBoxContainer();
+        var monarch = BuildNationMonarch(draft);
         var human = new HBoxContainer();human.AddChild(FieldLabel("玩家昵称"));
         var nickname=new LineEdit { Text=draft.Nickname,CustomMinimumSize=new Vector2(160,0),PlaceholderText="你的昵称" };
         nickname.TextChanged+=v=>draft.Nickname=v;human.AddChild(nickname);
@@ -275,11 +277,13 @@ public partial class MainMenu : Control
         {
             draft.Client = client.GetItemId((int)index);
             rule.Visible = draft.Client == 0; llm.Visible = draft.Client == 2; human.Visible=draft.Client==3;
+            monarch.Visible=draft.Client==2&&OrchestrationEnabled;
         };
         rule.Visible = draft.Client == 0; llm.Visible = draft.Client == 2; human.Visible=draft.Client==3;
         row.AddChild(client);
         row.AddChild(new Control { SizeFlagsHorizontal=SizeFlags.ExpandFill });
-        stack.AddChild(rule); stack.AddChild(llm); stack.AddChild(human);
+        monarch.Visible=draft.Client==2&&OrchestrationEnabled;
+        stack.AddChild(rule); stack.AddChild(llm); stack.AddChild(monarch); stack.AddChild(human);
         var extra = new LineEdit { Text = draft.ExtraJson, PlaceholderText = "附加JSON", CustomMinimumSize = new Vector2(150, 0) };
         extra.TextChanged += value => draft.ExtraJson = value;
         extra.Visible=!_playerMode;stack.AddChild(extra);
@@ -391,7 +395,13 @@ public partial class MainMenu : Control
         config["nations"] = nations;config["desktop_mode"]=_playerMode?"player":"observer";
         if(!_playerMode)ParseObject(_globalExtra.Text, "全局附加", ref error, config);
         if((config["scenario"]?.ToString()??"")!=SelectedScenario["id"]!.ToString())error="全局附加 JSON 的 scenario 与所选剧本不一致";
-        ApplyEdition(config,ref error);
+        if(!ApplyEdition(config,ref error))return null;
+        foreach(var nation in (config["nations"] as JsonArray??new JsonArray()).OfType<JsonObject>())
+        {
+            if(nation["client"]?.ToString()=="llm")SetGoSession(nation);
+            if(nation["monarch"] is JsonObject monarch)SetGoSession(monarch);
+        }
+        if(config["parliament"]?["reviewer"] is JsonObject reviewer)SetGoSession(reviewer);
         int humanCount=(config["nations"] as JsonArray??new JsonArray()).Count(n=>n?["client"]?.ToString()=="human");
         if((_playerMode&&humanCount!=1)||(!_playerMode&&humanCount!=0))error="玩家模式需要且只能有一个真人；看海模式全部由 AI 控制";
         if (error != "") return null;
@@ -544,7 +554,8 @@ public partial class MainMenu : Control
     }
     public void ReviewLlmCard()
     {
-        _profiles.Clear();_profiles.Add(new ApiProfile { Name="离线界面样例",Model="DeepSeek-Offline",BaseUrl="http://offline.invalid",ApiKey="unused" });
+        _profiles.Clear();_profiles.Add(new ApiProfile { Name="离线界面样例",Model="DeepSeek-Offline",BaseUrl="https://opencode.ai/inference/go/openai/v1",ApiKey="unused" });
+        _profiles.Add(new ApiProfile { Name="离线君主档案",Provider="gemini",Model="Gemini-Offline",BaseUrl="http://offline.invalid",ApiKey="unused" });
         foreach(var (box,draft) in _profilePickers)RefreshProfileOptions(box,draft);
         var select=_rows[0].Row.FindChild("NationClient",true,false) as OptionButton;
         int index=select!.GetItemIndex(2);select.Select(index);select.EmitSignal(OptionButton.SignalName.ItemSelected,(long)index);

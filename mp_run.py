@@ -16,11 +16,10 @@ from host import GameHost
 from ui import load_ui
 from engine.config import read_config, require_ready, PreparedConfig
 from clients.config import require_model_fields, model_issues
+from presentation.context_stats import MODEL_PROTOCOLS, model_role
 
 CONSOLE=None
 ANSI_ESCAPE=re.compile(r'\033\[[0-9;]*m')
-MODEL_PROTOCOLS={'openai':'OpenAI Chat Completions','responses':'OpenAI Responses',
-                 'anthropic':'Anthropic Messages','gemini':'Gemini API'}
 
 
 def report_faults(host,observer,ui,journal_path):
@@ -86,10 +85,7 @@ class Observer:
     def role_marker(self,actor,period=None):
         info=self.model_contexts.get(actor)
         if info is None or info['period']!=(self.host.clock() if period is None else period):return ''
-        role=info['role']
-        if role=='minister':return self.ui.text('console.role_minister')
-        if role in ('monarch','governing_monarch'):return self.ui.text('console.role_monarch')
-        return ''
+        return model_role(self.ui.text,info['role'])
     def actor_label(self,actor):
         name=self.host.roster[actor]['name']
         role=self.role_marker(actor)

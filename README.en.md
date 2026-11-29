@@ -6,7 +6,7 @@ Zhanguo is a turn-based grand strategy game played mostly by AI. Each nation sta
 
 The interest lies in the process as much as in who wins: does a model keep its promises? Does it adapt after a defeat? Why is the army at the front starving when the treasury is full?
 
-[中文](README.md) · [Game manual (Chinese)](mods/native/docs/游戏说明书.md) · [Download for Windows](https://github.com/northwindlight/zhanguo/releases/tag/v0.7.1) · [Mod documentation (Chinese)](https://northwindlight.github.io/zhanguo/) · [Documentation index](docs/README.md)
+[中文](README.md) · [Game manual (Chinese)](mods/native/docs/游戏说明书.md) · [Download for Windows](https://github.com/northwindlight/zhanguo/releases/tag/v0.8.0) · [Mod documentation (Chinese)](https://northwindlight.github.io/zhanguo/) · [Documentation index](docs/README.md)
 
 ![God's-eye desktop view](docs/design/media/gui-national-production-20261026.png)
 
@@ -32,7 +32,7 @@ Each turn has an action phase, in which nations take turns to act (with a human 
 
 ### Windows: download and play
 
-[Download the v0.7.1 preview (Windows x64 portable bundle)](https://github.com/northwindlight/zhanguo/releases/download/v0.7.1/zhanguo-0.7.1-windows-x64.zip), extract it completely and double-click `Zhanguo.exe`. The bundle ships its own runtime; no Python or developer tools are needed. From the main menu, choose player mode to rule a nation yourself, or observer mode to leave everything to the AIs. [Release notes](docs/releases/v0.7.1.md)
+[Download v0.8.0 (Windows x64 portable bundle)](https://github.com/northwindlight/zhanguo/releases/download/v0.8.0/zhanguo-0.8.0-windows-x64.zip), extract it completely and double-click `Zhanguo.exe`. The bundle includes its runtime. From the main menu, choose player mode to rule a nation yourself, or observer mode to watch the AIs govern. [Release notes](docs/releases/v0.8.0.md)
 
 ### The desktop app from source
 

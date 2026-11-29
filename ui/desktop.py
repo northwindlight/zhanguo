@@ -16,6 +16,7 @@ import uuid
 
 from scenarios.eight_nations import build_config, build
 from host import GameHost, write_json
+from presentation.context_stats import MODEL_PROTOCOLS, model_role
 
 PROTOCOL = 'zhanguo.desktop/1'
 
@@ -36,6 +37,7 @@ class Controller:
         self._capture=None
         self._probes=None
         self.contexts={}
+        self.model_contexts={};self.consultations={}
         self._error_actor=None
         self._streamed_actors=set()
         self._stream_buffer=None
@@ -69,9 +71,50 @@ class Controller:
         else:
             self.flush_stream();self.send('stream',**row)
 
-    def activity(self,actor,text):
+    def activity(self,actor,text,*,chip=None):
         """当前国家的实时活动（思考/写信/处理政务…），供地图徽标显示。"""
-        if self.human_api is None or actor==self.viewer:self.send('activity',actor=actor,text=text)
+        if self.human_api is not None and actor!=self.viewer:return
+        info=self.model_contexts.get(actor)
+        if info is None:self.send('activity',actor=actor,text=text)
+        else:
+            role=self.role_marker(actor)
+            identity=f"{role} {info['model'] or 'LLM'}".strip()
+            protocol=MODEL_PROTOCOLS.get(info['protocol'],info['protocol'])
+            self.send('activity',actor=actor,text=text,model_identity=f'{identity} · {protocol}',
+                      chip=' '.join(part for part in (role,text if chip is None else chip) if part))
+
+    def role_marker(self,actor):
+        info=self.model_contexts.get(actor)
+        return model_role(self.host.ui.text,info['role']) if info is not None else ''
+
+    def model_event(self,actor,event,fields):
+        if event=='context':
+            if fields['role']=='monarch':self.consultations[actor]=self.model_contexts.get(actor)
+            self.model_contexts[actor]=fields
+        elif event=='resume':
+            previous=self.consultations.pop(actor,None)
+            if previous is None:return
+            self.model_contexts[actor]=previous
+        elif event=='request':
+            info=self.model_contexts[actor]
+            key='console.model_deliberating' if info['role']=='monarch' else 'console.model_waiting'
+            self.activity(actor,self.host.ui.text(key,actor='',**fields).replace('⏳','',1).strip())
+            return
+        elif event=='text':
+            self.model_line(fields['text'])
+            return
+        elif event=='receipt':
+            names={key:row['name'] for key,row in self.host.roster.items()}
+            receipt=fields['receipt']
+            arguments=fields['arguments'] if isinstance(fields['arguments'],dict) else {}
+            rendered=self.host.ui.console.action(receipt['period'],actor,fields['action'],arguments,receipt,names)
+            self.activity(actor,rendered.partition('\n')[0][:135],chip='')
+            return
+        else:return
+        # Restore the minister display after a nested consultation.
+        context=self.model_contexts[actor]['text']
+        self.model_line(context)
+        self.activity(actor,'')
     # The engine forwards client emit lines through cycle(emit=...); localized
     # templates are probed once with sentinel markers so parsing survives
     # template changes in either locale. First two fields of each shape are
@@ -119,7 +162,7 @@ class Controller:
                     label={'request':f'正在思考（第{number}次调用）' if number else '正在思考',
                            'retry':f'模型API异常，自动重试中（第{number}次）' if number else '模型API异常，自动重试中',
                            'compacting':'正在整理长期记忆','monarch':f'君主议事（第{number}轮）' if number else '君主议事'}[kind]
-                    self.send('activity',actor=actor,text=label)
+                    self.activity(actor,label)
                 break
         except Exception:pass
 
@@ -327,19 +370,21 @@ class Controller:
         if self.waiting is not None:raise ValueError('等待本期演出确认后才能推进下一期')
         self.status('advancing')
         self._streamed_actors.clear()
+        self.contexts.clear();self.model_contexts.clear();self.consultations.clear()
         capture=None
         self._in_cycle=True;self._cycle_paused=False;self._stop_after_cycle=False
         try:
             if self.playback:
                 from mods.ui.desktop_activity import TimelineCapture
                 from mods.ui.desktop_human import PlayerCapture
-                try:capture=PlayerCapture(self) if self.human_api is not None else TimelineCapture(self.host,contexts=self.contexts,activity=self.activity)
+                try:capture=PlayerCapture(self) if self.human_api is not None else TimelineCapture(self.host,contexts=self.contexts,activity=self.activity,role_marker=self.role_marker)
                 except Exception as exc:self.send('notice',message=(f'演出初始化失败，使用完整快照：{exc}'
                     if self.human_api is None else '本国演出初始化失败，仅使用玩家快照'))
             self._capture=capture
+            model_observer=self.model_event if self.human_api is None else None
             with redirect_stdout(sys.stderr):
-                if capture:self.host.cycle(on_result=capture.capture,emit=self.model_line,on_stream=self.model_stream,on_batch=self.batch,on_human=self.human_turn)
-                else:self.host.cycle(emit=self.model_line,on_stream=self.model_stream,on_human=self.human_turn)
+                if capture:self.host.cycle(on_result=capture.capture,emit=self.model_line,on_stream=self.model_stream,on_batch=self.batch,on_human=self.human_turn,on_model=model_observer)
+                else:self.host.cycle(emit=self.model_line,on_stream=self.model_stream,on_human=self.human_turn,on_model=model_observer)
         except Exception as exc:
             from mods.ui.desktop_human import DiscardHumanCycle
             if isinstance(exc,DiscardHumanCycle):return

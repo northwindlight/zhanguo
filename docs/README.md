@@ -102,7 +102,7 @@
 
 ## 版本与发布
 
-- [v0.7.1 试玩版](releases/v0.7.1.md)、[v0.7.0 试玩版](releases/v0.7.0.md)、[v0.6.3 试玩版](releases/v0.6.3.md)：各版发布说明与下载入口。
+- [v0.8.0](releases/v0.8.0.md)、[v0.7.1](releases/v0.7.1.md)、[v0.7.0](releases/v0.7.0.md)、[v0.6.3](releases/v0.6.3.md)：各版发布说明与下载入口。
 - [更新记录](../CHANGELOG.md)、[Windows 便携包](指南/Windows便携包.md)：版本变更汇总与打包、下载说明。
 
 ## 研究与历史资料

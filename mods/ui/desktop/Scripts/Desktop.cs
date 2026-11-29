@@ -387,16 +387,17 @@ public partial class Desktop : Control
         if(type=="activity")
         {
             _activitySeen++;
-            string actor=S(row["actor"]),text=S(row["text"]);
+            string actor=S(row["actor"]),text=S(row["text"]),identity=S(row["model_identity"]);
+            string detail=identity.Length==0?text:text.Length==0?identity:$"{identity} · {text}";
             _liveActor=actor;RefreshSpeedDisplay();
             if(_ledgerActor!=actor)RefreshNationLedger(actor);
-            _map.ShowActivity(actor,text);
+            _map.ShowActivity(actor,row["chip"]?.ToString()??text);
             if(!HasTimeline)
             {
                 _bannerTitle.Text=$"{_map.NationName(actor)} · 第 {_period+1} 回合";
-                _bannerText.Text=text;
+                _bannerText.Text=detail;
             }
-            if(!HasTimeline)_status.Text=$"第 {_period+1} 回合 · {_map.NationName(actor)}{text}";
+            if(!HasTimeline)_status.Text=$"第 {_period+1} 回合 · {_map.NationName(actor)} · {detail}";
             return;
         }
         if(type=="notice")

@@ -54,6 +54,17 @@ public partial class Desktop
             var orchestrated=_menu.BuildConfig(out error,out string? orchestrationConfig);
             if(orchestrated?["nations"]?[0]?["monarch"]?["model"]?.ToString()!="DeepSeek-Offline"||orchestrationConfig==null
                 ||orchestrated["nations"]!.AsArray().Skip(1).Any(n=>n?["monarch"]!=null))throw new Exception("君主档案未按席位生成："+error);
+            var seat=orchestrated["nations"]![0]!;
+            if(seat["opencode_session"]==null||seat["monarch"]?["opencode_session"]==null||
+                seat["opencode_session"]!.ToString()==seat["monarch"]!["opencode_session"]!.ToString())throw new Exception("Go 的君臣会话必须分别生成");
+            var seatMonarch=StartupControl<OptionButton>("NationMonarch");
+            seatMonarch.Select(1);seatMonarch.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
+            var single=_menu.BuildConfig(out error,out _);
+            if(single==null||single["nations"]?[0]?["monarch"]!=null)throw new Exception("单模型席位仍被编排："+error);
+            seatMonarch.Select(3);seatMonarch.EmitSignal(OptionButton.SignalName.ItemSelected,3L);
+            var mixed=_menu.BuildConfig(out error,out orchestrationConfig);
+            if(mixed?["nations"]?[0]?["monarch"]?["provider"]?.ToString()!="gemini"||orchestrationConfig==null)
+                throw new Exception("按国选的原生 Gemini 君主未生效："+error);
             await DesktopSetup.Call(_runtime,new JsonObject { ["action"]="validate",["config"]=orchestrationConfig });
             _menu.ValidateVisibleLayout();await Screenshot(stem+"-orchestration.png");
             _menu.SelectFeature("model_orchestration",false);

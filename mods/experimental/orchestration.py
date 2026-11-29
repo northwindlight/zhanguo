@@ -126,7 +126,7 @@ class MonarchClient(LLMClient):
         self.publish = publish
         self.term = None
 
-    def decide(self, player, reason, *, emit, allow_control_request):
+    def decide(self, player, reason, *, emit, allow_control_request, on_stream=None):
         self.reason = reason
         self.allow_control_request = allow_control_request
         observation = player.observe()
@@ -140,7 +140,7 @@ class MonarchClient(LLMClient):
             report=getattr(player,'report_model',None)
             shown=report and report('batch',step=step,receipts=receipts)
             if not shown and emit:emit(self.ui.text('orchestration.progress',actor=player.actor,step=step+1,limit=MONARCH_STEPS))
-        self.play(player,max_steps=MONARCH_STEPS,on_call=progress,
+        self.play(player,max_steps=MONARCH_STEPS,on_call=progress,on_stream=on_stream,
                   on_result=lambda action,args,receipt:self._report_receipt(player,action,args,receipt))
         return self.published, self.proposal if self.published or self.had_valid_plan else None
 
@@ -312,6 +312,7 @@ class OrchestratedClient(LLMClient):
         monarch_state = LLMState.from_save(restored['monarch']) if restored is not None else None
         self.monarch = MonarchClient(monarch_cfg, monarch_state, ui, self.action_log, publish_plan, monarch_backend)
         self._emit = None
+        self._stream = None
         self._pending_control = None
         self._control_offer_seen = False
         self._handover = None
@@ -330,9 +331,11 @@ class OrchestratedClient(LLMClient):
             emit(self.ui.text('orchestration.control_returned',**self._handover.describe()))
         self._pending_control = None
         self._emit = emit
+        self._stream = kwargs.get('on_stream')
         try:return super().play(player, emit=emit, **kwargs)
         finally:
             self._emit = None
+            self._stream = None
             self._pending_control = None
             self._handover = None
 
@@ -425,7 +428,8 @@ class OrchestratedClient(LLMClient):
             # Planner chat is independent. The seat emits the policy via the
             # regular action receipt and keeps each role's replay private.
             allow_request = self._pending_control is None and not self.monarch_in_control(period+1)
-            receipt, proposal = self.monarch.decide(player,reason,emit=self._emit,allow_control_request=allow_request)
+            receipt, proposal = self.monarch.decide(player,reason,emit=self._emit,
+                                                    allow_control_request=allow_request,on_stream=self._stream)
         except (EndpointError,TimeoutError) as exc:
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__,**budget),
                                  code='monarch_endpoint',data=budget)
