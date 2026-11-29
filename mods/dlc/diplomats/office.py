@@ -320,6 +320,14 @@ class DiplomatOffice:
             'kind': 'letter', 'text': text_field(text),
         })
 
+    def grant_from_observer(self, ident, amount):
+        self._write()
+        person = self._person(ident)
+        message = {'period': self._period(), 'from': OBSERVER, 'sender': OBSERVER_SENDER,
+                   'kind': 'gift', 'text': '观战方赠金', 'amount': positive_gold(amount)}
+        self._receive_gift(person, message)
+        return {'diplomat': ident, 'amount': amount, 'gold': person['gold']}
+
     def _record_letter(self, person, correspondent, direction, text):
         peer = self.people.get(correspondent)
         identity = ({'diplomat': correspondent, 'name': peer['name']} if peer is not None
@@ -361,14 +369,17 @@ class DiplomatOffice:
         self.call(GOLD, 'consume', actor, cost)
         result = {'diplomat': ident, 'fee': fee, **deepcopy(message)}
         if action == 'gift':
-            person['gold'] += message['amount']
-            person['evidence']['income'].append({'period': message['period'], 'source': actor,
-                                                 'kind': 'gift', 'amount': message['amount']})
-            self._receive_mail(person, message)
+            self._receive_gift(person, message)
             result.update(self._credit_funding_request(actor, person, message['amount']))
         else:
             result['arrival'] = self._queue_letter(ident, message)
         return result
+
+    def _receive_gift(self, person, message):
+        person['gold'] += message['amount']
+        person['evidence']['income'].append({'period': message['period'], 'source': message['from'],
+                                             'kind': 'gift', 'amount': message['amount']})
+        self._receive_mail(person, message)
 
     @staticmethod
     def _credit_funding_request(actor, person, amount):
@@ -666,7 +677,7 @@ class DiplomatOffice:
                 raise ValueError('Invalid diplomat inbox')
             for message in inbox:
                 if (not isinstance(message, dict) or message.get('kind') not in ('gift', 'letter')
-                        or type(message.get('period')) is not int or not 0 <= message['period'] < self._period()
+                        or type(message.get('period')) is not int or not 0 <= message['period'] <= self._period()
                         or not isinstance(message.get('text'), str) or not isinstance(message.get('sender'), str)):
                     raise ValueError('Invalid diplomat mail')
                 keys = {'kind', 'period', 'from', 'sender', 'text'}
@@ -678,8 +689,10 @@ class DiplomatOffice:
                 sender = message['from']
                 if not isinstance(sender, str):
                     raise ValueError('Invalid diplomat mail sender')
+                if message['period'] == self._period() and (sender != OBSERVER or message['kind'] != 'gift'):
+                    raise ValueError('Invalid diplomat mail period')
                 if sender == OBSERVER:
-                    if message['kind'] != 'letter' or message['sender'] != OBSERVER_SENDER:
+                    if message['sender'] != OBSERVER_SENDER:
                         raise ValueError('Invalid observer diplomat mail')
                 elif sender in people:
                     if sender == ident or message['kind'] != 'letter':

@@ -215,6 +215,14 @@ class DiplomatSession(NativeSession):
             return self.diplomat_call('send_from_observer', actor, text)
         return super().send(actor, text)
 
+    def subsidize(self, actor, resources, cavalry=0):
+        actor = self.resolve_recipient(actor)
+        if actor in self.diplomat_clients:
+            if type(cavalry) is not int or cavalry or not isinstance(resources, dict) or set(resources) != {GOLD}:
+                raise ValueError('给纵横家的观战补助只能是金币')
+            return self.diplomat_call('grant_from_observer', actor, resources[GOLD])
+        return super().subsidize(actor, resources, cavalry)
+
     def _chief_marshal(self, actor):
         client = self.clients.get(actor)
         return bool(hasattr(client, 'monarch') and not client.monarch_in_control(self.clock()))

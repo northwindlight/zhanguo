@@ -1076,6 +1076,32 @@ class TestDiplomats(TestCase):
             GameHost.load(path, cfg).cycle()
             self.assertEqual(strategy_only, {'su': 1, 'zhang': 0})
 
+    def test_observer_grant_is_private_and_survives_a_save_at_the_same_boundary(self):
+        cfg = config()
+        host = GameHost.new(cfg)
+        gold = 'native:gold'
+        treasury = host.runtime.object_call(host.world, gold, 'balance', ZHOU)
+        with self.assertRaisesRegex(ValueError, '只能是金币'):
+            host.subsidize('苏秦', {'native:food': 100})
+
+        receipt = host.subsidize('苏秦', {gold: 100})
+        self.assertEqual(receipt, {'diplomat': SU, 'amount': 100, 'gold': 300})
+        self.assertEqual(host.runtime.object_call(host.world, gold, 'balance', ZHOU), treasury)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            restored = GameHost.load(path, cfg)
+        self.assertEqual(restored.clock(), host.clock())
+        self.assertEqual(restored.diplomat_call('read', ZHANG)['gold'], 200)
+        person = restored.diplomat_call('read', SU)
+        self.assertEqual(person['gold'], 300)
+        self.assertEqual(person['inbox'], [
+            {'from': 'observer', 'kind': 'gift', 'period': 0, 'sender': '神秘人',
+             'text': '观战方赠金', 'amount': 100},
+        ])
+        self.assertEqual(person['evidence']['income'][-1],
+                         {'period': 0, 'source': 'observer', 'kind': 'gift', 'amount': 100})
+
     def test_observer_update_letters_survive_restart_and_reach_each_diplomat(self):
         cfg = config()
 
