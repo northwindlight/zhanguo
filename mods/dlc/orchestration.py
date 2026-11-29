@@ -458,6 +458,8 @@ class OrchestratedClient(LLMClient):
             receipt, proposal = self.monarch.decide(player,reason,emit=self._emit,
                                                     allow_control_request=allow_request,on_stream=self._stream, private_meeting=private_meeting)
         except (EndpointError,TimeoutError) as exc:
+            diagnostic=getattr(player,'report_fault',None)
+            if diagnostic:diagnostic('君主议事',exc,stage=self.monarch.cfg['model'])
             message = self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__)
             return local_receipt(player,period,'ask_monarch',message+' '+self._budget_text(budget),
                                  code='monarch_endpoint',data=budget)

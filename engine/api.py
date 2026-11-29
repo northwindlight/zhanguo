@@ -60,6 +60,9 @@ class BoundPlayer:
         """Notify the current session's optional model observer."""
         return self.__session.report_model(self.actor,event,fields)
 
+    def report_fault(self, action, exc, *, stage=None):
+        self.__session.record_fault(action, exc, actor=self.actor, stage=stage)
+
     @api_entry
     def query(self, name, arguments=None):
         if name == 'player_state':

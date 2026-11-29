@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from clients.provider import EndpointError
 from engine.config import ConfigError, require_ready
 from engine.session import SaveFormatError
 from host import GameHost
@@ -591,6 +592,58 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.clients[ZHOU].requests, [0])
         self.assertNotIn('密议方案仅在本次留存', json.dumps(host.player(ZHOU).query('news'), ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['history'][-1]['action'], 'decline_invitation')
+
+    def test_interrupted_audience_logs_the_failing_speaker_and_exception(self):
+        secret = 'synthetic-provider-credential'
+        for ordered, expected in ((False, 'ValueError'), (True, 'EndpointError (HTTP 403)')):
+            with self.subTest(ordered=ordered), TemporaryDirectory() as directory:
+                cfg = {**config(ministers=True), 'planning_workers': 4 if ordered else 1}
+                cfg['diplomats'][0]['api_key'] = secret
+                calls = []
+
+                def minister(messages, tools):
+                    if tools == ['audience_reply']:
+                        return reply(call('respond', 'audience_reply', text='请核对原账。'))
+                    if not host.clients[ZHOU].requests:
+                        return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
+                    if not calls:
+                        return reply(call('accept', 'court', action='accept', diplomat=SU))
+                    self.assertNotIn(secret, str(messages))
+                    return reply(call('end', 'end_turn', summary='办完本期国事。'))
+
+                def su(messages, tools):
+                    self.assertEqual(tools, ['audience_reply'])
+                    calls.append(json.loads(messages[-1]['content'])['meeting']['round'])
+                    if calls == [1]:
+                        return reply(call('open', 'audience_reply', text='敢请议账。'))
+                    if ordered:
+                        raise EndpointError(f'上游拒绝请求 {secret}', status_code=403)
+                    return reply(call('invalid', 'audience_reply', text=''))
+
+                host = self.start(cfg, {'zhou': minister, 'su': su,
+                                        'zhang': lambda *_: reply(call('end', 'end_turn')),
+                                        'king': lambda *_: reply(call('policy', 'plan', **POLICY))})
+                visitor = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+                self.assertTrue(visitor.submit('request_audience', {'role':'minister','text':'请见首辅议账'})['ok'])
+                path = Path(directory) / 'journal.md'
+                console = Mock(panel_on=True, queue=Queue())
+                with patch('mp_run.CONSOLE', console):
+                    observer = Observer(host, path, ordered_turns=ordered)
+                    receipts = host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
+                                          on_call=observer.on_call, on_model=observer.model_event,
+                                          **({'on_actor_done': observer.end_ordered_actor} if ordered else {}))
+                    observer.report_faults()
+                self.assertEqual(calls, [1, 2])
+                record = next(row for row in host.diplomat_call('read', SU)['history'] if row['action']=='audience')
+                self.assertTrue(record['interrupted'])
+                self.assertEqual(len(record['turns']), 2)
+                self.assertTrue(any(r['actor']==ZHOU and r['action']=='end_turn' and r['ok'] for r in receipts))
+                log = path.read_text()
+                self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 1)
+                self.assertIn(expected, log)
+                self.assertIn('上游拒绝请求 [REDACTED]' if ordered else '正文须为 1–1200 字', log)
+                self.assertIn('Traceback (most recent call last)', log)
+                self.assertNotIn(secret, log)
 
     def test_spy_is_local_delayed_and_survives_departure(self):
         def court(*_):

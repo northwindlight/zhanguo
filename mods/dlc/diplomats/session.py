@@ -31,7 +31,7 @@ DIPLOMAT_REPLY = Tool('audience_reply', audience_reply, description='当面发�
 COURT_REPLY = Tool('audience_reply', court_reply, description='当面发言。text 最多 1200 字；可用 award 从国库批准支付整数金币。done 为真表示结束接见。')
 
 
-def reply(client, system, context, transcript, *, round_number, court, closing=False):
+def reply(client, system, context, transcript, *, round_number, court, closing=False, on_continuation_error=None):
     tool = COURT_REPLY if court else DIPLOMAT_REPLY
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -50,7 +50,7 @@ def reply(client, system, context, transcript, *, round_number, court, closing=F
     msg, stats = client._chat_turn(
         [{'role': 'system', 'content': system},
          {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
-        [tool.schema()])
+        [tool.schema()], on_continuation_error=on_continuation_error)
     client._usage(stats)
     calls = msg.get('tool_calls') or []
     if not calls:
@@ -339,16 +339,20 @@ class DiplomatSession(NativeSession):
             msg, stats = turn.client._chat_turn(
                 [{'role': 'system', 'content': '你是纵横家。请用 decide_invitation 表示是否接受本轮召见。'},
                  {'role': 'user', 'content': json.dumps(lines, ensure_ascii=False)}],
-                [INVITATION_REPLY.schema()])
+                [INVITATION_REPLY.schema()],
+                on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc,
+                    stage=f'{lines["host"]}{lines["role"]} · {turn.client.cfg["model"]}'))
             turn.client._usage(stats)
             calls = msg.get('tool_calls') or []
-            if len(calls) == 1 and calls[0].get('function', {}).get('name') == 'decide_invitation':
-                arguments = json.loads(calls[0]['function'].get('arguments') or '{}')
-                if isinstance(arguments, dict) and set(arguments) == {'accept'}:
-                    return arguments['accept'] is True
-        except (EndpointError, TimeoutError, ValueError, TypeError):
-            pass
-        return False
+            if len(calls) != 1 or calls[0].get('function', {}).get('name') != 'decide_invitation':
+                raise ValueError('召见答复必须调用 decide_invitation 一次')
+            arguments = json.loads(calls[0]['function'].get('arguments') or '{}')
+            if not isinstance(arguments, dict) or set(arguments) != {'accept'} or not isinstance(arguments['accept'], bool):
+                raise ValueError('召见答复的 accept 必须为布尔值')
+            return arguments['accept']
+        except (EndpointError, TimeoutError, ValueError, TypeError) as exc:
+            turn.report_fault('答复召见', exc, stage=f'{lines["host"]}{lines["role"]} · {turn.client.cfg["model"]}')
+            return False
 
     def _play_actor(self, actor, *, emit, **callbacks):
         started = monotonic()
@@ -388,7 +392,8 @@ class DiplomatSession(NativeSession):
 
         try:
             client.play(turn, **options)
-        except (EndpointError, TimeoutError):
+        except (EndpointError, TimeoutError) as exc:
+            turn.report_fault('纵横家活动', exc, stage=f'驻{self.roster[host]["name"]} · {client.cfg["model"]}')
             text = f'【纵横家】{client.cfg["name"]} 的模型请求失败，本期结束。'
             if watch:
                 report('text', text=text)
@@ -430,16 +435,30 @@ class DiplomatSession(NativeSession):
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         transcript = []
         interrupted = False
+
+        def diagnostic(exc, *, action):
+            self.record_fault(action, exc, actor=turn.host,
+                              stage=f'{personal["name"]}与{personal["host_name"]}{title} · '
+                                    f'第 {round_number}/{AUDIENCE_LIMIT} 轮 · {speaker} · {model}')
+
+        def continuation_error(exc):
+            diagnostic(exc, action='密谈续写')
+
         try:
             for round_number in range(1, AUDIENCE_LIMIT + 1):
+                speaker = f'{personal["name"]}（纵横家）'
+                model = turn.client.cfg['model']
                 report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, visitor_context, transcript,
-                                 round_number=round_number, court=False)
+                                 round_number=round_number, court=False, on_continuation_error=continuation_error)
                 transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
                 report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
+                speaker = f'{personal["host_name"]}{title}'
+                model = court.cfg['model']
                 report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
-                               round_number=round_number, court=True, closing=visiting['done'])
+                               round_number=round_number, court=True, closing=visiting['done'],
+                               on_continuation_error=continuation_error)
                 statement = {'speaker': role, 'text': answer['text']}
                 if answer['award']:
                     try:
@@ -453,8 +472,9 @@ class DiplomatSession(NativeSession):
                 report('spoken', speaking=role, round=round_number, text=answer['text'])
                 if visiting['done'] or answer['done']:
                     break
-        except (EndpointError, TimeoutError, ValueError, TypeError):
+        except (EndpointError, TimeoutError, ValueError, TypeError) as exc:
             interrupted = True
+            diagnostic(exc, action='密谈')
         finally:
             report('close')
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)

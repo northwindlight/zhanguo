@@ -93,8 +93,10 @@ class LLMClient:
     def _request_config(self):
         return {**self.cfg,'_ui_expand_message':self.presentation.expand_message}
 
-    def _chat_turn(self, messages, tools, **kwargs):
-        return self._provider().chat_turn(messages, tools, self._request_config(), **kwargs)
+    def _chat_turn(self, messages, tools, *, on_continuation_error=None, **kwargs):
+        config=self._request_config()
+        if on_continuation_error:config['_on_continuation_error']=on_continuation_error
+        return self._provider().chat_turn(messages, tools, config, **kwargs)
 
     def _system(self,player):
         text=self.ui.system()
@@ -234,6 +236,8 @@ class LLMClient:
             except Exception as exc:
                 # Legacy behavior: compression is optional. Keep the previous
                 # long-term memory and archive these turns using their summaries.
+                diagnostic=getattr(player,'report_fault',None)
+                if diagnostic:diagnostic('记忆压缩',exc,stage=self.cfg.get('model'))
                 if emit:emit(self.ui.text('llm.compact_failed',actor=player.actor,error=type(exc).__name__))
             else:
                 summary=compressed.strip();self.state.long_memory=summary;snapshot=True
@@ -268,6 +272,7 @@ class LLMClient:
         start=len(messages)-1;receipts=[];ended=False;completion=self._completion_action()
         limit=int(max_steps if max_steps is not None else self.cfg.get('max_steps',28))
         if limit<1:raise ValueError('max_steps must be positive')
+        diagnostic=getattr(player,'report_fault',None)
         note_step=getattr(player,'note_step',None)
         if callable(note_step):note_step(0,limit)
         for step in range(limit):
@@ -283,9 +288,13 @@ class LLMClient:
                 stream('reset' if kind=='reset' else 'delta',kind=kind,text=text)
             try:
                 msg,stats=self._chat_turn(messages,tools,
+                    on_continuation_error=(lambda exc:diagnostic('模型续写',exc,stage=f'{self.cfg.get("model")} · 第 {step+1} 次调用')) if diagnostic else None,
                     on_retry=(lambda attempt,error,wait,total:emit(self.ui.text('llm.retry',actor=player.actor,attempt=attempt,total=total,error=error,wait=wait))) if emit else None,
                     **({'on_delta':delta} if on_stream else {}))
-            except Exception:
+            except Exception as exc:
+                role=getattr(self.ui,'role','player')
+                exc.add_note(f'第 {obs["period"]} 回合 · {player.actor} · {role} · '
+                             f'{self.cfg.get("model", "LLM")} · 第 {step+1} 次调用')
                 stream('failed')
                 raise
             if ctx.is_archive_reasoning_placeholder(msg.get('reasoning_content')):

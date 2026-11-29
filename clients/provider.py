@@ -626,8 +626,8 @@ def _tailing_continue(stream_once, messages, tools, cfg, msg, stats, on_delta=No
     一样）。每次把已吐出的正文当 assistant 消息发回去、再跟一条"接着断点写"的
     user 消息，把新吐的字并回同一条 msg。
 
-    **续写失败一律吞掉**：宁可少半段正文，也不能因为一次补救把整局终止
-    （2026-09-20 那条"任何错误终止整局"针对的是主调用，不是这种补救）。
+    续写失败时保留已取得的正文。已绑定故障记录的客户端会收到续写异常，
+    该次补救结束后仍使用原有回复。
     续写请求里**不带 reasoning_content**：被截断的思考没有签名/加密内容，带着它去
     撞 400 不值得（开思考时 prefill 也是官方明令不许的）。
     """
@@ -643,7 +643,9 @@ def _tailing_continue(stream_once, messages, tools, cfg, msg, stats, on_delta=No
             more, st2 = stream_once(
                 list(messages) + [partial, {"role": "user", "content": _CONTINUE_NUDGE}],
                 tools, cfg, **({'on_delta': on_delta} if on_delta else {}))
-        except Exception:      # noqa: BLE001 —— 补救失败就当没续过
+        except Exception as exc:
+            report_error=cfg.get('_on_continuation_error')
+            if report_error:report_error(exc)
             break
         msg["content"] = (msg.get("content") or "") + (more.get("content") or "")
         if more.get("reasoning_content"):

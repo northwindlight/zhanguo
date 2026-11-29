@@ -163,6 +163,9 @@ class DiplomatTurn:
     def report_model(self, event, **fields):
         return self._report(event, **fields) if self._report else False
 
+    def report_fault(self, action, exc, *, stage=None):
+        self.session.record_fault(action, exc, actor=self.actor, stage=stage)
+
     def call(self, method, *args):
         return self.session.diplomat_call(method, *args)
 

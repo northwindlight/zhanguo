@@ -20,14 +20,14 @@ SELECTION = Tool('select_judges', select_judges, description='自行选出至少
 VOTE = Tool('submit_score', submit_score, description='给出 0 到 100 的整数评分和简短理由。')
 
 
-def _model_choice(client, tool, system, facts, validate):
+def _model_choice(client, tool, system, facts, validate, *, on_fault):
     error = ''
-    for _ in range(3):
+    for attempt in range(1, 4):
         try:
             response, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
                  {'role': 'user', 'content': json.dumps({**facts, 'previous_error': error}, ensure_ascii=False)}],
-                [tool.schema()])
+                [tool.schema()], on_continuation_error=lambda exc: on_fault(exc, attempt))
             client._usage(stats)
             calls = response.get('tool_calls') or []
             if len(calls) != 1 or calls[0].get('function', {}).get('name') != tool.name:
@@ -36,6 +36,7 @@ def _model_choice(client, tool, system, facts, validate):
             validate(args)
             return args
         except (EndpointError, TimeoutError, ValueError, TypeError) as exc:
+            on_fault(exc, attempt)
             error = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
     return None
 
@@ -105,7 +106,9 @@ def calculate(session, people):
                  **({'text': entry['text'][:400]} if 'text' in entry else {})}
                 for entry in person['history'][-12:]],
              'correspondence_with': list(dict.fromkeys(m['nation'] for m in person['evidence']['letters'] if 'nation' in m))},
-            lambda args: _selection(args, roster))
+            lambda args: _selection(args, roster),
+            on_fault=lambda exc, attempt: session.record_fault(
+                '终局评委选择', exc, actor=ident, stage=f'第 {attempt}/3 次'))
         session.diplomat_call('remember', ident, client.to_save())
         if selection is None:
             result['reason'] = '纵横家未提交有效评委名单'
@@ -118,7 +121,9 @@ def calculate(session, people):
                 vote = _model_choice(
                     getattr(judge, 'monarch', judge), VOTE,
                     '你是本局参赛国的君主。请按所见的纵横家实际贡献和可信度评分，每份评分独立。',
-                    {'court': roster[country]['name'], **facts}, _score)
+                    {'court': roster[country]['name'], **facts}, _score,
+                    on_fault=lambda exc, attempt: session.record_fault(
+                        '终局评分', exc, actor=country, stage=f'{person["name"]} · 第 {attempt}/3 次'))
             else:
                 vote = _rule_score(facts)
             if vote is not None:

@@ -9,12 +9,12 @@ import queue
 import re
 import sys
 import time
-import traceback
 
 from ui.terminal import Console
 from host import GameHost
 from ui import load_ui
 from engine.config import read_config, require_ready, PreparedConfig
+from engine.diagnostics import exception_info, format_fault
 from clients.config import require_model_fields, model_issues
 from presentation.context_stats import MODEL_PROTOCOLS, model_role
 
@@ -22,23 +22,14 @@ CONSOLE=None
 ANSI_ESCAPE=re.compile(r'\033\[[0-9;]*m')
 
 
-def report_faults(host,observer,ui,journal_path):
-    """模块内部错误只作废一个动作：在终端与日志里留痕，别让它们无声明地消失。"""
-    faults=getattr(host,'faults',None) or []
-    while len(faults)>report_faults.seen:
-        row=faults[report_faults.seen];report_faults.seen+=1
-        observer.notice(ui.text('console.module_fault',period=row['period'],action=row['action'],
-                                kind=row['type'],error=row['message']))
-        to_journal(journal_path,ui.text('console.failure_detail',period=row['period'],
-                                        kind=row['type'],error=row['message'],detail=row['detail']))
-
-
-report_faults.seen=0
-
-
 def to_journal(path,text):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('a',encoding='utf-8') as stream:stream.write(ANSI_ESCAPE.sub('',text)+'\n')
+
+
+def write_fault(path,text):
+    try:to_journal(path,text)
+    except OSError as exc:print(f'{text}\n写入日志失败：{type(exc).__name__}: {exc}',file=sys.stderr)
 
 
 def echo_line(text):
@@ -71,6 +62,7 @@ class Observer:
         records=host.records()
         self.event=max([0,*[row['id'] for row in records['events']]]) if resume else 0
         self.action_events_seen=set()
+        self.faults_seen=0
         # Dispatch IDs are allocated before delivery; a delayed spy can arrive
         # after a newer letter. A maximum ID would silently skip that report.
         self.messages_seen={row['id'] for row in records['messages']} if resume else set()
@@ -87,6 +79,18 @@ class Observer:
     def names(self):
         return {**{a:r['name'] for a,r in self.host.roster.items()},
                 **{a:c.cfg['name'] for a,c in getattr(self.host,'diplomat_clients',{}).items()}}
+    def report_faults(self):
+        faults=getattr(self.host,'faults',())
+        pending=faults[self.faults_seen:]
+        if pending:
+            names=self.names()
+            for row in pending:
+                write_fault(self.path,format_fault(self.ui,row,names))
+                self.faults_seen+=1
+                if row.get('stage')=='模块动作':
+                    self.notice(self.ui.text('console.module_fault',period=row['period'],action=row['action'],
+                                             kind=row['type'],error=row['message']))
+
     def role_marker(self,actor,period=None):
         info=self.model_contexts.get(actor)
         if info is None or info['period']!=(self.host.clock() if period is None else period):return ''
@@ -136,6 +140,7 @@ class Observer:
         stage=fields['stage']
         panel=not self.ordered_turns and CONSOLE is not None and CONSOLE.panel_on
         if stage=='close':
+            self.report_faults()
             if panel:
                 CONSOLE.clear_panel()
                 context=self.model_contexts.get(actor)
@@ -191,6 +196,7 @@ class Observer:
             self.diplomat_hosts[actor]=host
             self.actor_start(actor)
         elif event=='finish':
+            self.report_faults()
             self.flush(actor)
             self.actor_finish(actor,fields['seconds'])
             self.diplomat_hosts.pop(actor)
@@ -310,6 +316,7 @@ class Observer:
             echo_line(preview(full,action=action) if callable(preview) else full)
 
     def on_call(self,actor,step,receipts):
+        self.report_faults()
         self.actor_start(actor)
         self.line(self.ui.text('console.call',actor=self.actor_label(actor),count=step+1));self.flush(actor)
         self.action_events(actor if self.ordered_turns else None)
@@ -322,6 +329,7 @@ class Observer:
                 if not self.host.player(actor).action_state().get('can_act'):self.actor_finish(actor)
             except Exception:pass
     def end_ordered_actor(self,actor,seconds):
+        self.report_faults()
         self.flush(actor)
         self.action_events(actor)
         self.actor_finish(actor,seconds)
@@ -586,6 +594,8 @@ def run(argv=None):
     if args.save is not None:overrides['save']=args.save
     if args.turns is not None:overrides['max_turns']=args.turns
     ui=None
+    raw_config={}
+    journal_path=None
     try:
         raw_config = read_config(args.config)
         has_diplomats = isinstance(raw_config.get('dlc'), list) and 'diplomats' in raw_config['dlc']
@@ -597,11 +607,11 @@ def run(argv=None):
         cfg=prepared.data
         if args.check_config:
             return report_config(cfg,prepared.runtime)
-        # 模型接入的必填项在这里就查清楚：开局前报，别等第一次请求时抛 KeyError。
-        require_model_fields(cfg,clients=prepared.runtime.distribution.get('ClientFactories',{}))
         save_path=Path(cfg.get('save','mp_save.json'))
         journal_path=Path(cfg.get('journal','mp_journal.md'))
         ui=load_ui(cfg,runtime=prepared.runtime)
+        # 模型接入的必填项在这里就查清楚：开局前报，别等第一次请求时抛 KeyError。
+        require_model_fields(cfg,clients=prepared.runtime.distribution.get('ClientFactories',{}))
         # A finished save can still be inspected without an unused reviewer.
         # Check new games before construction; resumed games before any action.
         creating=args.new or not save_path.exists()
@@ -609,15 +619,23 @@ def run(argv=None):
         host,new=make_world(prepared,args.new,save_path)
         if not creating and not host.finished() and host.clock()<cfg.get('max_turns',200):require_ready(prepared)
     except (ValueError,OSError) as exc:
-        message=ui.text('console.start_failed',error=exc) if ui else f'配置 / 启动失败：{exc}'
-        print(message,file=sys.stderr);return 2
+        row=exception_info(exc,raw_config)
+        message=ui.text('console.start_failed',error=row['message']) if ui else f'配置 / 启动失败：{row["message"]}'
+        print(message,file=sys.stderr)
+        if journal_path is None:print(row['detail'],file=sys.stderr)
+        else:write_fault(journal_path,f'{message}\n{row["detail"]}')
+        return 2
     ui=host.ui
     ordered_turns=(getattr(host,'planning_workers',0)>1
                    and prepared.runtime.distribution['Id'] in ('native','experimental')
                    and not any(client.kind=='human' for client in host.clients.values()))
     try:observer=Observer(host,journal_path,resume=not new,ordered_turns=ordered_turns)
     except (ValueError,OSError) as exc:
-        print(ui.text('console.start_failed',error=exc),file=sys.stderr);return 2
+        row=exception_info(exc,cfg)
+        message=ui.text('console.start_failed',error=row['message'])
+        print(message,file=sys.stderr)
+        write_fault(journal_path,f'{message}\n{row["detail"]}')
+        return 2
     if sys.stdin.isatty():
         from _thread import interrupt_main
         CONSOLE=Console(prompt=ui.text('console.prompt'),on_interrupt=interrupt_main,is_multiline_start=_multiline).start()
@@ -640,6 +658,7 @@ def run(argv=None):
         finalize = getattr(host, 'finalize_diplomats', None)
         if finalize and finalize(emit=observer.model_output):
             host.save(save_path)
+        observer.report_faults()
         while host.clock()<stop:
             finished=getattr(host,'finished',None)
             if callable(finished) and finished():break
@@ -658,7 +677,7 @@ def run(argv=None):
             # A completed cycle is durable before any observer formatting runs.
             # Display failures must not roll back already settled world state.
             host.save(save_path)
-            report_faults(host,observer,ui,journal_path)
+            observer.report_faults()
             for actor in list(observer.pending):observer.flush(actor)
             observer.events(period=host.clock()-1);ending=observer.snapshot() if callable(getattr(host,'observer_snapshot',None)) else None
             if isinstance(ending,dict) and ending.get('map'):
@@ -673,15 +692,19 @@ def run(argv=None):
             observer.line(ui.text('console.victory',event=json.dumps(host.victory_event,ensure_ascii=False)))
         observer.line(ui.text('console.finish',period=host.clock(),path=save_path))
         return 0
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
         if CONSOLE is not None:CONSOLE.close();CONSOLE=None
+        observer.report_faults()
+        row={**exception_info(exc,cfg),'period':host.clock(),'action':'手动中断'}
+        write_fault(journal_path,format_fault(ui,row,{}))
         observer.line(ui.text('console.interrupt'));return 130
     except Exception as exc:
-        # 停机是最后手段：留下回合号、完整 traceback 和续局办法，别只留一行被擦掉的字。
-        to_journal(journal_path,ui.text('console.failure_detail',kind=type(exc).__name__,error=exc,
-                                        period=host.clock(),detail=traceback.format_exc()))
-        observer.line(ui.text('console.failure',kind=type(exc).__name__,error=exc,
-                                period=host.clock(),path=save_path))
+        observer.report_faults()
+        row=exception_info(exc,cfg)
+        write_fault(journal_path,ui.text('console.failure_detail',kind=row['type'],error=row['message'],
+                                         period=host.clock(),detail=row['detail']))
+        observer.line(ui.text('console.failure',kind=row['type'],error=row['message'],
+                              period=host.clock(),path=save_path))
         if CONSOLE is None:return 1
         # 失败后不退出：留在控制台，面板与命令照旧可用（board / thoughts / quit），
         # 否则 tmux 里只剩一行字，日志和现场全被带走。

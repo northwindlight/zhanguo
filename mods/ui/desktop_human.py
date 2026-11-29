@@ -39,7 +39,8 @@ class PlayerCapture:
 
     def capture(self,actor,action,arguments,receipt):
         try:self._capture(actor,action,arguments,receipt)
-        except Exception:
+        except Exception as exc:
+            self.control.host.record_fault('真人演出采集',exc,actor=actor,stage=action)
             self.warning='本国演出采集失败，退回玩家快照';self.beats=[]
 
     def _capture(self,actor,action,arguments,receipt):

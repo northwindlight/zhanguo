@@ -15,6 +15,7 @@ import tempfile
 import threading
 from time import monotonic
 import uuid
+from .diagnostics import exception_info
 from .player import wire
 from .api import BoundPlayer, api_entry
 from .runtime import ModError
@@ -79,7 +80,7 @@ class Session:
         self.audit=[];self._audit_next=1;self._audit_stream=uuid.uuid4().hex
         self._audit_history=[];self._domain_history={};self.mail_read={}
         self.generations={};self.contexts={};self.services={}
-        # 模块内部异常（internal_fault）：本局运行期的故障日志，不进存档。
+        # 运行期的故障记录由宿主写入日志，不进入存档或模型回执。
         self.faults=[]
         self._callbacks=None;self._emit=None;self._model_observer=None
         for item in self.entries():
@@ -304,10 +305,15 @@ class Session:
 
 
     def _dirty(self):self._boundary=False
-    def _fault(self,action,exc,detail):
-        with self.lock:self.faults.append({'period':self.clock(),'action':action,'type':type(exc).__name__,
-                            'message':str(exc),'detail':detail})
-    def raw_player(self,actor):return self.runtime.player(self.world,actor,lock=self.lock,on_write=self._dirty,on_fault=self._fault,memory_query=lambda query,limit:self.search_memory(actor,query,limit))
+    def record_fault(self,action,exc,detail=None,*,actor=None,stage=None):
+        row=exception_info(exc,self.cfg,detail)
+        with self.lock:
+            self.faults.append({**row,'period':self.clock(),'action':action,'actor':actor,'stage':stage})
+
+    def raw_player(self,actor):
+        return self.runtime.player(self.world,actor,lock=self.lock,on_write=self._dirty,
+                                   on_fault=lambda action,exc,detail:self.record_fault(action,exc,detail,actor=actor,stage='模块动作'),
+                                   memory_query=lambda query,limit:self.search_memory(actor,query,limit))
     def search_memory(self,actor,query,limit=3):
         search=getattr(self.clients.get(actor),'search_memory',None)
         if callable(search):return search(query,limit)

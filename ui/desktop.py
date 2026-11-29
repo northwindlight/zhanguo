@@ -16,6 +16,7 @@ import uuid
 
 from scenarios.eight_nations import build_config, build
 from host import GameHost, write_json
+from engine.diagnostics import exception_info, format_fault
 from presentation.context_stats import MODEL_PROTOCOLS, model_role
 
 PROTOCOL = 'zhanguo.desktop/1'
@@ -39,6 +40,7 @@ class Controller:
         self.contexts={}
         self.model_contexts={};self.consultations={}
         self._error_actor=None
+        self._faults_seen=0
         self._streamed_actors=set()
         self._stream_buffer=None
         self._stream_sent=0
@@ -51,6 +53,17 @@ class Controller:
         if humans:
             from mods.native.human import HumanAPI
             self.human_api=HumanAPI(host);self.viewer=humans[0]
+
+    def log_faults(self):
+        faults=getattr(self.host,'faults',())
+        for row in faults[self._faults_seen:]:
+            print(format_fault(self.host.ui,row,{}),file=sys.stderr,flush=True)
+            self._faults_seen+=1
+
+    def log_exception(self,action,exc,*,actor=None):
+        row={**exception_info(exc,self.host.cfg),'period':self.host.clock(),'action':action,'actor':actor}
+        print(format_fault(self.host.ui,row,{}),file=sys.stderr,flush=True)
+        return row['message']
 
     def flush_stream(self):
         if self._stream_buffer:
@@ -362,14 +375,17 @@ class Controller:
             self.send('notice',message=capture.warning)
             self._capture=None
             try:self.snapshot()
-            except Exception as exc:self.send('notice',message=(f'当前画面暂不可用，回合结束后同步：{exc}'
-                if self.human_api is None else '本国画面暂不可用，回合结束后重试玩家快照'))
+            except Exception as exc:
+                message=self.log_exception('桌面快照',exc,actor=actor)
+                self.send('notice',message=(f'当前画面暂不可用，回合结束后同步：{message}'
+                    if self.human_api is None else '本国画面暂不可用，回合结束后重试玩家快照'))
             return
         beats=capture.drain()
         if not beats:return
         try:frame=self.frame()
         except Exception as exc:
-            capture.warning=(f'本批画面采集失败，回合结束后同步：{exc}' if self.human_api is None
+            message=self.log_exception('桌面演出画面',exc,actor=actor)
+            capture.warning=(f'本批画面采集失败，回合结束后同步：{message}' if self.human_api is None
                              else '本国画面采集失败，回合结束后重试玩家快照')
             self.send('notice',message=capture.warning);self._capture=None;return
         self.status('presenting')
@@ -379,7 +395,8 @@ class Controller:
             except Exception as exc:
                 from mods.ui.desktop_human import DiscardHumanCycle
                 if isinstance(exc,DiscardHumanCycle):raise
-                self.send('error',message=str(exc) if self.human_api is None else '演出处理异常，已暂停',
+                message=self.log_exception('桌面演出请求',exc,actor=actor)
+                self.send('error',message=message if self.human_api is None else '演出处理异常，已暂停',
                           actor=actor if self.human_api is None else None)
         if not self._stop_after_cycle:self.status('human-waiting' if self._human_player is not None and self._human_player.action_state()['can_act'] else 'advancing')
 
@@ -395,8 +412,10 @@ class Controller:
                 from mods.ui.desktop_activity import TimelineCapture
                 from mods.ui.desktop_human import PlayerCapture
                 try:capture=PlayerCapture(self) if self.human_api is not None else TimelineCapture(self.host,contexts=self.contexts,activity=self.activity,role_marker=self.role_marker)
-                except Exception as exc:self.send('notice',message=(f'演出初始化失败，使用完整快照：{exc}'
-                    if self.human_api is None else '本国演出初始化失败，仅使用玩家快照'))
+                except Exception as exc:
+                    message=self.log_exception('桌面演出初始化',exc)
+                    self.send('notice',message=(f'演出初始化失败，使用完整快照：{message}'
+                        if self.human_api is None else '本国演出初始化失败，仅使用玩家快照'))
             self._capture=capture
             model_observer=self.model_event if self.human_api is None else None
             with redirect_stdout(sys.stderr):
@@ -409,13 +428,16 @@ class Controller:
             self.running = False; self.failed = True
             self._error_actor=getattr(capture,'actor',None) if capture else None
             raise
-        finally:self._in_cycle=False
+        finally:
+            self._in_cycle=False
+            self.log_faults()
         self.flush_stream()
         self.persist()
         if self._stop_after_cycle:
             self.stopping=True;self.status('stopped');return
         if capture:
             beats=capture.finish()
+            self.log_faults()
             if capture.warning:self.send('notice',message=capture.warning)
             if beats:
                 self._capture=capture
@@ -431,6 +453,7 @@ class Controller:
         if finalize:
             with redirect_stdout(sys.stderr):
                 finalize(emit=self.model_line)
+        self.log_faults()
         self.persist();self.snapshot();self.status('paused')
         deadline = time.monotonic()
         while not self.stopping:
@@ -440,13 +463,15 @@ class Controller:
             except Empty:
                 try:self.advance()
                 except Exception as exc:
-                    self.send('error', message=str(exc) if self.human_api is None else '本回合处理失败，保留最近完整存档',
+                    message=self.log_exception('回合推进',exc,actor=self._error_actor)
+                    self.send('error', message=message if self.human_api is None else '本回合处理失败，保留最近完整存档',
                               actor=self._error_actor if self.human_api is None else None)
                     self._error_actor=None
                 deadline = time.monotonic()+self.delay
             except Exception as exc:
                 self.running = False
-                self.send('error', message=str(exc) if self.human_api is None else '当前请求处理失败，已暂停',
+                message=self.log_exception('桌面请求',exc,actor=self._error_actor)
+                self.send('error', message=message if self.human_api is None else '当前请求处理失败，已暂停',
                           actor=self._error_actor if self.human_api is None else None)
                 self._error_actor=None
 

@@ -172,7 +172,10 @@ class TimelineCapture:
             except Exception:pass
         if self.warning:return
         try:self._capture(actor,action,arguments,receipt)
-        except Exception as exc:self.warning=f'演出采集退回完整快照：{exc}';self.beats.clear()
+        except Exception as exc:
+            self.host.record_fault('观战演出采集',exc,actor=actor,stage=action)
+            self.warning='演出采集失败，退回完整快照'
+            self.beats.clear()
 
     def _capture(self,actor,action,arguments,receipt):
         spec=self.host.runtime.tools.get(action) or self.host.runtime.actions.get(action)
@@ -320,4 +323,6 @@ class TimelineCapture:
                      after=final,source=f'period/{self.host.clock()}',duration=1.4)
             return self.beats
         except Exception as exc:
-            self.warning=f'演出结算退回完整快照：{exc}';return []
+            self.host.record_fault('观战演出结算',exc,actor=self.actor)
+            self.warning='演出结算失败，退回完整快照'
+            return []

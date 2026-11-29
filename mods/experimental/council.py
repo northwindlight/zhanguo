@@ -559,6 +559,7 @@ class CouncilService:
         try:return self._council_exchange(player,dialogue,budget=budget,phase_end=phase_end,finalize=finalize)
         except Exception as exc:
             self._review_log('error',{'type':type(exc).__name__},budget)
+            exc.add_note(f'{player.actor} · 议会审核阶段 {budget["_log_phase"]} · 第 {budget["_log_round"]} 次调用')
             raise
         finally:self._log_dialogue(dialogue,budget)
 
@@ -611,7 +612,10 @@ class CouncilService:
                                       count=budget['rounds']+1,total=COUNCIL_MAX_ROUNDS))
             payload_tools=self.ui.actions(tools)
             self._fit_request(dialogue,payload_tools,budget)
-            msg,stats=self._reviewer().chat_turn(deepcopy(dialogue),payload_tools,self._review_config(),on_retry=lambda attempt,error,wait,total:self._notify(self.ui.text('llm.retry',actor=self.cfg.get('name',player.actor)+'议长',attempt=attempt,error=error,wait=wait,total=total)))
+            request_config=self._review_config()
+            request_config['_on_continuation_error']=lambda exc:player.report_fault(
+                '议会审核续写',exc,stage=f'阶段 {budget["_log_phase"]} · 第 {number} 次调用')
+            msg,stats=self._reviewer().chat_turn(deepcopy(dialogue),payload_tools,request_config,on_retry=lambda attempt,error,wait,total:self._notify(self.ui.text('llm.retry',actor=self.cfg.get('name',player.actor)+'议长',attempt=attempt,error=error,wait=wait,total=total)))
             budget['rounds']+=1
             self._review_log('response',{'message':msg,'usage':stats},budget)
             for key,value in stats.items():
@@ -739,6 +743,7 @@ class CouncilService:
             try:summary=self._briefing(player,[])
             except Exception as exc:
                 summary='交接摘要生成失败，以下为可核验的最近国策与行动索引：'+encode(self.council['last_plan'])[:4000]
+                player.report_fault('议会交接摘要',exc)
                 self.council['archive'].append({'kind':'briefing.fallback','period':player.observe()['period'],'error':type(exc).__name__})
                 self._notify('议会交接摘要失败，已保留原始证据并使用国策简报继续。')
             replacement=self._government('replace')

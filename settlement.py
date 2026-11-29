@@ -5,8 +5,10 @@ capital formation, not consumption; it is reported separately and never ranked.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
+from engine.diagnostics import exception_info
 from engine.runtime import Runtime
 from engine.session import SAVE_FORMAT, SaveFormatError
 from engine.player import wire
@@ -155,7 +157,10 @@ def run_chat(data,rows,cfg,rounds,log=print,remarks=None,backend_factory=None,
                 if not isinstance(text,str) or not text.strip():raise ValueError('空发言')
                 histories[actor].append({'role':'assistant','content':text})
                 line=f'【第{round_number}轮·{row["name"]}】{text}'
-            except Exception as exc:line=f'【第{round_number}轮·{row["name"]}】发言失败（{type(exc).__name__}），本轮缺席。'
+            except Exception as exc:
+                error=exception_info(exc,cfg)
+                line=f'【第{round_number}轮·{row["name"]}】发言失败（{error["type"]}），本轮缺席。'
+                print(f'{line} {error["message"]}\n{error["detail"]}',file=sys.stderr,flush=True)
             transcript.append(line);seen[actor]=len(transcript);log(line)
     return transcript
 
