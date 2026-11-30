@@ -40,6 +40,7 @@
   "diplomat.result.invite.interrupted": "{name} accepted the summons, but the meeting with the {role} was interrupted. This used up their activity for the turn.",
   "diplomat.result.invite.unavailable": "The {role} summoned {name}, but the meeting did not start.",
   "diplomat.result.accept.pending": "{name} was granted an audience with the {role}. The meeting has yet to start.",
+  "diplomat.result.request_audience": "Your request for an audience with the {role} has been submitted and awaits a court decision. The earliest it can be handled is next turn (turn {period}). Leaving this country cancels your request.",
   "diplomat.result.accept.completed": "{name} was granted an audience with the {role}, and they finished meeting. This used up their activity for the turn.",
   "diplomat.result.accept.interrupted": "{name} was granted an audience with the {role}, but the meeting was interrupted. This used up their activity for the turn.",
   "diplomat.result.accept.unavailable": "{name} was granted an audience with the {role}, but the meeting did not start.",

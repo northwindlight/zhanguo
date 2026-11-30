@@ -60,6 +60,13 @@ def court_receipt(args, receipt, actor, ctx):
     return result
 
 
+def request_audience_receipt(args, receipt, actor, ctx):
+    if not receipt['ok']:
+        return None
+    role = ctx.label('content', receipt['data']['role'])
+    return ctx.text('diplomat.result.request_audience', role=role, period=receipt['period'] + 1)
+
+
 def strategy_panel(data, args, actor, ctx, *, in_audience=False):
     if not isinstance(data, dict) or 'review_due' not in data:
         return None
@@ -179,6 +186,6 @@ def dialogue_text(text, transcript, visitor, host):
     return '\n'.join(lines)
 
 
-RECEIPTS = {'court': court_receipt,
+RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt,
             'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
 PANELS = {'state': state_panel, 'strategy': strategy_panel}

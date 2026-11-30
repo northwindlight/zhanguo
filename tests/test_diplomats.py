@@ -570,14 +570,26 @@ class TestDiplomats(TestCase):
             if 'end_audience' in tools:
                 invocations.append('su-audience')
                 return speech(text='可整治荒废市政。', done=True)
+            for message in messages:
+                if message.get('tool_call_id') == 'audience':
+                    self.assertIn('请见君主的请求，正在等待朝廷答复', message['content'])
+                    self.assertIn('最早在下回合（第 1 回合）处理', message['content'])
+                    self.assertNotIn('accepted', message['content'])
+                    return reply(call('end', 'end_turn'))
             invocations.append('su-normal')
-            return reply(call('audience', 'request_audience', role='monarch', text='欲献治国之策'),
-                         call('end', 'end_turn'))
+            return reply(call('audience', 'request_audience', role='monarch', text='欲献治国之策'))
         def zhang(messages, tools):
             invocations.append('zhang')
             return reply(call('travel', 'travel', target=QIN))
         host = self.start(cfg, {'zhou': court, 'su': su, 'zhang': zhang})
-        host.cycle()
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', None):
+            observer = Observer(host, Path(directory) / 'journal.md')
+            with patch('mp_run.echo_line'):
+                host.cycle(watch_diplomats=True, on_model=observer.model_event)
+            text = observer.path.read_text()
+            self.assertIn('请见君主的请求，正在等待朝廷答复', text)
+            self.assertIn('最早在下回合（第 1 回合）处理', text)
+            self.assertNotIn('accepted：否', text)
         self.assertCountEqual(invocations, ['su-normal', 'zhang'])
         self.assertEqual(host.diplomat_call('read', ZHANG)['host'], QIN)
         self.assertEqual(host.diplomat_call('read', SU)['audience']['accepted'], False)
