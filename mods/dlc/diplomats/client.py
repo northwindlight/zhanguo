@@ -6,7 +6,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .office import OBSERVER, letter_fee
+from .office import OBSERVER, REPORT_FEE, letter_fee
 from .presentation import personal_panel
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
@@ -42,6 +42,10 @@ def donate(turn, actor, amount: int, text: str = ''):
     return turn.call('donate', actor, amount, text)
 
 
+def buy_report(player, actor, target: str, turn: int | None = None):
+    return player.call('buy_report', actor, target, turn)
+
+
 def travel(turn, actor, target: str, mode: str = 'paid'):
     result = turn.call('travel', actor, target, mode)
     turn.ended = True
@@ -57,7 +61,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
@@ -66,6 +70,8 @@ TOOLS = {tool.name: tool for tool in (
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
     Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。text 简述议题，改革方案在密谈中当面提出。会谈在朝廷批准时的国事回合内进行，并占用该期个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
+    Tool('buy_report', buy_report,
+         description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
     Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中不行动。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
@@ -257,8 +263,12 @@ class DiplomatTurn:
             if set(args) != {'text'}:
                 raise ValueError('letter_quote 需要 arguments.text')
             return {'fee': letter_fee(args['text']), 'gold': self._office('read')['gold']}
+        if panel == 'reports':
+            if args.keys() - {'target', 'turn'}:
+                raise ValueError('reports 只接受 arguments.target 和 arguments.turn')
+            return self._office('purchased_reports', args.get('target'), args.get('turn'))
         if panel == 'panels':
-            panels = ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote']
+            panels = ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
             return panels + ['library', 'book'] if self.library_enabled else panels
         if self.library_enabled and panel == 'library':
             return self.session.library.list_books(**args)

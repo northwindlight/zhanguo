@@ -16,6 +16,7 @@ ROLES = ('monarch', 'minister')
 AUDIENCE_LIMIT = 8
 TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
+REPORT_FEE = 5
 LETTER_BASE_FEE = 5
 LETTER_CHARS_PER_GOLD = 10
 SPY_FEE = 100
@@ -431,6 +432,46 @@ class DiplomatOffice:
             raise ValueError(f'个人资金不足，需 {amount} 金，现有 {person["gold"]} 金')
         person['gold'] -= amount
 
+    def buy_report(self, ident, target, turn=None):
+        self._write()
+        person = self._person(ident)
+        if person['journey'] is not None:
+            raise ValueError('徒步途中无法购买报表')
+        target = resolve_reference(target, self._country_names(), kind='国家', query='query(panel=contacts)')
+        reports = self.call('native:economy', 'reports', target)
+        if turn is not None:
+            if type(turn) is not int or turn < 0:
+                raise ValueError('turn 须为报表结束回合的非负整数')
+            reports = tuple(report for report in reports if report.end == turn)
+        if not reports:
+            raise ValueError('该国没有符合条件的已发布经济报表，可省略 turn 查询是否有最新一期')
+        report = reports[-1]
+        purchased = person.get('reports', [])
+        if any(row['target'] == target and row['turn'] == report.end for row in purchased):
+            raise ValueError(f'你已购买该国第 {report.end} 回合结束的报表，请用 query(panel=reports) 重读')
+        period = self._period()
+        data = wire(report)
+        self._spend(person, REPORT_FEE)
+        person['reports'] = [*purchased, {'target': target, 'turn': report.end, 'period': period}]
+        self._history(person, 'buy_report', target=target, turn=report.end, fee=REPORT_FEE)
+        return {'fee': REPORT_FEE, 'gold': person['gold'], 'period': period, 'report': data}
+
+    def purchased_reports(self, ident, target=None, turn=None):
+        purchased = self._person(ident).get('reports', [])
+        if target is None and turn is None:
+            return deepcopy(purchased)
+        if target is None or turn is not None and (type(turn) is not int or turn < 0):
+            raise ValueError('重读报表需提供 arguments.target，可另填结束回合 arguments.turn')
+        names = {row['target']: self.call('native:nation-inspection', 'get', row['target']).name
+                 for row in purchased}
+        target = resolve_reference(target, names, kind='已购报表的国家', query='query(panel=reports)')
+        matches = [row['turn'] for row in purchased
+                   if row['target'] == target and (turn is None or row['turn'] == turn)]
+        if not matches:
+            raise ValueError('你没有购买该国这一期经济报表')
+        return wire(next(report for report in self.call('native:economy', 'reports', target)
+                         if report.end == max(matches)))
+
     def routes(self, host):
         centers = town_centers(self.call('native:buildings', 'snapshot'))
         if host not in centers:
@@ -645,8 +686,10 @@ class DiplomatOffice:
             if not isinstance(ident, str) or not ident.startswith('diplomat:') or not isinstance(row, dict):
                 raise ValueError('Invalid diplomat identity')
             fields = {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}
-            if set(row) != (fields if legacy else fields | {'evidence', 'notices'}):
+            required = fields if legacy else fields | {'evidence', 'notices'}
+            if not required <= row.keys() <= required | {'reports'}:
                 raise ValueError('Invalid diplomat record')
+            self._validate_reports(row.get('reports', []))
             journey = row['journey']
             if journey is None:
                 self.call('native:nation-inspection', 'get', row['host'])
@@ -756,6 +799,21 @@ class DiplomatOffice:
         self.pending_letters = pending_letters
         self.investigations, self.ranking = investigations, ranking
         self.library_enabled = data.get('library_enabled', False)
+
+    def _validate_reports(self, entries):
+        if not isinstance(entries, list):
+            raise ValueError('Invalid diplomat report purchases')
+        seen = set()
+        for row in entries:
+            if (not isinstance(row, dict) or set(row) != {'target', 'turn', 'period'}
+                    or not isinstance(row['target'], str) or type(row['turn']) is not int
+                    or type(row['period']) is not int or not 0 <= row['turn'] < row['period'] <= self._period()):
+                raise ValueError('Invalid diplomat report purchase')
+            key = row['target'], row['turn']
+            if key in seen or not any(report.end == row['turn']
+                                      for report in self.call('native:economy', 'reports', row['target'])):
+                raise ValueError('Invalid or duplicate diplomat report purchase')
+            seen.add(key)
 
     def _validate_pending_letters(self, entries, people, roles):
         if not isinstance(entries, list):

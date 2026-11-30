@@ -199,7 +199,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.diplomat_call('read', SU)['host'], ZHOU)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertEqual(set(TOOLS),
-                         {'query', 'write_letter', 'request_funds', 'request_audience', 'donate', 'travel', 'end_turn'})
+                         {'query', 'write_letter', 'request_funds', 'request_audience', 'donate', 'buy_report', 'travel', 'end_turn'})
         stock = host.world.resources.balance(ZHOU, 'native:gold')
         self.assertTrue(turn.submit('donate', {'amount': 6})['ok'])
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), stock + 6)
@@ -1114,6 +1114,62 @@ class TestDiplomats(TestCase):
             old_host.save(path)
             GameHost.load(path, cfg).cycle()
             self.assertEqual(strategy_only, {'su': 1, 'zhang': 0})
+
+    def test_diplomats_buy_and_reread_published_reports_from_their_own_wallet(self):
+        cfg = config()
+        cfg['diplomats'][0]['start_gold'] = 5
+        cfg['diplomats'][1]['start_gold'] = 4
+        host = self.start(cfg, {
+            'zhou': lambda *_: reply(call('plan', 'plan', text='发展经济'), call('end', 'end_turn')),
+            'su': lambda *_: reply(call('end', 'end_turn')),
+            'zhang': lambda *_: reply(call('end', 'end_turn')),
+        })
+
+        def turn(actor):
+            return DiplomatTurn(host.session, host.diplomat_clients[actor], actor, ZHOU)
+
+        result = turn(SU).submit('buy_report', {'target': QIN})
+        self.assertFalse(result['ok'])
+        self.assertIn('没有符合条件', result['message'])
+        self.assertEqual(turn(SU).observe()['facts']['gold'], 5)
+
+        for _ in range(10):
+            host.cycle()
+
+        su, zhang = turn(SU), turn(ZHANG)
+        [published] = host.runtime.object_call(host.world, 'native:economy', 'reports', QIN)
+        self.assertFalse(su.submit('buy_report', {'target': QIN, 'turn': published.end + 1})['ok'])
+        self.assertFalse(su.submit('buy_report', {'target': ZHANG})['ok'])
+        self.assertTrue(all(t.query('reports') == [] for t in (su, zhang)))
+        self.assertEqual(su.observe()['facts']['gold'], 5)
+        self.assertIn('资金不足', zhang.submit('buy_report', {'target': QIN})['message'])
+        treasury = host.world.resources.balance(ZHOU, 'native:gold')
+        result = su.submit('buy_report', {'target': '秦', 'turn': published.end})
+        self.assertTrue(result['ok'], result)
+        purchase = result['data']
+        self.assertEqual((purchase['fee'], purchase['gold']), (5, 0))
+        self.assertIn('GDP', host.diplomat_clients[SU].ui.receipt(result, {'target': QIN}))
+        rendered = host.presentation.console.action(host.clock(), SU, 'buy_report', {'target': QIN},
+                                                    result, {SU: '苏秦', QIN: '秦'})
+        self.assertIn('已购买秦', rendered)
+        self.assertEqual((purchase['report']['owner'], purchase['report']['end']), (QIN, published.end))
+        self.assertIn('已购买', su.submit('buy_report', {'target': QIN})['message'])
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury)
+        self.assertEqual(zhang.query('reports'), [])
+        self.assertFalse(zhang.submit('query', {'panel': 'reports', 'arguments': {'target': QIN}})['ok'])
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            su = turn(SU)
+            self.assertEqual(su.query('reports'), [{'target': QIN, 'turn': published.end, 'period': host.clock()}])
+            self.assertEqual(su.query('reports', {'target': QIN}), purchase['report'])
+            self.assertEqual(su.query('reports', {'target': '秦', 'turn': published.end}), purchase['report'])
+            self.assertEqual(su.observe()['facts']['gold'], 0)
+            self.assertEqual(turn(ZHANG).observe()['facts']['gold'], 4)
+            self.assertTrue(su.submit('end_turn', {})['ok'])
+            self.assertFalse(su.submit('buy_report', {'target': CHU})['ok'])
 
     def test_observer_grant_is_private_and_survives_a_save_at_the_same_boundary(self):
         cfg = config()
