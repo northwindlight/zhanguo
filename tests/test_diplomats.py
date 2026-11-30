@@ -1735,7 +1735,22 @@ class TestDiplomats(TestCase):
             if event == 'diplomat' and payload['event'] == 'receipt':
                 display.append((actor, payload['fields']['receipt']))
 
-        host.cycle(watch_diplomats=True, on_model=observer)
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', None), patch('mp_run.echo_line') as screen:
+            terminal = Observer(host, Path(directory) / 'journal.md')
+            def show(actor, event, payload):
+                observer(actor, event, payload)
+                terminal.model_event(actor, event, payload)
+
+            host.cycle(watch_diplomats=True, on_model=show)
+            revisions = [entry.args[0] for entry in screen.call_args_list
+                         if '◇ 修订纵横战略书' in entry.args[0]]
+        self.assertEqual(len(revisions), 2)
+        for revision in revisions:
+            for key, answer in plans.items():
+                if key != 'mode':
+                    self.assertIn(answer, revision)
+            self.assertIn('当前选择：继续周游列国看清形势', revision)
+            self.assertNotIn('完整内容见日志', revision)
         self.assertEqual([actor for actor, _ in display], [SU]*3+[ZHANG]*3)
         self.assertEqual([row['ok'] for _,row in display], [False,True,True]*2)
         self.assertEqual(host.diplomat_call('strategy_status', SU)['next_review'], 5)

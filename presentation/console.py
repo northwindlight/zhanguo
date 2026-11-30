@@ -61,13 +61,13 @@ class ConsoleUI(ReceiptPresentation):
         if isinstance(value,int):return str(value)   # 4000000 别写成 4e+06
         if isinstance(value,float):return f'{value:g}'
         return str(self.name(self.label('content',value),names or {}))
-    KEEP_ACTIONS=('plan','end_turn','explain_plan')
-    """终端整段照打的回执：国策、回合小结与议会解释——都是模型自己写的正文，
+    KEEP_ACTIONS=('plan','revise_strategy','end_turn','explain_plan')
+    """国策、纵横战略书、回合小结和议会解释都是模型自己写的正文，
     剪掉尾巴就没法整段读完；其余回执（规则、面板、战绩流水）在屏幕上早截断，
     日志里一直是全的。"""
 
     def preview(self,text,*,action=None,chars=600,lines=10):
-        """终端显示按行数/字数封顶，**但国策与规则不封顶**；其余回执更早截断。
+        """终端按字数和行数显示预览，KEEP_ACTIONS 中的正文完整展示。
 
         只在屏幕上截；`action()` 与日志保留完整正文和原始数据。
         """
