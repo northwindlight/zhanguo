@@ -574,6 +574,7 @@ class TestDiplomats(TestCase):
                 if message.get('tool_call_id') == 'audience':
                     self.assertIn('请见君主的请求，正在等待朝廷答复', message['content'])
                     self.assertIn('最早在下回合（第 1 回合）处理', message['content'])
+                    self.assertIn('请留在本国耐心等候，离境会让这份申请失效', message['content'])
                     self.assertNotIn('accepted', message['content'])
                     return reply(call('end', 'end_turn'))
             invocations.append('su-normal')
