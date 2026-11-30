@@ -127,9 +127,10 @@ class DiplomatClient(LLMClient):
 
     def _system(self, player):
         text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。密谈时向君主或首辅当面提出国策和改革建议。'
-                '可用 query(panel=manual) 查本局规则。')
+                '进言和写信先给明确主张，讲列国关系、形势转折和能促成的结果，只提会改变判断的关键事实。'
+                '游说以赢下战事、促成联盟或扭转一国经济为目标。可用 query(panel=manual) 查本局规则。')
         if self.library_enabled:
-            return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》和《谋略篇》。'
+            return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》《谋略篇》和《说客篇》。'
                            '用 query(panel=book) 按书号读正文。也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
                            '引用馆藏时注明出处，局势与行动以本局事实和回执为准。')
         return text + '可用 query(panel=guide) 重读私人指南。'

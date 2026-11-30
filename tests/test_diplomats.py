@@ -305,6 +305,8 @@ class TestDiplomats(TestCase):
             trace.append('su-audience')
             self.assertEqual(tools, ['audience_reply'])
             self.assertEqual(len(messages), 4)
+            self.assertIn('能不能打、都城要不要留兵、是否举债', messages[0]['content'])
+            self.assertIn('诸邻合纵之前', messages[0]['content'])
             board, personal = (row['content'] for row in messages[1:3])
             self.assertIn(POLICY['direction'], board)
             self.assertIn(f'周国库现有{initial_treasury - (3 if su_calls > 1 else 0)}金', board)
@@ -691,6 +693,7 @@ class TestDiplomats(TestCase):
 
         def su(messages, tools):
             if tools == ['audience_reply']:
+                self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
                 return reply(call('answer', 'audience_reply', text='愿同首辅核对账册'))
             return reply(call('end', 'end_turn'))
 
@@ -1712,8 +1715,8 @@ class TestDiplomats(TestCase):
                                             'arguments': {'limit': 1, 'cursor': page_one['next_cursor']}})['data']
             self.assertEqual(page_two['books'][0]['title'], '列国笔记')
             starter_books = turn.submit('query', {'panel': 'library',
-                  'arguments': {'limit': 2, 'cursor': page_two['next_cursor']}})['data']
-            self.assertEqual({row['title'] for row in starter_books['books']}, {'纵横家指南', '谋略篇'})
+                  'arguments': {'limit': 3, 'cursor': page_two['next_cursor']}})['data']
+            self.assertEqual({row['title'] for row in starter_books['books']}, {'纵横家指南', '谋略篇', '说客篇'})
             self.assertIsNone(starter_books['next_cursor'])
 
     def test_initial_books_refresh_their_text_and_preserve_existing_collection(self):
@@ -1729,18 +1732,19 @@ class TestDiplomats(TestCase):
                 db.execute(_INSERT_BOOK, ('book:old-user-book', '旧馆书稿', '见闻', '公孙衍', 'past', 2, '原有正文'))
                 db.execute(_INSERT_BOOK, ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略',
                                           '北风', '初始馆藏', 0, '馆藏里的旧版谋略篇'))
-                db.execute('PRAGMA user_version = 3')
+                db.execute('PRAGMA user_version = 4')
             turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             result = turn.submit('query', {'panel': 'library'})
             self.assertTrue(result['ok'], result)
             catalogue = {row['title']: row for row in result['data']['books']}
-            self.assertEqual(set(catalogue), {'纵横家指南', '谋略篇', '旧馆书稿'})
+            self.assertEqual(set(catalogue), {'纵横家指南', '谋略篇', '说客篇', '旧馆书稿'})
             self.assertEqual(catalogue['旧馆书稿']['author'], '公孙衍')
             self.assertEqual(catalogue['谋略篇']['id'], 'book:zhanguo-diplomat-strategy')
             own_book = turn.submit('query', {'panel': 'book', 'arguments': {'id': 'book:old-user-book'}})
             self.assertEqual(own_book['data']['text'], '原有正文')
 
-            for title, expected in (('纵横家指南', GUIDE_ORIGINAL), ('谋略篇', STRATEGY)):
+            persuasion = (Path(__file__).resolve().parents[1] / 'mods/dlc/diplomats/persuasion.md').read_text(encoding='utf-8')
+            for title, expected in (('纵横家指南', GUIDE_ORIGINAL), ('谋略篇', STRATEGY), ('说客篇', persuasion)):
                 record = catalogue[title]
                 self.assertEqual((record['author_role'], record['author'], record['game'], record['period']),
                                  ('游戏作者', '北风', '初始馆藏', None))
