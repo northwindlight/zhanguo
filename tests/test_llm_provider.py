@@ -218,6 +218,20 @@ class TestStreamAggregation(unittest.TestCase):
         self.assertEqual(msg["tool_calls"][0]["function"]["name"], "query")
         self.assertEqual(json.loads(msg["tool_calls"][0]["function"]["arguments"]), {"t": "res"})
 
+    def test_finish_reason_survives_the_usage_only_chunk(self):
+        for reason in ("length", "stop", "tool_calls", None):
+            with self.subTest(reason=reason):
+                chunks = [
+                    {"choices": [{"delta": {"reasoning_content": "先想一想"}}]},
+                    {"choices": [{"delta": {}, "finish_reason": reason}]},
+                    {"choices": [], "usage": {"completion_tokens": 10, "prompt_tokens": 20}},
+                ]
+                with _Transport(_chat_sse(*chunks)):
+                    backend = llm_provider.make_backend(_cfg())
+                    msg, stats = backend.chat_turn([], [], _cfg())
+                self.assertEqual(msg["reasoning_content"], "先想一想")
+                self.assertEqual(stats.get("stop_reason"), reason)
+
     def test_request_shape_and_url(self):
         """URL 与 SDK 时代逐字一致（base 不擅自补 /v1）；thinking 一律发；流式带 stream_options。"""
         tools = [{"type": "function", "function": {"name": "query", "parameters": {}}}]

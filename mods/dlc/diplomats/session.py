@@ -5,7 +5,7 @@ from time import monotonic, sleep
 
 from clients import memory
 from clients.model_view import ModelView
-from clients.provider import EndpointError
+from clients.provider import EndpointError, retry_tag
 from engine.api import BoundPlayer, api_entry
 from engine.player import API_VERSION, wire
 from engine.runtime import Tool, ToolArgumentError
@@ -21,7 +21,7 @@ from .presentation import dialogue_text, personal_panel
 
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
 AUDIENCE_RETRIES = 5
-AUDIENCE_TEXT_LIMIT = 3000
+AUDIENCE_TEXT_LIMIT = 6000
 
 
 class InvalidAudienceReply(ValueError):
@@ -61,6 +61,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
     tools = [tool.schema()]
     for attempt in range(AUDIENCE_RETRIES + 1):
+        msg = None
         try:
             msg, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
@@ -72,10 +73,27 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 raise InvalidAudienceReply('模型输出达到长度上限，发言没有完成')
             return _parse_reply(msg, tool)
         except Exception as exc:
+            if msg is None:
+                exc.add_note('未取得完整模型响应，正文、推理和工具调用未知')
+            else:
+                content = msg.get('content')
+                reasoning = msg.get('reasoning_content')
+                calls = msg.get('tool_calls')
+                exc.add_note(
+                    f"模型响应：结束原因={stats.get('stop_reason') or '未报告'}，"
+                    f"正文字符数={len(content) if isinstance(content, str) else 0}，"
+                    f"推理字符数={len(reasoning) if isinstance(reasoning, str) else 0}，"
+                    f"工具调用数={len(calls) if isinstance(calls, list) else 0}"
+                )
             if attempt == AUDIENCE_RETRIES:
                 raise
             report_retry(exc, attempt + 1)
-            reason = str(exc) if isinstance(exc, InvalidAudienceReply) else '上次发言未完成'
+            if isinstance(exc, InvalidAudienceReply):
+                reason = str(exc)
+            elif isinstance(exc, TimeoutError):
+                reason = '模型接口响应超时'
+            else:
+                reason = f'模型请求失败（{retry_tag(exc)}）'
             request['retry'] = (f'{reason}。请在同一轮调用一次 audience_reply，'
                                 f'给出 1–{AUDIENCE_TEXT_LIMIT} 字的正文。')
             if isinstance(exc, (EndpointError, OSError)):

@@ -780,9 +780,12 @@ class TestDiplomats(TestCase):
                 cfg = {**config(ministers=True), 'planning_workers': 4 if ordered else 1}
                 cfg['diplomats'][0]['api_key'] = secret
                 calls = []
+                retry_reasons = []
+                court_requests = []
 
                 def minister(messages, tools):
                     if tools == ['audience_reply']:
+                        court_requests.append(json.loads(messages[-1]['content']))
                         return reply(call('respond', 'audience_reply', text='请核对原账。'))
                     if not host.clients[ZHOU].requests:
                         return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
@@ -793,7 +796,10 @@ class TestDiplomats(TestCase):
 
                 def su(messages, tools):
                     self.assertEqual(tools, ['audience_reply'])
-                    calls.append(json.loads(messages[-1]['content'])['meeting']['round'])
+                    request = json.loads(messages[-1]['content'])
+                    calls.append(request['meeting']['round'])
+                    if 'retry' in request:
+                        retry_reasons.append(request['retry'])
                     if calls == [1]:
                         return reply(call('open', 'audience_reply', text='敢请议账。'))
                     if ordered:
@@ -807,13 +813,36 @@ class TestDiplomats(TestCase):
                 self.assertTrue(visitor.submit('request_audience', {'role':'minister','text':'请见首辅议账'})['ok'])
                 path = Path(directory) / 'journal.md'
                 console = Mock(panel_on=True, queue=Queue())
-                with patch('mp_run.CONSOLE', console), patch('mods.dlc.diplomats.session.sleep'):
+                client = host.diplomat_clients[SU]
+                original_chat_turn = client._chat_turn
+
+                def chat_turn(*args, **kwargs):
+                    msg, stats = original_chat_turn(*args, **kwargs)
+                    if not ordered and calls == [1, 2]:
+                        return {**msg, 'content': '半句正文', 'reasoning_content': '仅供诊断的私密推理'}, {
+                            **stats, 'stop_reason': 'length',
+                        }
+                    if not ordered and calls == [1, 2, 2]:
+                        return {'content': '', 'reasoning_content': ''}, {**stats, 'stop_reason': 'stop'}
+                    return msg, stats
+
+                with (patch('mp_run.CONSOLE', console), patch('mods.dlc.diplomats.session.sleep'),
+                      patch.object(client, '_chat_turn', side_effect=chat_turn)):
                     observer = Observer(host, path, ordered_turns=ordered)
                     receipts = host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
                                           on_call=observer.on_call, on_model=observer.model_event,
                                           **({'on_actor_done': observer.end_ordered_actor} if ordered else {}))
                     observer.report_faults()
                 self.assertEqual(calls, [1] + [2] * 6)
+                self.assertEqual(len(court_requests), 1)
+                self.assertNotIn('retry', court_requests[0])
+                self.assertEqual(len(retry_reasons), 5)
+                if ordered:
+                    self.assertTrue(all('HTTP 403 EndpointError' in reason for reason in retry_reasons))
+                    self.assertNotIn(secret, str(retry_reasons))
+                else:
+                    self.assertIn('模型输出达到长度上限', retry_reasons[0])
+                    self.assertIn('模型未返回发言正文', retry_reasons[1])
                 record = next(row for row in host.diplomat_call('read', SU)['history'] if row['action']=='audience')
                 self.assertTrue(record['interrupted'])
                 self.assertEqual(len(record['turns']), 2)
@@ -828,6 +857,15 @@ class TestDiplomats(TestCase):
                 self.assertIn('上游拒绝请求 [REDACTED]' if ordered else '模型未返回发言正文', log)
                 self.assertIn('Traceback (most recent call last)', log)
                 self.assertNotIn(secret, log)
+                if ordered:
+                    self.assertEqual(log.count('未取得完整模型响应，正文、推理和工具调用未知'), 6)
+                else:
+                    self.assertIn('模型输出达到长度上限，发言没有完成', log)
+                    self.assertIn('结束原因=length，正文字符数=4，推理字符数=9，工具调用数=1', log)
+                    self.assertIn('结束原因=stop，正文字符数=0，推理字符数=0，工具调用数=0', log)
+                    self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=1'), 4)
+                    self.assertNotIn('仅供诊断的私密推理', log)
+                    self.assertNotIn('半句正文', log)
 
     def test_spy_is_local_delayed_and_survives_departure(self):
         def court(*_):
@@ -1151,10 +1189,10 @@ class TestDiplomats(TestCase):
                     return {'content': None}
                 if len(court_replies) == 2:
                     self.assertIn('模型未返回发言正文', request['retry'])
-                    return reply(call('too-long', 'audience_reply', text='言' * 3001, award=99))
-                self.assertIn('发言有 3001 字，超过 3000 字上限', request['retry'])
+                    return reply(call('too-long', 'audience_reply', text='言' * 6001, award=99))
+                self.assertIn('发言有 6001 字，超过 6000 字上限', request['retry'])
                 self.assertEqual(len(request['public_transcript']), 1)
-                return reply(call('answer', 'audience_reply', text='言' * 3000, award=7))
+                return reply(call('answer', 'audience_reply', text='言' * 6000, award=7))
             if host.clock() == 0 and not host.clients[ZHOU].requests:
                 return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
             if host.clock() == 1 and not court_replies:
@@ -1190,6 +1228,9 @@ class TestDiplomats(TestCase):
             path = Path(directory) / 'session.json'
             host.save(path)
             resumed = GameHost.load(path, cfg)
+            history = resumed.diplomat_call('read', SU)['history']
+            saved_meeting = next(row for row in history if row['action'] == 'audience')
+            self.assertEqual(saved_meeting['turns'][-1]['text'], '言' * 6000)
             turn = DiplomatTurn(resumed.session, resumed.diplomat_clients[SU], SU, ZHOU)
             self.assertEqual(turn.query('state')['unread_count'], 1)
             self.assertIn(letter, [row['text'] for row in turn.submit('query', {'panel': 'inbox'})['data']])

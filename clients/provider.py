@@ -762,7 +762,11 @@ class OpenAICompat:
                     choices = payload.get("choices") or []
                     if not choices:
                         continue
-                    d = (choices[0] or {}).get("delta") or {}
+                    choice = choices[0] or {}
+                    finish_reason = choice.get("finish_reason")
+                    if isinstance(finish_reason, str) and finish_reason:
+                        stream_stats["stop_reason"] = finish_reason
+                    d = choice.get("delta") or {}
                     rd = d.get("reasoning_content")
                     if rd:
                         r_s += rd
