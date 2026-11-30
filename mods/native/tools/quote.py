@@ -175,7 +175,7 @@ def _quote(data, args, actor, ctx):
             state = '可寄' if data['can_send'] else '国库金币不足'
             return (f'【信件预览】→{data["name"]}（{data["target"]}）｜{data["length"]} 字｜'
                     f'费用 {ctx.money(data["fee"])}｜国库 {ctx.money(data["cash"])}｜{state}｜'
-                    f'第 {data["arrival"]} 回合送达｜请用 {data["send_with"]}')
+                    f'第 {data["arrival"]} 回合国事结束后送达｜请用 {data["send_with"]}')
         return (f'【信件预览】→{ctx.name(data.get("target"), ctx._names)}｜{data.get("length")} 字｜'
                 f'费用 {data.get("fee")}｜现金 {data.get("cash")}｜'
                 f'{"可发" if data.get("can_send") else "现金不足"}')

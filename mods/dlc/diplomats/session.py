@@ -420,7 +420,7 @@ class DiplomatSession(NativeSession):
             if watching:
                 self.report_model(host, 'audience', {
                     'stage': stage, 'period': turn.period, 'visitor': visitor,
-                    'court': court, 'limit': AUDIENCE_LIMIT,
+                    'court': court, 'limit': AUDIENCE_LIMIT, 'academic_title': data['academic_title'],
                     'speaker': visitor if speaking == 'diplomat' else court, **fields,
                 })
 
@@ -547,46 +547,40 @@ class DiplomatSession(NativeSession):
                 messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': content})
         return None
 
-    def _play_actor(self, actor, *, emit, **callbacks):
-        started = monotonic()
-        receipts = super()._play_actor(actor, emit=emit, **callbacks)
-        court_seconds = monotonic() - started
-        if actor not in self.actors():
-            return receipts
-        state = self.player(actor).action_state()
-        if not state['active'] or state['can_act']:
-            return receipts
+    def before_settlement(self):
+        self.diplomat_call('deliver_court_letters')
         private = any(client.kind == 'human' for client in self.clients.values())
-        for ident in self.diplomat_call('visitors', actor):
-            if self.diplomat_call('begin', ident, actor):
-                self._diplomat_slot(ident, actor, emit=None if private else emit,
-                                    watch=self._watch_diplomats and not private, court_seconds=court_seconds)
-        return receipts
+        for ident, host in self.diplomat_call('activities'):
+            if self.diplomat_call('begin', ident, host):
+                self._diplomat_slot(ident, host, emit=None if private else self._emit,
+                                    watch=self._watch_diplomats and not private)
+        super().before_settlement()
 
-    def _diplomat_slot(self, ident, host, *, emit, watch, court_seconds):
+    def _diplomat_slot(self, ident, host, *, emit, watch):
         client = self.diplomat_clients[ident]
         started = monotonic()
+        location = self.roster[host]['name'] if host is not None else '徒步途中'
 
         def report(event, **fields):
-            return self.report_model(host, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
+            return self.report_model(ident, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
 
         turn = DiplomatTurn(self, client, ident, host, report=report if watch else None)
         options = {}
         if watch:
-            report('start', host=host, court_seconds=court_seconds)
+            report('start', host=host)
             options = {
                 'on_result': lambda action, arguments, receipt: report(
                     'receipt', action=action, arguments=arguments, receipt=receipt),
                 'on_call': lambda step, receipts: report('batch', step=step, receipts=receipts),
             }
         elif emit:
-            emit(f'【纵横家】{client.cfg["name"]} · {self.roster[host]["name"]} · 活动 · {client.cfg["model"]}')
+            emit(f'【纵横家】{client.cfg["name"]} · {location} · 活动 · {client.cfg["model"]}')
             options['on_result'] = lambda _, __, receipt: self._diplomat_receipt(emit, client, receipt)
 
         try:
             client.play(turn, **options)
         except (EndpointError, TimeoutError) as exc:
-            turn.report_fault('纵横家活动', exc, stage=f'驻{self.roster[host]["name"]} · {client.cfg["model"]}')
+            turn.report_fault('纵横家活动', exc, stage=f'{location} · {client.cfg["model"]}')
             text = f'【纵横家】{client.cfg["name"]} 的模型请求失败，本期结束。'
             if watch:
                 report('text', text=text)
@@ -619,7 +613,7 @@ class DiplomatSession(NativeSession):
         facts = observation['facts']
         # Share this session's current national brief, keeping correspondence
         # and purchased intelligence in the court's own tools.
-        for key in ('intel', 'dispatches', 'news'):
+        for key in ('intel', 'dispatches', 'news', 'diplomat_status'):
             facts.pop(key, None)
         if isinstance(facts.get('bank'), dict):
             facts['bank'].pop('purchases', None)
@@ -654,9 +648,11 @@ class DiplomatSession(NativeSession):
         player = self.player(turn.host)
         host_name = self.roster[turn.host]['name']
         visitor = turn.client.cfg['name']
-        context = {'period': turn.period, 'host': host_name, 'diplomat': visitor, 'reason': meeting['text']}
+        academic = self.diplomat_call('academic_status', turn.actor)['title']
+        context = {'period': turn.period, 'host': host_name, 'diplomat': visitor,
+                   'academic_title': academic, 'reason': meeting['text']}
         view = self._host_view(turn.host)
-        visitor_system = (f'你是纵横家，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
+        visitor_system = (f'你是纵横家{visitor}，学术头衔为「{academic}」，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
                           '开口先给明确主张，再讲它如何改变国势和列国站队。只提足以左右判断的依据。'
                           '直指对方在国策上的误判，可引经据典、用夸张的比喻说明利害。争取一项能兑现的决定。')
@@ -664,12 +660,14 @@ class DiplomatSession(NativeSession):
             visitor_system += ('见君主要谈霸业与列国攻守。若议战事，直接断能不能打、都城要不要留兵、是否举债，'
                                '再讲为什么、何时出手。把建设顺序与部队部署交给首辅。'
                                '战不得，追查弱势的病根，明说常备军要裁要留和如何结盟变法。'
-                               '强国有先手，指出诸邻合纵之前该主动做什么、再等会丢什么。')
+                               '强国有先手，指出诸邻合纵之前该主动做什么、再等会丢什么。'
+                               '每回合都有机会成本。碰到朝廷重做低效决策，直接说它每拖一轮失掉什么、该改哪条国策。')
         else:
             visitor_system += ('见首辅时，讲清建议的战略目的、代价、实施条件与关键期限，'
                                '对方追问时再展开执行细节。')
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
-                        '现在接见一名纵横家，核对本国国策与证据。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
+                        f'现在接见纵横家{visitor}，学术头衔为「{academic}」。核对本国国策与证据。'
+                        '你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         transcript = []
         interrupted = False

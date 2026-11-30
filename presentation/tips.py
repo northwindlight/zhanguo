@@ -113,8 +113,8 @@ def tips_for(language='zh-CN'):
     return TIPS_EN if str(language or '').split('-')[0].lower()=='en' else TIPS
 
 
-def random_tip(key=None, language='zh-CN'):
-    tips=tips_for(language)
+def random_tip(key=None, language='zh-CN', *, tips=None):
+    if tips is None:tips=tips_for(language)
     if key is None:return random.choice(tips)
     # Briefings are persisted in model memory. The same turn and facts must
     # replay the same cosmetic tip after loading, without consuming game RNG.

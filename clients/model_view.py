@@ -275,8 +275,12 @@ class ModelView:
         rows,major=self.event_lines(self.facts,events)
         head=self.text('brief.head',period=observation['period'],
                        status=self.text('query.acting' if observation['can_act'] else 'query.ended'))
+        visitors = self.facts.get('diplomat_status', {}).get('visitors', ())
+        guest_names = '、'.join(f'{row["name"]}〔{row["academic_title"]}〕' for row in visitors)
         def assemble():
-            parts=[head]+[text for _,text in items]
+            parts=[head]
+            if guest_names:parts.append(self.text('brief.diplomat_guests', guests=guest_names))
+            parts.extend(text for _,text in items)
             if rows:parts.append(self.text('brief.news_head')+'\n'+'\n'.join(text for _,text in rows))
             return '\n\n'.join(parts)
         dropped=[];trimmed=False

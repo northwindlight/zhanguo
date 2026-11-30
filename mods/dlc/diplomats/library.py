@@ -29,12 +29,24 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET text = excluded.text
 WHERE books.game = excluded.game AND books.text <> excluded.text
 '''
-_INITIAL_CATALOGUE_REVISION = 6
+_INITIAL_CATALOGUE_REVISION = 8
 _INITIAL_SOURCE = '初始馆藏'
+# Keep the original edition readable by its old ID for existing memories.
+ARCHIVED_PERSUASION = 'book:zhanguo-diplomat-persuasion'
+_PERSUASION_CHAPTERS = (
+    ('说客篇 · 第一章　先押一个天下还没有的局', 'persuasion-01.md'),
+    ('说客篇 · 第二章　弱国养兵养穷了谁', 'persuasion-02.md'),
+    ('说客篇 · 第三章　合纵先问谁肯吃第一口亏', 'persuasion-03.md'),
+    ('说客篇 · 第四章　赢了这一仗 谁来收天下', 'persuasion-04.md'),
+    ('说客篇 · 第五章　大师敢拿自己的名字下注', 'persuasion-05.md'),
+)
 _INITIAL_BOOKS = (
     ('book:zhanguo-diplomat-guide', '纵横家指南', '指南', 'guide.md'),
     ('book:zhanguo-diplomat-strategy', '谋略篇', '谋略', 'strategy.md'),
-    ('book:zhanguo-diplomat-persuasion', '说客篇', '谋略', 'persuasion.md'),
+    (ARCHIVED_PERSUASION, '说客篇', '谋略', 'persuasion.md'),
+    # Seed in reverse chapter order because the catalogue puts newer entries first.
+    *((f'{ARCHIVED_PERSUASION}-{number:02}', title, '谋略', filename)
+      for number, (title, filename) in reversed(tuple(enumerate(_PERSUASION_CHAPTERS, 1)))),
 )
 
 
@@ -114,11 +126,11 @@ class DiplomatLibrary:
         with self._open() as db:
             rows = db.execute(f'''
                 SELECT sequence, {_BOOK_DETAILS} FROM books
-                WHERE (? IS NULL OR sequence < ?) AND (? = '' OR category = ?)
+                WHERE id <> ? AND (? IS NULL OR sequence < ?) AND (? = '' OR category = ?)
                     AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(author), lower(?)) > 0
                         OR instr(lower(category), lower(?)) > 0 OR instr(lower(text), lower(?)) > 0)
                 ORDER BY sequence DESC LIMIT ?
-            ''', (cursor, cursor, category, category, keyword, keyword, keyword, keyword, keyword, limit+1)).fetchall()
+            ''', (ARCHIVED_PERSUASION, cursor, cursor, category, category, keyword, keyword, keyword, keyword, keyword, limit+1)).fetchall()
         next_cursor = rows[limit-1]['sequence'] if len(rows) > limit else None
         return {'books': [_describe(row) for row in rows[:limit]],
                 'next_cursor': next_cursor}

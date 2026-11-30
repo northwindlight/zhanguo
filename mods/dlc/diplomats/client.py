@@ -6,8 +6,10 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
+from .library import ARCHIVED_PERSUASION
 from .office import OBSERVER, REPORT_FEE, letter_fee
 from .presentation import personal_panel
+from .tips import diplomat_tip
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
 STRATEGY = Path(__file__).with_name('strategy.md').read_bytes().decode('utf-8')
@@ -72,14 +74,14 @@ TOOLS = {tool.name: tool for tool in (
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('buy_report', buy_report,
          description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
-    Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中不行动。'),
+    Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中可在国事结束后收发信、读书或著书。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
 
 LIBRARY_TOOLS = {
     **TOOLS,
     'query': Tool('query', query, description=QUERY_DESCRIPTION
-                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读。'),
+                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数（最多 8000）。'),
     'write_book': Tool('write_book', write_book, description='将自己撰写的书稿署名收入纵横家图书馆。title 为书名，text 为完整书稿，category 可填历史、见闻、谋略或其他自定分类。刊藏后供本局和以后各局的纵横家阅读。'),
 }
 
@@ -128,10 +130,12 @@ class DiplomatClient(LLMClient):
     def _system(self, player):
         text = (f'你是纵横家{self.cfg["name"]}，独立游历列国。根据个人回合和工具回执行动。密谈时向君主或首辅当面提出国策和改革建议。'
                 '进言和写信先给明确主张，讲列国关系、形势转折和能促成的结果，只提会改变判断的关键事实。'
-                '游说以赢下战事、促成联盟或扭转一国经济为目标。可用 query(panel=manual) 查本局规则。')
+                '游说以赢下战事、促成联盟或扭转一国经济为目标。普通活动安排在所有国家完成国事之后。'
+                '可用 query(panel=manual) 查本局规则。')
         if self.library_enabled:
-            return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》《谋略篇》和《说客篇》。'
+            return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》《谋略篇》和《说客篇》各章。'
                            '用 query(panel=book) 按书号读正文。也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
+                           '潜心读书，温故而知新。择书时想想本回合需要解决什么问题。'
                            '引用馆藏时注明出处，局势与行动以本局事实和回执为准。')
         return text + '可用 query(panel=guide) 重读私人指南。'
 
@@ -149,7 +153,8 @@ class DiplomatClient(LLMClient):
         panel = personal_panel(self.ui.receipts, obs['facts'])
         if obs.get('host_panel'):
             panel += '\n\n' + obs['host_panel']
-        return panel, None
+        tip = diplomat_tip(f'{obs["actor"]}:{obs["period"]}', self.ui.text.language)
+        return panel + '\n\n' + self.ui.text('brief.tip', tip=tip), None
 
     def _submit(self, player, action, arguments):
         receipt = super()._submit(player, action, arguments)
@@ -183,8 +188,12 @@ class DiplomatTurn:
         self.period = session.clock()
         self.ended = False
         self.library_enabled = self.call('has_library')
-        self.tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
-        self.routes = self.call('routes', host)
+        tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
+        self.tools = tools if host is not None else {
+            name: tools[name] for name in ('query', 'write_letter', 'write_book', 'end_turn') if name in tools}
+        self.routes = self.call('routes', host) if host is not None else {}
+        self.book_ranges = {}
+        self.finished_books = set()
 
     def report_model(self, event, **fields):
         return self._report(event, **fields) if self._report else False
@@ -205,6 +214,9 @@ class DiplomatTurn:
         facts['host_name'] = self.session.roster[p['host']]['name'] if p['host'] is not None else '徒步途中'
         facts['names'] = {**{ident: row['name'] for ident, row in self.session.roster.items()},
                           **{ident: row['name'] for ident, row in self.session.diplomat_configs.items()}}
+        academic = self._office('academic_status')
+        facts['academic_title'] = academic['title']
+        facts['study_soon'] = academic['next_decay'] == self.period + 1
         if p['journey']:
             facts['journey'] = p['journey']
         facts['recent_history'] = [
@@ -226,7 +238,7 @@ class DiplomatTurn:
             (row for row in reversed(p['evidence']['income']) if row['source'] == OBSERVER and row['kind'] == 'gift'),
             None,
         )
-        if not self.ended:
+        if not self.ended and self.host is not None:
             facts['roles'] = self.call('status', self.host)['roles']
             facts['routes'] = {key: {'name': self.session.roster[key]['name'], **terms}
                                for key, terms in self.routes.items()}
@@ -270,16 +282,38 @@ class DiplomatTurn:
             return self._office('purchased_reports', args.get('target'), args.get('turn'))
         if panel == 'panels':
             panels = ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
+            if self.host is None:
+                panels.remove('host')
+                panels.remove('travel_quote')
             return panels + ['library', 'book'] if self.library_enabled else panels
         if self.library_enabled and panel == 'library':
             return self.session.library.list_books(**args)
         if self.library_enabled and panel == 'book':
-            return self.session.library.read_book(**args)
+            page = self.session.library.read_book(**args)
+            self._record_reading(page)
+            return page
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')
             return self.session.diplomat_host_panel(self.actor)
         raise ValueError('未知查询项，请查 panels。可查看驻在国首辅面板或个人记录。')
+
+    def _record_reading(self, page):
+        ident, start, size = page['id'], page['offset'], page['characters']
+        end = start + len(page['text'])
+        if start >= end or ident == ARCHIVED_PERSUASION or ident in self.finished_books:
+            return
+        ranges = []
+        for left, right in sorted([*self.book_ranges.get(ident, ()), (start, end)]):
+            if ranges and left <= ranges[-1][1]:
+                ranges[-1] = (ranges[-1][0], max(right, ranges[-1][1]))
+            else:
+                ranges.append((left, right))
+        self.book_ranges[ident] = ranges
+        if ranges == [(0, size)]:
+            self.finished_books.add(ident)
+            if len(self.finished_books) == 2:
+                self._office('promote_academic')
 
     def submit(self, action, arguments):
         base = {'api': API_VERSION, 'actor': self.actor, 'period': self.period, 'action': action}
@@ -288,6 +322,8 @@ class DiplomatTurn:
                 if self.ended or self.session.clock() != self.period:
                     raise ValueError('纵横家活动已经结束')
                 if not isinstance(action, str) or action not in self.tools:
+                    if self.host is None and action in TOOLS:
+                        raise ValueError('徒步途中可收发信、查阅资料和读写书，抵达后再办理此项。')
                     raise ValueError('此动作不属于纵横家')
                 data = self.tools[action].call(self, self.actor, arguments)
         except (ValueError, TypeError) as exc:

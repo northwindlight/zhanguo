@@ -14,7 +14,8 @@ def court_caption(args, actor, receipt, ctx):
     if isinstance(diplomat, str):
         name = ctx.name(diplomat, ctx._names)
         if verb in ('invite', 'accept'):
-            return ctx.text(f'diplomat.caption.{verb}', name=name)
+            title = data.get('academic_title')
+            return ctx.text(f'diplomat.caption.{verb}', name=f'{name}〔{title}〕' if title else name)
         parts.append(name)
     amount = args.get('amount')
     if verb in ('gift', 'pay') and type(amount) is int:
@@ -36,6 +37,8 @@ def court_receipt(args, receipt, actor, ctx):
         role = ctx.label('content', data.get('role', args.get('role', 'monarch')))
         outcome = data.get('meeting', 'pending')
         result = ctx.text(f'diplomat.result.{verb}.{outcome}', name=name, role=role)
+        if title := data.get('academic_title'):
+            result += '\n' + ctx.text('diplomat.panel.academic_title', title=title)
         policy = data.get('policy')
         if isinstance(policy, dict):
             result += '\n' + ctx.receipt_body('ask_monarch', {}, policy, actor)
@@ -59,9 +62,21 @@ def court_receipt(args, receipt, actor, ctx):
 def personal_panel(ctx, facts, *, in_audience=False):
     text = ctx.text
     names = facts.get('names', {})
+    journey = facts.get('journey')
     head = 'diplomat.panel.personal' if in_audience else 'diplomat.panel.activity'
+    if journey is not None:
+        head = 'diplomat.panel.travel_activity'
     lines = [text(head, name=facts['name'], period=facts['period'], host=facts['host_name'],
                   gold=ctx.money(facts['gold']))]
+    if title := facts.get('academic_title'):
+        lines.append(text('diplomat.panel.academic_title', title=title))
+        if facts.get('study_soon'):
+            lines.append(text('diplomat.panel.study_soon'))
+    if journey is not None:
+        redirects = journey.get('redirects', ())
+        target = redirects[-1]['destination'] if redirects else journey['target']
+        lines.append(text('diplomat.panel.travel_help', target=names.get(target, target),
+                          remaining=journey['arrival'] - facts['period']))
     if gift := facts.get('last_observer_gift'):
         lines.append(text('diplomat.panel.observer_gift', period=gift['period'], amount=ctx.money(gift['amount'])))
     inbox = [row for row in facts.get('recent_inbox', []) if row['kind'] == 'letter']
@@ -115,7 +130,7 @@ def personal_panel(ctx, facts, *, in_audience=False):
             key = 'route' if route['fee'] <= facts['gold'] else 'route_walk'
             lines.append(text(f'diplomat.panel.{key}', name=route['name'], fare=ctx.money(route['fee']),
                               turns=route['walk_turns']))
-    if not in_audience:
+    if not in_audience and journey is None:
         lines.append(text('diplomat.panel.host_help'))
     return '\n'.join(lines)
 
