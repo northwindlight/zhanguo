@@ -197,8 +197,8 @@ class MonarchClient(LLMClient):
         schemas += [schema('plan',self.ui.text(plan_description),sections,(*POLICY_SECTIONS,'gdp_growth_pct')),
                     log_schema('action_log',self.ui.text('orchestration.log_tool'))]
         if self.term is None and hasattr(player, 'court_as_monarch'):
-            schemas.append(schema('court','以君主身份给纵横家寄信或赠金，或召见本国访客。召见须对方同意，建议用 text 明写希望当面谈的议题。',
-                                  {'action':{'type':'string','enum':['gift','letter','invite']},'diplomat':{'type':'string'},
+            schemas.append(schema('court','以君主身份写信、赠金、召见，或直接同意/拒绝正在等待见你的纵横家。已有请见用 accept，无待办才用 invite，建议写明议题。',
+                                  {'action':{'type':'string','enum':['gift','letter','invite','accept','decline']},'diplomat':{'type':'string'},
                                    'text':{'type':'string'},'amount':{'type':'integer'}},('action','diplomat')))
         if self.term is None and self.allow_control_request:
             schemas.append(schema('request_control',self.ui.text('orchestration.request_tool'),
@@ -272,8 +272,8 @@ class MonarchClient(LLMClient):
         try:
             if not isinstance(arguments,dict):raise ValueError(self.ui.text('orchestration.invalid_arguments'))
             if action=='court':
-                if arguments.get('action') not in ('gift','letter','invite'):
-                    raise ValueError('议事时君主可给纵横家赠金、寄信或召见')
+                if arguments.get('action') not in ('gift','letter','invite','accept','decline'):
+                    raise ValueError('议事时君主可赠金、寄信、召见，或答复请见自己的纵横家')
                 receipt = player.court_as_monarch(arguments)
                 self._submitted_receipt = receipt
                 return receipt

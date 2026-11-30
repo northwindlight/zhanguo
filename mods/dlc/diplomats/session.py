@@ -63,8 +63,12 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         status['message'] += '对方已请求结束，本次是最后一次答复。'
     request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
     tools = [tool.schema()]
+    concise = False
     for attempt in range(AUDIENCE_RETRIES + 1):
         msg = None
+        overrides = {'api_retries': 1, 'anthropic_tail_max': 0}
+        if concise and client.cfg.get('thinking') != 'disabled':
+            overrides['reasoning_effort'] = 'low'
         try:
             msg, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
@@ -72,10 +76,14 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                  {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
                 tools, period=context.get('period'),
                 phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
-                on_thought=on_thought, request_overrides={'api_retries': 1, 'anthropic_tail_max': 0})
+                on_thought=on_thought, request_overrides=overrides)
             client._usage(stats)
             if stats.get('stop_reason') in ('length', 'max_tokens'):
+                concise = True
                 raise InvalidAudienceReply('模型输出达到长度上限，发言没有完成')
+            body = msg.get('content')
+            if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
+                concise = True
             return _parse_reply(msg, tool)
         except Exception as exc:
             if msg is None:
@@ -101,6 +109,8 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 reason = f'模型请求失败（{retry_tag(exc)}）'
             request['retry'] = (f'{reason}。请在同一轮调用一次 audience_reply，'
                                 f'给出 1–{AUDIENCE_TEXT_LIMIT} 字的正文。')
+            if concise:
+                request['retry'] += ' 优先把最关键的一点用不超过 400 字说完，确认提交正文。'
             if isinstance(exc, (EndpointError, OSError)):
                 sleep(float(client.cfg.get('api_retry_wait', 2.0)) * (attempt + 1))
 
@@ -138,7 +148,10 @@ def _parse_reply(msg, tool):
         arguments = {'text': msg.get('content'), 'done': False}
     text = arguments['text']
     if not isinstance(text, str) or not text.strip():
-        raise InvalidAudienceReply('模型未返回发言正文')
+        if not calls:
+            detail = '仅收到推理' if msg.get('reasoning_content') else '正文、推理和工具调用均为空'
+            raise InvalidAudienceReply(f'模型未返回发言正文（{detail}）')
+        raise InvalidAudienceReply('模型未返回发言正文（发言工具正文为空）')
     text = text.strip()
     if len(text) > AUDIENCE_TEXT_LIMIT:
         raise InvalidAudienceReply(f'发言有 {len(text)} 字，超过 {AUDIENCE_TEXT_LIMIT} 字上限')
@@ -187,6 +200,14 @@ class DiplomatPlayer(BoundPlayer):
     def court_as_monarch(self, arguments):
         self.summoning_as_monarch = True
         try:
+            if arguments.get('action') == 'invite':
+                try:
+                    ident = self.session.diplomat_call('resolve_diplomat', arguments.get('diplomat'))
+                except ValueError:
+                    ident = None
+                pending = self.session.requested_audience(self.actor, ident)
+                if pending and pending['role'] == 'monarch':
+                    arguments = {**arguments, 'action': 'accept'}
             return self.submit('court', arguments)
         finally:
             self.summoning_as_monarch = False
@@ -327,6 +348,16 @@ class DiplomatSession(NativeSession):
                                    'unanswered_audience', pending)
         return None
 
+    def requested_audience(self, host, ident):
+        if ident is None:
+            return None
+        guests = self.diplomat_call('status', host)['visitors']
+        for guest in guests:
+            if guest['id'] == ident and (audience := guest['audience']):
+                if audience['kind'] == 'request' and not audience['accepted']:
+                    return audience
+        return None
+
     def submit(self, player, action, arguments, next_submit):
         if action == 'end_turn':
             denied = self._pending_end(player, action)
@@ -341,21 +372,28 @@ class DiplomatSession(NativeSession):
                 except ValueError as exc:
                     return self._rejection(player, action, str(exc), 'invalid_diplomat')
             minister = self._chief_marshal(player.actor)
+            as_monarch = getattr(player, 'summoning_as_monarch', False)
             if verb == 'invite':
-                role = 'minister' if minister and not getattr(player, 'summoning_as_monarch', False) else 'monarch'
+                role = 'minister' if minister and not as_monarch else 'monarch'
                 if arguments.get('role') not in ('', None, role):
                     return self._rejection(player, action, '主动召见须使用本人身份。', 'audience_role')
                 arguments['role'] = role
-            if verb in ('accept', 'decline') and hasattr(client, 'monarch') and not minister:
-                return self._rejection(player, action, '双执政国家的请见申请由首辅答复。', 'audience_role')
-            if verb == 'accept' and minister:
-                pending = next((r['audience'] for r in self.diplomat_call('status', player.actor)['visitors']
-                                if r['id'] == arguments.get('diplomat')), None)
-                if pending and pending['role'] == 'monarch':
-                    budget = client._budget(self.clock())
-                    if not budget['remaining']:
-                        text = client._budget_text(budget) + ' 可保留待办或拒绝本次请见。'
-                        return self._rejection(player, action, text, 'help_limit', budget)
+            if verb in ('accept', 'decline'):
+                pending = self.requested_audience(player.actor, arguments.get('diplomat'))
+                if as_monarch and pending and pending['role'] != 'monarch':
+                    return self._rejection(player, action, '纵横家申请见首辅，请交给首辅答复。', 'audience_role')
+                if hasattr(client, 'monarch') and not (minister or as_monarch):
+                    return self._rejection(player, action, '双执政国家的请见申请由首辅答复。', 'audience_role')
+                if verb == 'accept' and pending:
+                    if arguments.get('role') not in ('', None, pending['role']):
+                        role = ROLE_NAMES[pending['role']]
+                        return self._rejection(player, action, f'对方申请见{role}。请省略 role 或使用申请中的身份。',
+                                               'audience_role')
+                    if minister and not as_monarch and pending['role'] == 'monarch':
+                        budget = client._budget(self.clock())
+                        if not budget['remaining']:
+                            text = client._budget_text(budget) + ' 可保留待办或拒绝本次请见。'
+                            return self._rejection(player, action, text, 'help_limit', budget)
         return super().submit(player, action, arguments, next_submit)
 
     def api_write_rejection(self, player, capability, method, action_label):
@@ -408,7 +446,8 @@ class DiplomatSession(NativeSession):
             finally:
                 self.diplomat_call('remember', ident, client.to_save())
 
-        if verb == 'accept' and role == 'monarch' and self._chief_marshal(host):
+        if (verb == 'accept' and role == 'monarch' and self._chief_marshal(host)
+                and not player.summoning_as_monarch):
             national = self.clients[host]
             outcome = None
 

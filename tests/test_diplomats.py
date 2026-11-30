@@ -510,7 +510,7 @@ class TestDiplomats(TestCase):
         self.assertIn('diplomat_status 的 contacts', unknown['message'])
         self.assertIn(zhang_id, unknown['message'])
         guest = DiplomatTurn(host.session, host.diplomat_clients[zhang_id], zhang_id, ZHOU)
-        self.assertTrue(guest.submit('request_audience', {'role': 'monarch', 'text': '想核实行情'})['ok'])
+        self.assertTrue(guest.submit('request_audience', {'role': 'minister', 'text': '想核实行情'})['ok'])
         pending = palace.court_as_monarch({'action': 'invite', 'diplomat': '张仪'})
         self.assertFalse(pending['ok'])
         self.assertIn('请由首辅用 court(action=accept)', pending['message'])
@@ -1023,6 +1023,67 @@ class TestDiplomats(TestCase):
         person = host.diplomat_call('read', SU)
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('gift', ZHOU), ('letter', ZHOU)])
+
+    def test_reigning_consultation_can_receive_its_existing_applicant_without_a_second_quota(self):
+        for verb in ('accept', 'invite'):
+            with self.subTest(verb=verb):
+                seen=set()
+                received=[]
+
+                def minister(messages,tools):
+                    if host.clock() not in seen:
+                        seen.add(host.clock())
+                        return reply(call('ask','ask_monarch',reason='请君主查看当前国策与访客'))
+                    return reply(call('end','end_turn'))
+
+                def ruler(messages,tools):
+                    if tools==['audience_reply']:
+                        return reply(call('speak','audience_reply',text='请按算好的方案试办。',done=True))
+                    if host.clock()==2:
+                        response=next((m['content'] for m in messages if m.get('tool_call_id')=='pending'),None)
+                        if response is None:
+                            return reply(call('pending','court',action=verb,diplomat=SU))
+                        received.append(response)
+                    return reply(call('policy','plan',**POLICY))
+
+                def visitor(messages,tools):
+                    self.assertNotIn('decide_invitation',tools)
+                    if tools==['audience_reply']:
+                        return reply(call('speak','audience_reply',text='愿呈经济变法三项。'))
+                    if host.clock()==1:
+                        return reply(call('request','request_audience',role='monarch',text='请呈变法三项'),
+                                     call('end','end_turn'))
+                    return reply(call('end','end_turn'))
+
+                host=self.start(config(ministers=True),{'zhou':minister,'king':ruler,'su':visitor,
+                                'zhang':lambda *_:reply(call('end','end_turn'))})
+                for _ in range(3):host.cycle()
+                self.assertEqual(host.clients[ZHOU].requests,[0,1,2])
+                self.assertEqual(len(received),1)
+                self.assertIn('愿呈经济变法三项。',received[0])
+                person=host.diplomat_call('read',SU)
+                self.assertIsNone(person['audience'])
+                self.assertEqual([r['action'] for r in person['history'] if r['period']==2],['accept','audience'])
+                self.assertNotIn(ZHOU,host.to_save()['modules']['native:diplomats'].get('invited_at',{}))
+
+    def test_audience_retries_reasoning_only_or_truncated_output_with_a_shorter_request(self):
+        from mods.dlc.diplomats.session import reply as audience_reply
+        model=Mock(cfg={'thinking':'enabled','reasoning_effort':'high'})
+        model._chat_turn.side_effect=[
+            ({'reasoning_content':'有思考但没说话'}, {'stop_reason':'stop'}),
+            ({'reasoning_content':'截断的长思考'}, {'stop_reason':'length'}),
+            (reply(call('ready','audience_reply',text='建议先补粮。')), {'stop_reason':'tool_calls'}),
+        ]
+        failures=Mock()
+        self.assertEqual(audience_reply(model,'纵横家',{'period':0},[],panels=list,round_number=1,
+                                        court=False,report_retry=failures)['text'],'建议先补粮。')
+        first,second,third=model._chat_turn.call_args_list
+        self.assertNotIn('reasoning_effort',first.kwargs['request_overrides'])
+        for request in (second,third):
+            self.assertEqual(request.kwargs['request_overrides']['reasoning_effort'],'low')
+            self.assertIn('不超过 400 字',json.loads(request.args[0][-1]['content'])['retry'])
+        self.assertIn('仅收到推理',str(failures.call_args_list[0].args[0]))
+        self.assertIn('长度上限',str(failures.call_args_list[1].args[0]))
 
     def test_invitation_can_query_then_accept_and_keep_each_speakers_thoughts_private(self):
         cfg = config()
