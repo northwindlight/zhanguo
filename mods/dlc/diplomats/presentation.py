@@ -1,5 +1,6 @@
 """Render diplomatic actions and the private audience panel."""
 from .office import LETTER_BASE_FEE, LETTER_CHARS_PER_GOLD
+from .strategy import MODES, QUESTIONS
 
 VERBS = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy')
 
@@ -23,7 +24,7 @@ def court_caption(args, actor, receipt, ctx):
     return ' '.join(parts)
 
 
-CAPTIONS = {'court': court_caption}
+CAPTIONS = {'court': court_caption, 'revise_strategy': lambda args, actor, receipt, ctx: ctx.text('diplomat.strategy.revise')}
 
 
 def court_receipt(args, receipt, actor, ctx):
@@ -59,6 +60,25 @@ def court_receipt(args, receipt, actor, ctx):
     return result
 
 
+def strategy_panel(data, args, actor, ctx, *, in_audience=False):
+    if not isinstance(data, dict) or 'review_due' not in data:
+        return None
+    text = ctx.text
+    lines = [text('diplomat.strategy.head')]
+    book = data['book']
+    if data['review_due'] and not in_audience:
+        lines.append(text('diplomat.strategy.due'))
+    elif book is not None and not in_audience:
+        lines.append(text('diplomat.strategy.dates', written=book['period'], next_review=data['next_review']))
+    if book is not None:
+        lang = int(text.language.split('-')[0].lower() == 'en')
+        fields = QUESTIONS[4:6] if in_audience else QUESTIONS
+        for key, zh, en in fields:
+            lines.extend(((zh, en)[lang], book[key]))
+        lines.append(text('diplomat.strategy.mode', mode=MODES[book['mode']][lang]))
+    return '\n'.join(lines) if len(lines) > 1 else None
+
+
 def personal_panel(ctx, facts, *, in_audience=False):
     text = ctx.text
     names = facts.get('names', {})
@@ -77,6 +97,8 @@ def personal_panel(ctx, facts, *, in_audience=False):
         target = redirects[-1]['destination'] if redirects else journey['target']
         lines.append(text('diplomat.panel.travel_help', target=names.get(target, target),
                           remaining=journey['arrival'] - facts['period']))
+    if current := strategy_panel(facts.get('strategy'), {}, None, ctx, in_audience=in_audience):
+        lines.append(current)
     if gift := facts.get('last_observer_gift'):
         lines.append(text('diplomat.panel.observer_gift', period=gift['period'], amount=ctx.money(gift['amount'])))
     inbox = [row for row in facts.get('recent_inbox', []) if row['kind'] == 'letter']
@@ -146,7 +168,8 @@ def dialogue_text(text, transcript, visitor, host):
     for turn in transcript:
         role = turn['speaker']
         speaker = visitor if role == 'diplomat' else host + ' ' + text(f'content.{role}')
-        lines.append(text('diplomat.dialogue.spoke', speaker=speaker, words=turn['text']))
+        if turn['text']:
+            lines.append(text('diplomat.dialogue.spoke', speaker=speaker, words=turn['text']))
         payment = turn.get('payment')
         if payment is not None:
             if payment['ok']:
@@ -156,5 +179,6 @@ def dialogue_text(text, transcript, visitor, host):
     return '\n'.join(lines)
 
 
-RECEIPTS = {'court': court_receipt}
-PANELS = {'state': state_panel}
+RECEIPTS = {'court': court_receipt,
+            'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
+PANELS = {'state': state_panel, 'strategy': strategy_panel}

@@ -159,7 +159,10 @@ class Observer:
                 label=f'[纵横家] {speaker.removesuffix("（纵横家）")}'
             suffix=' · 未完成' if fields['interrupted'] else ''
             heading=f'【第 {fields["period"]} 回合 · {fields["phase"]} {fields["round"]}/{fields["limit"]}{suffix}】'
-            self.model_output(f'💭 {label} {heading}{fields["text"]}')
+            line=f'💭 {label} {heading}{fields["text"]}'
+            if fields['phase']=='密谈' and fields['interrupted']:
+                to_journal(self.thoughts,line)
+            else:self.model_output(line)
         elif panel:
             heading=f'【密谈】{fields["court"]}与{visitor_label}'
             if stage=='consent':

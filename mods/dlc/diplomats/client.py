@@ -9,6 +9,7 @@ from engine.session import SaveFormatError
 from .library import ARCHIVED_PERSUASION
 from .office import OBSERVER, REPORT_FEE, letter_fee
 from .presentation import personal_panel
+from .strategy import PROMPT as STRATEGY_PROMPT
 from .tips import diplomat_tip
 
 GUIDE_ORIGINAL = Path(__file__).with_name('guide.md').read_bytes().decode('utf-8')
@@ -58,6 +59,13 @@ def write_book(turn, actor, title: str, text: str, category: str = '见闻'):
     return turn.session.publish_book(actor, title, category, text)
 
 
+def revise_strategy(turn, actor, international: str, strongest: str, weakest: str, needs_me: str,
+                    offer: str, five_turns: str, situation: str, mode: str):
+    answers = {'international': international, 'strongest': strongest, 'weakest': weakest, 'needs_me': needs_me,
+               'offer': offer, 'five_turns': five_turns, 'situation': situation, 'mode': mode}
+    return turn.call('write_strategy', actor, answers)
+
+
 def end_turn(turn, actor, summary: str = ''):
     turn.ended = True
     return {'text': summary.strip() or '结束本期活动。'}
@@ -84,6 +92,12 @@ LIBRARY_TOOLS = {
                   + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数（最多 8000）。'),
     'write_book': Tool('write_book', write_book, description='将自己撰写的书稿署名收入纵横家图书馆。title 为书名，text 为完整书稿，category 可填历史、见闻、谋略或其他自定分类。刊藏后供本局和以后各局的纵横家阅读。'),
 }
+
+
+STRATEGY_TOOL = Tool('revise_strategy', revise_strategy, description=(
+    '提交或修订私人的《纵横战略书》。七问各用一到三句作答。'
+    'mode 可选 study（读书）、travel（继续周游列国看清形势）、lobby（开始游说）。'
+))
 
 
 class DiplomatClient(LLMClient):
@@ -132,6 +146,9 @@ class DiplomatClient(LLMClient):
                 '进言和写信先给明确主张，讲列国关系、形势转折和能促成的结果，只提会改变判断的关键事实。'
                 '游说以赢下战事、促成联盟或扭转一国经济为目标。普通活动安排在所有国家完成国事之后。'
                 '可用 query(panel=manual) 查本局规则。')
+        if player.strategy_enabled:
+            text += ('可用 query(panel=strategy) 查私人纵横战略书。首个个人回合及每五回合到期，先用 revise_strategy 修订，'
+                     '再出行或结束回合。' + STRATEGY_PROMPT)
         if self.library_enabled:
             return text + ('空闲时可以用 query(panel=library) 选书阅读，包括游戏作者北风的《纵横家指南》《谋略篇》和《说客篇》各章。'
                            '用 query(panel=book) 按书号读正文。也可用 write_book 把历史、见闻或谋略留给后来的纵横家。'
@@ -188,9 +205,12 @@ class DiplomatTurn:
         self.period = session.clock()
         self.ended = False
         self.library_enabled = self.call('has_library')
+        self.strategy_enabled = self._office('strategy_status') is not None
         tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
         self.tools = tools if host is not None else {
             name: tools[name] for name in ('query', 'write_letter', 'write_book', 'end_turn') if name in tools}
+        if self.strategy_enabled:
+            self.tools = {**self.tools, STRATEGY_TOOL.name: STRATEGY_TOOL}
         self.routes = self.call('routes', host) if host is not None else {}
         self.book_ranges = {}
         self.finished_books = set()
@@ -217,6 +237,8 @@ class DiplomatTurn:
         academic = self._office('academic_status')
         facts['academic_title'] = academic['title']
         facts['study_soon'] = academic['next_decay'] == self.period + 1
+        if self.strategy_enabled:
+            facts['strategy'] = self._office('strategy_status')
         if p['journey']:
             facts['journey'] = p['journey']
         facts['recent_history'] = [
@@ -258,6 +280,10 @@ class DiplomatTurn:
             return self.observe()['facts']
         if panel == 'guide':
             return GUIDE
+        if panel == 'strategy' and self.strategy_enabled:
+            if args:
+                raise ValueError('strategy 查询无需参数。')
+            return self._office('strategy_status')
         if panel == 'contacts':
             return self._office('correspondents')
         if panel == 'inbox':
@@ -285,7 +311,11 @@ class DiplomatTurn:
             if self.host is None:
                 panels.remove('host')
                 panels.remove('travel_quote')
-            return panels + ['library', 'book'] if self.library_enabled else panels
+            if self.library_enabled:
+                panels.extend(('library', 'book'))
+            if self.strategy_enabled:
+                panels.append('strategy')
+            return panels
         if self.library_enabled and panel == 'library':
             return self.session.library.list_books(**args)
         if self.library_enabled and panel == 'book':
@@ -325,6 +355,9 @@ class DiplomatTurn:
                     if self.host is None and action in TOOLS:
                         raise ValueError('徒步途中可收发信、查阅资料和读写书，抵达后再办理此项。')
                     raise ValueError('此动作不属于纵横家')
+                if self.strategy_enabled and action in ('end_turn', 'travel'):
+                    if self._office('strategy_status')['review_due']:
+                        raise ValueError('纵横战略书待修订。请用 revise_strategy 答完七问，再出行或结束回合。')
                 data = self.tools[action].call(self, self.actor, arguments)
         except (ValueError, TypeError) as exc:
             return {**base, 'ok': False, 'status': 'rejected', 'code': 'invalid_arguments', 'message': str(exc), 'data': None}

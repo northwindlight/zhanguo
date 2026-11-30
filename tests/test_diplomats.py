@@ -7,6 +7,7 @@ from pathlib import Path
 from queue import Queue
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -40,12 +41,21 @@ def config(*, ministers=False):
     if ministers:
         zhou['monarch'] = {**profile('king'), 'provider': 'anthropic'}
         dlc.append('model_orchestration')
-    return {'dlc': dlc, 'map_size': 18, 'seed': 73,
+    return {'dlc': dlc, 'map_size': 18, 'seed': 73, 'diplomat_strategy_book': False,
             'nations': [zhou, {'id': QIN, 'name': '秦', 'client': 'rule'},
                         {'id': CHU, 'name': '楚', 'client': 'rule'},
                         {'id': QI, 'name': '齐', 'client': 'rule'}],
             'diplomats': [{'id': SU, 'name': '苏秦', **profile('su')},
                           {'id': ZHANG, 'name': '张仪', **profile('zhang')}]}
+
+
+def speech(text='', *, award=0, done=False):
+    calls = []
+    if award:
+        calls.append(call('award', 'award', amount=award))
+    if done:
+        calls.append(call('done', 'end_audience'))
+    return reply(*calls, content=text)
 
 
 class Backend:
@@ -279,7 +289,7 @@ class TestDiplomats(TestCase):
 
         def king(messages, tools):
             nonlocal policy_written, king_audiences
-            if 'audience_reply' not in tools:
+            if 'end_audience' not in tools:
                 trace.append('king-policy')
                 if policy_written:
                     self.assertIn('把预算收拢', json.dumps(messages, ensure_ascii=False))
@@ -300,7 +310,7 @@ class TestDiplomats(TestCase):
             self.assertNotIn('个人面板', board)
             self.assertIn('学术头衔为「不学无术」', messages[0]['content'])
             self.assertNotIn('只给周朝廷读的信', board)
-            return reply(call('answer', 'audience_reply', text='这一项确有收益。', award=3 if king_audiences == 1 else 0))
+            return speech(text='这一项确有收益。', award=3 if king_audiences == 1 else 0)
 
         def su(messages, tools):
             nonlocal su_calls
@@ -308,7 +318,7 @@ class TestDiplomats(TestCase):
             check_counts(messages, su_calls, 9 - su_calls)
             check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
-            self.assertEqual(tools, ['audience_reply'])
+            self.assertEqual(tools, ['end_audience'])
             self.assertEqual(len(messages), 4)
             self.assertIn('能不能打、都城要不要留兵、是否举债', messages[0]['content'])
             self.assertIn('诸邻合纵之前', messages[0]['content'])
@@ -324,7 +334,7 @@ class TestDiplomats(TestCase):
             self.assertIn(f'你个人的钱袋现在有{203 if su_calls > 1 else 200}金', personal)
             if su_calls > 1:
                 self.assertIn('收到周支付的3金', personal)
-            return reply(call('suggest', 'audience_reply', text='把预算收拢到一项可查验的改革。'))
+            return speech(text='把预算收拢到一项可查验的改革。')
 
         def zhang(messages, tools):
             nonlocal zhang_calls
@@ -547,19 +557,19 @@ class TestDiplomats(TestCase):
         cfg = config()
         invocations = []
         def court(messages, tools):
-            if 'audience_reply' in tools:
+            if 'end_audience' in tools:
                 invocations.append('court-audience')
                 notice = json.loads(messages[-1]['content'])['meeting']
                 self.assertEqual((notice['your_remaining_including_this'],
                                   notice['your_remaining_after_this'], notice['other_remaining']), (1, 0, 0))
                 self.assertIn('对方已请求结束', notice['message'])
-                return reply(call('reply', 'audience_reply', text='愿闻其详。'))
+                return speech(text='愿闻其详。')
             return reply(call('policy', 'plan', text='整顿国库'), call('accept', 'court', action='accept', diplomat=SU),
                          call('end', 'end_turn', summary='今日国事已办完。'))
         def su(messages, tools):
-            if 'audience_reply' in tools:
+            if 'end_audience' in tools:
                 invocations.append('su-audience')
-                return reply(call('reply', 'audience_reply', text='可整治荒废市政。', done=True))
+                return speech(text='可整治荒废市政。', done=True)
             invocations.append('su-normal')
             return reply(call('audience', 'request_audience', role='monarch', text='欲献治国之策'),
                          call('end', 'end_turn'))
@@ -568,7 +578,7 @@ class TestDiplomats(TestCase):
             return reply(call('travel', 'travel', target=QIN))
         host = self.start(cfg, {'zhou': court, 'su': su, 'zhang': zhang})
         host.cycle()
-        self.assertEqual(invocations, ['su-normal', 'zhang'])
+        self.assertCountEqual(invocations, ['su-normal', 'zhang'])
         self.assertEqual(host.diplomat_call('read', ZHANG)['host'], QIN)
         self.assertEqual(host.diplomat_call('read', SU)['audience']['accepted'], False)
         host.cycle()
@@ -708,9 +718,9 @@ class TestDiplomats(TestCase):
 
         def minister(messages, tools):
             nonlocal checked
-            if 'audience_reply' in tools:
+            if 'end_audience' in tools:
                 trace.append('private-meeting')
-                return reply(call('answer', 'audience_reply', text='密议方案仅在本次留存', done=True))
+                return speech(text='密议方案仅在本次留存', done=True)
             if not checked:
                 checked = True
                 return reply(call('ask', 'ask_monarch', reason='制定开局国策'),
@@ -723,10 +733,10 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='会谈结束后办完本期国事。'))
 
         def su(messages, tools):
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
                 self.assertIn('学术头衔为「不学无术」', messages[0]['content'])
-                return reply(call('answer', 'audience_reply', text='愿同首辅核对账册'))
+                return speech(text='愿同首辅核对账册')
             return reply(call('end', 'end_turn'))
 
         def zhang(messages, tools):
@@ -768,8 +778,8 @@ class TestDiplomats(TestCase):
                     return reply(call('end', 'end_turn', summary='本期国事已结束。'))
 
                 def king(messages, tools):
-                    if tools == ['audience_reply']:
-                        return {**reply(call('farewell', 'audience_reply', text='本席已了解，请便。', done=True)),
+                    if 'end_audience' in tools:
+                        return {**speech(text='本席已了解，请便。', done=True),
                                 'reasoning_content': '周君密谈的推理原文'}
                     if host.clock() == 1:
                         received = next((row['content'] for row in messages if row.get('tool_call_id')=='summon'), None)
@@ -782,8 +792,8 @@ class TestDiplomats(TestCase):
                     if 'decide_invitation' in tools:
                         return {**reply(call('consent', 'decide_invitation', accept=consent)),
                                 'reasoning_content': '苏秦召见答复的推理原文'}
-                    if tools == ['audience_reply']:
-                        return {**reply(call('greeting', 'audience_reply', text='私下所谈之事。')),
+                    if 'end_audience' in tools:
+                        return {**speech(text='私下所谈之事。'),
                                 'reasoning_content': '苏秦密谈的推理原文'}
                     return reply(call('end', 'end_turn'))
 
@@ -830,9 +840,9 @@ class TestDiplomats(TestCase):
                 court_requests = []
 
                 def minister(messages, tools):
-                    if tools == ['audience_reply']:
+                    if 'end_audience' in tools:
                         court_requests.append(json.loads(messages[-1]['content']))
-                        return reply(call('respond', 'audience_reply', text='请核对原账。'))
+                        return speech(text='请核对原账。')
                     if not host.clients[ZHOU].requests:
                         return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
                     if not calls:
@@ -841,16 +851,16 @@ class TestDiplomats(TestCase):
                     return reply(call('end', 'end_turn', summary='办完本期国事。'))
 
                 def su(messages, tools):
-                    self.assertEqual(tools, ['audience_reply'])
+                    self.assertEqual(tools, ['end_audience'])
                     request = json.loads(messages[-1]['content'])
                     calls.append(request['meeting']['round'])
                     if 'retry' in request:
                         retry_reasons.append(request['retry'])
                     if calls == [1]:
-                        return reply(call('open', 'audience_reply', text='敢请议账。'))
+                        return speech(text='敢请议账。')
                     if ordered:
                         raise EndpointError(f'上游拒绝请求 {secret}', status_code=403)
-                    return reply(call('invalid', 'audience_reply', text=''))
+                    return speech(text='')
 
                 host = self.start(cfg, {'zhou': minister, 'su': su,
                                         'zhang': lambda *_: reply(call('end', 'end_turn')),
@@ -865,7 +875,8 @@ class TestDiplomats(TestCase):
                 def chat_turn(*args, **kwargs):
                     msg, stats = original_chat_turn(*args, **kwargs)
                     if not ordered and calls == [1, 2]:
-                        return {**msg, 'content': '半句正文', 'reasoning_content': '仅供诊断的私密推理'}, {
+                        kwargs['on_thought']('仅供诊断的私密推理', interrupted=True, discarded=True)
+                        return {**msg, 'reasoning_content': '仅供诊断的私密推理'}, {
                             **stats, 'stop_reason': 'length',
                         }
                     if not ordered and calls == [1, 2, 2]:
@@ -906,12 +917,14 @@ class TestDiplomats(TestCase):
                 if ordered:
                     self.assertEqual(log.count('未取得完整模型响应，正文、推理和工具调用未知'), 6)
                 else:
-                    self.assertIn('模型输出达到长度上限，发言没有完成', log)
-                    self.assertIn('结束原因=length，正文字符数=4，推理字符数=9，工具调用数=1', log)
+                    self.assertIn('模型输出达到长度上限，仍未说出发言正文', log)
+                    self.assertIn('结束原因=length，正文字符数=0，推理字符数=9，工具调用数=0', log)
                     self.assertIn('结束原因=stop，正文字符数=0，推理字符数=0，工具调用数=0', log)
-                    self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=1'), 4)
+                    self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=0'), 4)
                     self.assertNotIn('仅供诊断的私密推理', log)
-                    self.assertNotIn('半句正文', log)
+                    self.assertIn('仅供诊断的私密推理', observer.thoughts.read_text())
+                    visible = '\n'.join(item.args[0] for item in console.write.call_args_list)
+                    self.assertNotIn('仅供诊断的私密推理', visible)
 
     def test_spy_is_local_delayed_and_survives_departure(self):
         def court(*_):
@@ -1019,9 +1032,9 @@ class TestDiplomats(TestCase):
             return reply(*orders, call('end', 'end_turn', summary='已经完成本期需要的国事。'))
 
         def monarch(messages, tools):
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 trace.append('monarch-audience')
-                return reply(call('reply', 'audience_reply', text='按所陈方案制定国策。', done=True))
+                return speech(text='按所陈方案制定国策。', done=True)
             self.assertIn('court', tools)
             if host.clock() == 0:
                 return reply(call('policy', 'plan', **POLICY))
@@ -1039,10 +1052,10 @@ class TestDiplomats(TestCase):
                 self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
-            self.assertEqual(tools, ['audience_reply'])
+            self.assertEqual(tools, ['end_audience'])
             self.assertFalse(any(GUIDE in m['content'] for m in messages))
             trace.append('su-audience')
-            return reply(call('reply', 'audience_reply', text='先统一粮仓用度。'))
+            return speech(text='先统一粮仓用度。')
 
         host = self.start(config(ministers=True), {'zhou': minister, 'king': monarch, 'su': su,
                             'zhang': lambda *_: reply(call('end', 'end_turn'))})
@@ -1072,8 +1085,8 @@ class TestDiplomats(TestCase):
                     return reply(call('end','end_turn'))
 
                 def ruler(messages,tools):
-                    if tools==['audience_reply']:
-                        return reply(call('speak','audience_reply',text='请按算好的方案试办。',done=True))
+                    if 'end_audience' in tools:
+                        return speech(text='请按算好的方案试办。', done=True)
                     if host.clock()==2:
                         response=next((m['content'] for m in messages if m.get('tool_call_id')=='pending'),None)
                         if response is None:
@@ -1083,8 +1096,8 @@ class TestDiplomats(TestCase):
 
                 def visitor(messages,tools):
                     self.assertNotIn('decide_invitation',tools)
-                    if tools==['audience_reply']:
-                        return reply(call('speak','audience_reply',text='愿呈经济变法三项。'))
+                    if 'end_audience' in tools:
+                        return speech(text='愿呈经济变法三项。')
                     if host.clock()==1:
                         return reply(call('request','request_audience',role='monarch',text='请呈变法三项'),
                                      call('end','end_turn'))
@@ -1107,7 +1120,7 @@ class TestDiplomats(TestCase):
         model._chat_turn.side_effect=[
             ({'reasoning_content':'有思考但没说话'}, {'stop_reason':'stop'}),
             ({'reasoning_content':'截断的长思考'}, {'stop_reason':'length'}),
-            (reply(call('ready','audience_reply',text='建议先补粮。')), {'stop_reason':'tool_calls'}),
+            (speech(text='建议先补粮。'), {'stop_reason':'tool_calls'}),
         ]
         failures=Mock()
         self.assertEqual(audience_reply(model,'纵横家',{'period':0},[],panels=list,round_number=1,
@@ -1119,6 +1132,23 @@ class TestDiplomats(TestCase):
             self.assertIn('不超过 400 字',json.loads(request.args[0][-1]['content'])['retry'])
         self.assertIn('仅收到推理',str(failures.call_args_list[0].args[0]))
         self.assertIn('长度上限',str(failures.call_args_list[1].args[0]))
+
+    def test_audience_keeps_visible_dialogue_at_the_output_limit_and_supports_control_only(self):
+        from mods.dlc.diplomats.session import reply as audience_reply
+        model = Mock(cfg={'thinking':'enabled'})
+        model._chat_turn.side_effect = [
+            (speech('先问魏王肯不肯担保。'), {'stop_reason':'length'}),
+            (speech(award=7, done=True), {'stop_reason':'tool_calls'}),
+        ]
+        retry = Mock()
+        options = {'panels': list, 'round_number': 1, 'court': True, 'report_retry': retry}
+        self.assertEqual(audience_reply(model, '首辅', {'period': 0}, [], **options),
+                         {'text': '先问魏王肯不肯担保。', 'done': False, 'award': 0})
+        self.assertEqual(audience_reply(model, '首辅', {'period': 0}, [], **options),
+                         {'text': '', 'done': True, 'award': 7})
+        self.assertEqual([tool['function']['name'] for tool in model._chat_turn.call_args.args[1]],
+                         ['award', 'end_audience'])
+        retry.assert_not_called()
 
     def test_invitation_can_query_then_accept_and_keep_each_speakers_thoughts_private(self):
         cfg = config()
@@ -1136,14 +1166,14 @@ class TestDiplomats(TestCase):
                 self.assertIn('访客私下衡量是否赴会', request)
                 return {**reply(call('yes', 'decide_invitation', accept=True)),
                         'reasoning_content': '访客决定带着旧计划赴会'}
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 self.assertIn('访客决定带着旧计划赴会', request)
                 self.assertNotIn('周王自己的密谈推理', request)
                 if audience_phases:
                     self.assertIn('访客第一轮的密谈推理', request)
                 response = ('访客第二轮的密谈推理' if audience_phases else '访客第一轮的密谈推理')
                 audience_phases.append(response)
-                return {**reply(call('tell', 'audience_reply', text='访客公开发言', done=len(audience_phases)==2)),
+                return {**speech(text='访客公开发言', done=len(audience_phases)==2),
                         'reasoning_content': response}
             if host.clock() == 2:
                 self.assertIn('访客决定带着旧计划赴会', request)
@@ -1155,9 +1185,9 @@ class TestDiplomats(TestCase):
             request = json.dumps(messages, ensure_ascii=False)
             self.assertNotIn('访客决定带着旧计划赴会', request)
             self.assertNotIn('访客第一轮的密谈推理', request)
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 self.assertIn('访客公开发言', request)
-                return {**reply(call('retort', 'audience_reply', text='周王公开发言')),
+                return {**speech(text='周王公开发言'),
                         'reasoning_content': '周王自己的密谈推理'}
             return reply(call('plan', 'plan', text='维持周王室国策。'), call('end', 'end_turn'))
 
@@ -1434,7 +1464,7 @@ class TestDiplomats(TestCase):
         court_replies = []
 
         def minister(messages, tools):
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 request = json.loads(messages[-1]['content'])
                 self.assertNotIn(letter, str(messages))
                 self.assertNotIn('游戏观战方', str(messages))
@@ -1443,10 +1473,10 @@ class TestDiplomats(TestCase):
                     return {'content': None}
                 if len(court_replies) == 2:
                     self.assertIn('模型未返回发言正文', request['retry'])
-                    return reply(call('too-long', 'audience_reply', text='言' * 6001, award=99))
+                    return speech(text='言' * 6001, award=99)
                 self.assertIn('发言有 6001 字，超过 6000 字上限', request['retry'])
                 self.assertEqual(len(request['public_transcript']), 1)
-                return reply(call('answer', 'audience_reply', text='言' * 6000, award=7))
+                return speech(text='言' * 6000, award=7)
             if host.clock() == 0 and not host.clients[ZHOU].requests:
                 return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
             if host.clock() == 1 and not court_replies:
@@ -1454,12 +1484,12 @@ class TestDiplomats(TestCase):
             return reply(call('end', 'end_turn', summary='办完本期国事。'))
 
         def su(messages, tools):
-            if tools == ['audience_reply']:
+            if 'end_audience' in tools:
                 private = messages[-2]['content']
                 self.assertIn('未读来信 1 封', private)
                 self.assertIn(letter, private)
                 self.assertIn('游戏观战方以「神秘人」名义赠你100', private)
-                return reply(call('speak', 'audience_reply', text='请首辅核实。', done=True))
+                return speech(text='请首辅核实。', done=True)
             return reply(call('end', 'end_turn'))
 
         host = self.start(cfg, {'zhou': minister, 'su': su, 'zhang': lambda *_: reply(call('end', 'end_turn')),
@@ -1653,6 +1683,62 @@ class TestDiplomats(TestCase):
             self.assertIn('你现在驻在楚', visits[-1])
             for notice in arrived['notices']:
                 self.assertIn(notice['text'], visits[-1])
+
+    def test_strategy_book_is_private_required_at_opening_and_five_turns_and_diplomats_overlap(self):
+        cfg = config()
+        cfg.pop('diplomat_strategy_book')
+        together = Barrier(2, timeout=5)
+        plans = {'international': '齐与楚争先手。', 'strongest': '齐的兵可以即刻出动。', 'weakest': '楚来不及回防。',
+                 'needs_me': '魏廷还拿不定主意。', 'offer': '楚军难以回防，楚廷仍忙于建设，现在就该打。',
+                 'five_turns': '前往魏国，说服魏君定下取舍。', 'situation': '人在周，手有盘缠，准备先看魏廷。',
+                 'mode': 'travel'}
+        display = []
+
+        def diplomat(messages, tools):
+            self.assertIn('revise_strategy', tools)
+            period = host.clock()
+            opening = messages[0]['content']
+            self.assertIn('楚军难以回防，楚廷仍忙于建设，现在就该打', opening)
+            if period == 0:
+                together.wait()
+            if period in (0, 5):
+                self.assertIn('本回合须修订', messages[-1]['content'])
+                return reply(call('premature', 'end_turn'), call('plan', 'revise_strategy', **plans),
+                             call('finish', 'end_turn'))
+            self.assertIn(plans['five_turns'], messages[-1]['content'])
+            self.assertIn('继续周游列国看清形势', messages[-1]['content'])
+            return reply(call('finish', 'end_turn'))
+
+        host = self.start(cfg, {
+            'zhou': lambda *_: reply(call('policy','plan',text='维持周王室国策。'), call('end','end_turn')),
+            'su': diplomat, 'zhang': diplomat,
+        })
+        self.assertIsNone(host.diplomat_call('strategy_status', SU)['book'])
+        no_plan = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertFalse(no_plan.submit('travel', {'target': QIN})['ok'])
+        self.assertFalse(no_plan.submit('revise_strategy', {**plans, 'mode': 'wait'})['ok'])
+
+        def observer(actor, event, payload):
+            if event == 'diplomat' and payload['event'] == 'receipt':
+                display.append((actor, payload['fields']['receipt']))
+
+        host.cycle(watch_diplomats=True, on_model=observer)
+        self.assertEqual([actor for actor, _ in display], [SU]*3+[ZHANG]*3)
+        self.assertEqual([row['ok'] for _,row in display], [False,True,True]*2)
+        self.assertEqual(host.diplomat_call('strategy_status', SU)['next_review'], 5)
+        court = host.player(ZHOU).observe()['facts']
+        self.assertNotIn(plans['five_turns'], json.dumps(court, ensure_ascii=False))
+        for _ in range(4):
+            host.cycle()
+        with TemporaryDirectory() as directory:
+            saved = Path(directory) / 'strategy.json'
+            host.save(saved)
+            host = GameHost.load(saved, cfg)
+        self.assertTrue(host.diplomat_call('strategy_status', SU)['review_due'])
+        host.cycle()
+        for actor in (SU, ZHANG):
+            result = host.diplomat_call('strategy_status', actor)
+            self.assertEqual((result['book']['period'], result['next_review']), (5, 10))
 
     def test_academic_title_requires_reading_and_decays_after_reload(self):
         with TemporaryDirectory() as directory:

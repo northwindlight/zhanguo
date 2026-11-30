@@ -1,7 +1,9 @@
-"""A country's normal turn ends before its visitors get their independent slots."""
+"""Court audiences during national turns and independent diplomat actions before settlement."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from functools import cached_property
 import json
+from queue import SimpleQueue
 from time import monotonic, sleep
 
 from clients import memory
@@ -9,7 +11,7 @@ from clients.model_view import ModelView
 from clients.provider import EndpointError, REPLAY_KEY, retry_tag
 from engine.api import BoundPlayer, api_entry
 from engine.player import API_VERSION, wire
-from engine.runtime import Tool, ToolArgumentError
+from engine.runtime import Tool
 from engine.session import SaveFormatError
 from mods.native.session import NativeSession
 from presentation.briefing import stocks_of
@@ -30,24 +32,21 @@ class InvalidAudienceReply(ValueError):
     """Feedback the speaker can use for the next attempt."""
 
 
-def audience_reply(world, actor, text: str, done: bool = False):
+def award(world, actor, amount: int):
     pass
 
 
-def court_reply(world, actor, text: str, done: bool = False, award: int = 0):
+def end_audience(world, actor):
     pass
 
 
-DIPLOMAT_REPLY = Tool('audience_reply', audience_reply,
-                      description=f'当面发言。text 须为 1–{AUDIENCE_TEXT_LIMIT} 字。done 为真表示结束接见。')
-COURT_REPLY = Tool('audience_reply', court_reply,
-                   description=f'当面发言。text 须为 1–{AUDIENCE_TEXT_LIMIT} 字。'
-                               '可用 award 从国库批准支付整数金币。done 为真表示结束接见。')
+AWARD = Tool('award', award, description='从本国国库批准支付给访客 amount 金。金额为正整数。')
+END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密谈。')
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
           on_thought=None, closing=False):
-    tool = COURT_REPLY if court else DIPLOMAT_REPLY
+    allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
     status = {
@@ -57,12 +56,13 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         'your_remaining_after_this': after_this,
         'other_remaining': other_left,
         'message': (f'会谈第 {round_number}/{AUDIENCE_LIMIT} 轮。你还可发言 {after_this + 1} 次（含本次），'
-                    f'本次后还可发言 {after_this} 次。对方还可发言 {other_left} 次。'),
+                    f'本次后还可发言 {after_this} 次。对方还可发言 {other_left} 次。'
+                    '直接用普通回复发言，文本就是对白。打赏和结束由各自的工具办理。'),
     }
     if closing:
         status['message'] += '对方已请求结束，本次是最后一次答复。'
     request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
-    tools = [tool.schema()]
+    tools = [tool.schema() for tool in allowed]
     concise = False
     for attempt in range(AUDIENCE_RETRIES + 1):
         msg = None
@@ -78,13 +78,12 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
                 on_thought=on_thought, request_overrides=overrides)
             client._usage(stats)
-            if stats.get('stop_reason') in ('length', 'max_tokens'):
-                concise = True
-                raise InvalidAudienceReply('模型输出达到长度上限，发言没有完成')
             body = msg.get('content')
             if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
                 concise = True
-            return _parse_reply(msg, tool)
+                if stats.get('stop_reason') in ('length', 'max_tokens'):
+                    raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
+            return _parse_reply(msg, allowed)
         except Exception as exc:
             if msg is None:
                 exc.add_note('未取得完整模型响应，正文、推理和工具调用未知')
@@ -107,61 +106,54 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 reason = '模型接口响应超时'
             else:
                 reason = f'模型请求失败（{retry_tag(exc)}）'
-            request['retry'] = (f'{reason}。请在同一轮调用一次 audience_reply，'
-                                f'给出 1–{AUDIENCE_TEXT_LIMIT} 字的正文。')
+            request['retry'] = (f'{reason}。请在同一轮直接开口，用普通回复说出 '
+                                f'1–{AUDIENCE_TEXT_LIMIT} 字的正文。')
             if concise:
                 request['retry'] += ' 优先把最关键的一点用不超过 400 字说完，确认提交正文。'
             if isinstance(exc, (EndpointError, OSError)):
                 sleep(float(client.cfg.get('api_retry_wait', 2.0)) * (attempt + 1))
 
 
-def _parse_reply(msg, tool):
-    calls = msg.get('tool_calls') or []
-    if calls:
-        if len(calls) != 1:
-            raise InvalidAudienceReply(f'本轮提交了 {len(calls)} 次工具调用，只能提交一次发言')
-        fn = calls[0].get('function') or {}
-        if fn.get('name') != 'audience_reply':
-            raise InvalidAudienceReply('本轮发言应使用 audience_reply')
+def _audience_actions(calls, allowed):
+    tools = {tool.name: tool for tool in allowed}
+    seen = set()
+    payment = 0
+    if not isinstance(calls, (list, tuple)):
+        raise InvalidAudienceReply('密谈工具调用格式不正确')
+    for call in calls:
+        fn = call.get('function') if isinstance(call, dict) else None
+        if not isinstance(fn, dict):
+            raise InvalidAudienceReply('密谈工具调用格式不正确')
+        name = fn.get('name')
+        if not isinstance(name, str) or name not in tools or name in seen:
+            raise InvalidAudienceReply('密谈只能使用自己有权使用的打赏或结束工具，各提交一次')
         try:
             args = json.loads(fn.get('arguments') or '{}')
-        except json.JSONDecodeError as exc:
-            raise InvalidAudienceReply(f'工具参数不是有效 JSON，第 {exc.lineno} 行第 {exc.colno} 列无法解析') from exc
-        if not isinstance(args, dict):
-            raise InvalidAudienceReply('工具参数必须是一个 JSON 对象')
-        if 'text' not in args:
-            raise InvalidAudienceReply('工具调用缺少 text 正文参数')
-        if not isinstance(args['text'], str):
-            raise InvalidAudienceReply('text 正文必须是字符串')
-        try:
-            bound = tool.prepare(None, None, args)
-        except ToolArgumentError as exc:
-            allowed = '、'.join(exc.details['available'])
-            raise InvalidAudienceReply(f'有多余的工具参数。可使用 {allowed}') from exc
+            bound = tools[name].prepare(None, None, args)
+            if name == 'award':
+                payment = positive_gold(bound.arguments['amount'])
         except (TypeError, ValueError) as exc:
-            if str(exc) == '需要布尔值':
-                raise InvalidAudienceReply('done 需要布尔值') from exc
-            raise InvalidAudienceReply('award 需要整数金额') from exc
-        bound.apply_defaults()
-        arguments = bound.arguments
-    else:
-        arguments = {'text': msg.get('content'), 'done': False}
-    text = arguments['text']
-    if not isinstance(text, str) or not text.strip():
-        if not calls:
-            detail = '仅收到推理' if msg.get('reasoning_content') else '正文、推理和工具调用均为空'
-            raise InvalidAudienceReply(f'模型未返回发言正文（{detail}）')
-        raise InvalidAudienceReply('模型未返回发言正文（发言工具正文为空）')
-    text = text.strip()
+            raise InvalidAudienceReply(f'{name} 参数无效：{exc}') from exc
+        seen.add(name)
+    return 'end_audience' in seen, payment
+
+
+def _parse_reply(msg, allowed):
+    raw = msg.get('content')
+    text = raw.strip() if isinstance(raw, str) else ''
     if len(text) > AUDIENCE_TEXT_LIMIT:
         raise InvalidAudienceReply(f'发言有 {len(text)} 字，超过 {AUDIENCE_TEXT_LIMIT} 字上限')
-    award = arguments.get('award', 0)
-    if award:
-        try:
-            positive_gold(award)
-        except ValueError as exc:
-            raise InvalidAudienceReply('award 须为可支付的正整数金币') from exc
-    return {'text': text, 'done': arguments['done'], 'award': award}
+    try:
+        done, payment = _audience_actions(msg.get('tool_calls') or (), allowed)
+    except InvalidAudienceReply:
+        # Usable dialogue survives a malformed optional side action.
+        if not text:
+            raise
+        done, payment = False, 0
+    if not (text or done or payment):
+        detail = '仅收到推理' if msg.get('reasoning_content') else '正文、推理和工具调用均为空'
+        raise InvalidAudienceReply(f'模型未返回发言正文（{detail}）')
+    return {'text': text, 'done': done, 'award': payment}
 
 
 def decide_invitation(actor, diplomat, accept: bool):
@@ -241,7 +233,8 @@ class DiplomatSession(NativeSession):
         require_nations(self.cfg)
         self.diplomat_clients = self._diplomat_models(library_enabled=True)
         super().start()
-        self.diplomat_call('initialize', self.diplomat_configs.values())
+        self.diplomat_call('initialize', self.diplomat_configs.values(),
+                           strategy_book=self.cfg['diplomat_strategy_book'])
 
     def register(self, item, position):
         actor = super().register(item, position)
@@ -550,19 +543,52 @@ class DiplomatSession(NativeSession):
     def before_settlement(self):
         self.diplomat_call('deliver_court_letters')
         private = any(client.kind == 'human' for client in self.clients.values())
-        for ident, host in self.diplomat_call('activities'):
-            if self.diplomat_call('begin', ident, host):
-                self._diplomat_slot(ident, host, emit=None if private else self._emit,
-                                    watch=self._watch_diplomats and not private)
+        emit = None if private else self._emit
+        report = self.report_model if self._watch_diplomats and not private else None
+        slots = [(ident, host) for ident, host in self.diplomat_call('activities')
+                 if self.diplomat_call('begin', ident, host)]
+        if len(slots) == 1:
+            self._diplomat_slot(*slots[0], emit=emit, report_model=report)
+        elif slots:
+            self._play_diplomats(slots, emit=emit, report_model=report)
         super().before_settlement()
 
-    def _diplomat_slot(self, ident, host, *, emit, watch):
+    def _play_diplomats(self, slots, *, emit, report_model):
+        # Each model thinks in its own thread. The existing session lock protects tools;
+        # the caller drains display events by diplomat so the observer keeps one heading.
+        def play(slot, events):
+            def dispatch(handler):
+                if handler is None:
+                    return None
+
+                def notify(*args, **kwargs):
+                    events.put((handler, args, kwargs))
+                    return True
+
+                return notify
+
+            try:
+                self._diplomat_slot(*slot, emit=dispatch(emit), report_model=dispatch(report_model))
+            finally:
+                events.put(None)
+
+        streams = [SimpleQueue() for _ in slots]
+        with ThreadPoolExecutor(max_workers=min(len(slots), self._worker_limit())) as pool:
+            futures = [pool.submit(play, slot, events) for slot, events in zip(slots, streams)]
+            for events, future in zip(streams, futures):
+                for call in iter(events.get, None):
+                    handler, args, kwargs = call
+                    handler(*args, **kwargs)
+                future.result()
+
+    def _diplomat_slot(self, ident, host, *, emit, report_model):
         client = self.diplomat_clients[ident]
         started = monotonic()
         location = self.roster[host]['name'] if host is not None else '徒步途中'
+        watch = report_model is not None
 
         def report(event, **fields):
-            return self.report_model(ident, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
+            return report_model(ident, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
 
         turn = DiplomatTurn(self, client, ident, host, report=report if watch else None)
         options = {}
@@ -654,6 +680,7 @@ class DiplomatSession(NativeSession):
         view = self._host_view(turn.host)
         visitor_system = (f'你是纵横家{visitor}，学术头衔为「{academic}」，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
+                          '直接用普通回复发言。有事说事，用结束工具结束会谈。'
                           '开口先给明确主张，再讲它如何改变国势和列国站队。只提足以左右判断的依据。'
                           '直指对方在国策上的误判，可引经据典、用夸张的比喻说明利害。争取一项能兑现的决定。')
         if role == 'monarch':
@@ -667,7 +694,8 @@ class DiplomatSession(NativeSession):
                                '对方追问时再展开执行细节。')
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
                         f'现在接见纵横家{visitor}，学术头衔为「{academic}」。核对本国国策与证据。'
-                        '你可询问、拒绝，或用 award 以国库支付有价值的建议。'
+                        '直接用普通回复发言。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
+                        '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         transcript = []
         interrupted = False
@@ -695,8 +723,11 @@ class DiplomatSession(NativeSession):
                                  panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=True),
                                  round_number=round_number, court=False, report_retry=report_retry,
                                  on_thought=report_thought('diplomat'))
-                transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
-                report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
+                if visiting['text']:
+                    transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
+                    report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
+                elif visiting['done']:
+                    break
                 speaker = f'{host_name}{title}'
                 model = court.cfg['model']
                 report('waiting', speaking=role, round=round_number)
@@ -712,8 +743,10 @@ class DiplomatSession(NativeSession):
                         statement['payment'] = {'ok': False, 'message': str(exc)}
                     else:
                         statement['payment'] = {'ok': True, 'amount': payment['amount']}
-                transcript.append(statement)
-                report('spoken', speaking=role, round=round_number, text=answer['text'])
+                if answer['text'] or 'payment' in statement:
+                    transcript.append(statement)
+                if answer['text']:
+                    report('spoken', speaking=role, round=round_number, text=answer['text'])
                 if visiting['done'] or answer['done']:
                     break
         except Exception as exc:

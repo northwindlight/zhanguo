@@ -7,6 +7,7 @@ from engine.runtime import GameMod, RuleSection, Tool
 from mods.dlc import DIPLOMAT_COURT_DESCRIPTION
 from engine.state import active_unit
 from .config import ZHOU
+from . import strategy
 from .targets import resolve_reference
 
 CAPABILITY = 'native:diplomats'
@@ -93,7 +94,7 @@ class DiplomatOffice:
             raise ValueError('请选择存续国家的 ID')
         return self.call('native:nation-inspection', 'get', actor)
 
-    def initialize(self, configs):
+    def initialize(self, configs, *, strategy_book=True):
         self._write()
         self.library_enabled = True
         if configs:
@@ -108,6 +109,8 @@ class DiplomatOffice:
                                   'notices': []}
                        for cfg in configs}
         for ident, person in self.people.items():
+            if strategy_book:
+                person['strategy_book'] = None
             self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室，下回合起可主动召见。', id=ident)
 
     def has_library(self):
@@ -615,6 +618,23 @@ class DiplomatOffice:
         return tuple((ident, person['host']) for ident, person in self.people.items()
                      if person['journey'] is not None or person['host'] in alive)
 
+    def strategy_status(self, ident):
+        person = self._person(ident)
+        if 'strategy_book' not in person:
+            return None
+        book = person['strategy_book']
+        period = self._period()
+        due_period = book['period'] + strategy.INTERVAL if book is not None else period
+        return {'book': deepcopy(book), 'review_due': period >= due_period, 'next_review': due_period}
+
+    def write_strategy(self, ident, answers):
+        self._write()
+        person = self._person(ident)
+        if 'strategy_book' not in person:
+            raise ValueError('本局未启用纵横战略书。')
+        person['strategy_book'] = {'period': self._period(), **strategy.normalize(answers)}
+        return self.strategy_status(ident)
+
     def academic_status(self, ident):
         person = self._person(ident)
         return {**person['academic'], 'title': academic_title(person)}
@@ -731,9 +751,11 @@ class DiplomatOffice:
                 raise ValueError('Invalid diplomat identity')
             fields = {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}
             required = fields if legacy else fields | {'evidence', 'notices'}
-            if not required <= row.keys() <= required | {'reports', 'academic'}:
+            if not required <= row.keys() <= required | {'reports', 'academic', 'strategy_book'}:
                 raise ValueError('Invalid diplomat record')
             self._validate_reports(row.get('reports', []))
+            if row.get('strategy_book') is not None:
+                strategy.validate(row['strategy_book'], self._period())
             academic = row.setdefault('academic', initial_academic())
             if not isinstance(academic, dict) or set(academic) != {'level', 'next_decay', 'promoted_at'}:
                 raise ValueError('Invalid diplomat academic standing')

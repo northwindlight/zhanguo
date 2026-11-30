@@ -13,6 +13,8 @@ SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
 
 
 def normalize(cfg):
+    if type(cfg.setdefault('diplomat_strategy_book', True)) is not bool:
+        raise ConfigError('config.diplomat_strategy_book: 须为布尔值')
     if 'diplomat_library' in cfg:
         path = cfg['diplomat_library']
         if not isinstance(path, str) or not path.strip() or '\x00' in path:
