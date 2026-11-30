@@ -29,7 +29,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET text = excluded.text
 WHERE books.game = excluded.game AND books.text <> excluded.text
 '''
-_INITIAL_CATALOGUE_REVISION = 10
+_INITIAL_CATALOGUE_REVISION = 11
 _INITIAL_SOURCE = '初始馆藏'
 # Keep the original edition readable by its old ID for existing memories.
 ARCHIVED_PERSUASION = 'book:zhanguo-diplomat-persuasion'
