@@ -29,7 +29,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET text = excluded.text
 WHERE books.game = excluded.game AND books.text <> excluded.text
 '''
-_INITIAL_CATALOGUE_REVISION = 8
+_INITIAL_CATALOGUE_REVISION = 9
 _INITIAL_SOURCE = '初始馆藏'
 # Keep the original edition readable by its old ID for existing memories.
 ARCHIVED_PERSUASION = 'book:zhanguo-diplomat-persuasion'
@@ -47,6 +47,7 @@ _INITIAL_BOOKS = (
     # Seed in reverse chapter order because the catalogue puts newer entries first.
     *((f'{ARCHIVED_PERSUASION}-{number:02}', title, '谋略', filename)
       for number, (title, filename) in reversed(tuple(enumerate(_PERSUASION_CHAPTERS, 1)))),
+    (f'{ARCHIVED_PERSUASION}-06', '说客篇 · 卷六　封面先生', '寓言', 'persuasion-06.md'),
 )
 
 

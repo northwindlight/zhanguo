@@ -1822,11 +1822,12 @@ class TestDiplomats(TestCase):
                                             'arguments': {'limit': 1, 'cursor': page_one['next_cursor']}})['data']
             self.assertEqual(page_two['books'][0]['title'], '列国笔记')
             starter_books = turn.submit('query', {'panel': 'library',
-                  'arguments': {'limit': 7, 'cursor': page_two['next_cursor']}})['data']
+                  'arguments': {'limit': 8, 'cursor': page_two['next_cursor']}})['data']
             books = starter_books['books']
-            self.assertEqual([row['id'] for row in books[:5]],
+            self.assertEqual((books[0]['id'], books[0]['category']), ('book:zhanguo-diplomat-persuasion-06', '寓言'))
+            self.assertEqual([row['id'] for row in books[1:6]],
                              [f'book:zhanguo-diplomat-persuasion-{number:02}' for number in range(1, 6)])
-            self.assertEqual({row['title'] for row in books[5:]}, {'纵横家指南', '谋略篇'})
+            self.assertEqual({row['title'] for row in books[6:]}, {'纵横家指南', '谋略篇'})
             self.assertIsNone(starter_books['next_cursor'])
 
     def test_initial_books_refresh_their_text_and_preserve_existing_collection(self):
@@ -1849,7 +1850,7 @@ class TestDiplomats(TestCase):
             result = turn.submit('query', {'panel': 'library'})
             self.assertTrue(result['ok'], result)
             catalogue = {row['title']: row for row in result['data']['books']}
-            self.assertEqual(len(catalogue), 8)
+            self.assertEqual(len(catalogue), 9)
             self.assertNotIn('说客篇', catalogue)
             self.assertIn('纵横家指南', catalogue)
             self.assertEqual(catalogue['旧馆书稿']['author'], '公孙衍')
@@ -1862,7 +1863,7 @@ class TestDiplomats(TestCase):
             self.assertEqual(old['data']['text'], (sources / 'persuasion.md').read_bytes().decode('utf-8'))
 
             chapters = []
-            for number in range(1, 6):
+            for number in (6, 1, 2, 3, 4, 5):
                 body = (sources / f'persuasion-{number:02}.md').read_bytes().decode('utf-8')
                 heading = body.splitlines()[0].removeprefix('# ')
                 chapters.append((f'说客篇 · {heading}', body))
