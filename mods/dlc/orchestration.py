@@ -197,7 +197,7 @@ class MonarchClient(LLMClient):
         schemas += [schema('plan',self.ui.text(plan_description),sections,(*POLICY_SECTIONS,'gdp_growth_pct')),
                     log_schema('action_log',self.ui.text('orchestration.log_tool'))]
         if self.term is None and hasattr(player, 'court_as_monarch'):
-            schemas.append(schema('court','以君主身份给纵横家寄信或赠金，或召见本国访客。召见须对方同意。',
+            schemas.append(schema('court','以君主身份给纵横家寄信或赠金，或召见本国访客。召见须对方同意，建议用 text 明写希望当面谈的议题。',
                                   {'action':{'type':'string','enum':['gift','letter','invite']},'diplomat':{'type':'string'},
                                    'text':{'type':'string'},'amount':{'type':'integer'}},('action','diplomat')))
         if self.term is None and self.allow_control_request:

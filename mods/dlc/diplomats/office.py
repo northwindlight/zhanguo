@@ -626,7 +626,8 @@ class DiplomatOffice:
             return None
         person['audience'] = None
         if not consent:
-            self._history(person, 'decline_invitation', host=host, role=meeting['role'])
+            action = 'auto_decline_invitation' if consent is None else 'decline_invitation'
+            self._history(person, action, host=host, role=meeting['role'])
             return None
         if self.begin(ident, host):
             return meeting

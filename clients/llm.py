@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass,field
 import json
+from itertools import chain
 from types import SimpleNamespace
 from clients import context as ctx
 from clients import memory
@@ -19,14 +20,29 @@ class LLMState:
     usage:dict=field(default_factory=dict)
     event_cursor:int=0
     generation:int=0
+    thoughts:list=field(default_factory=list)
 
     def to_save(self):
-        return deepcopy({'replay':self.replay,'summaries':self.summaries,'blocks':self.blocks,
-                         'long_memory':self.long_memory,'usage':self.usage,'event_cursor':self.event_cursor,'generation':self.generation,'history':self.history})
+        data={'replay':self.replay,'summaries':self.summaries,'blocks':self.blocks,
+              'long_memory':self.long_memory,'usage':self.usage,'event_cursor':self.event_cursor,
+              'generation':self.generation,'history':self.history}
+        if self.thoughts:data['thoughts']=self.thoughts
+        return deepcopy(data)
 
     @classmethod
     def from_save(cls,data):
-        if not isinstance(data,dict) or set(data)!={'replay','summaries','blocks','long_memory','usage','event_cursor','generation','history'}:raise ValueError('Invalid LLM state')
+        fields={'replay','summaries','blocks','long_memory','usage','event_cursor','generation','history'}
+        if not isinstance(data,dict) or not fields <= data.keys() <= fields | {'thoughts'}:
+            raise ValueError('Invalid LLM state')
+        thoughts=data.get('thoughts', [])
+        if not isinstance(thoughts,list) or any(
+                not isinstance(row,dict) or row.keys()!={'period','phase','generation','text','interrupted'}
+                or type(row['period']) is not int or row['period']<0
+                or type(row['generation']) is not int or row['generation']<0
+                or not isinstance(row['phase'],str) or not row['phase']
+                or not isinstance(row['text'],str) or not row['text']
+                or type(row['interrupted']) is not bool for row in thoughts):
+            raise ValueError('Invalid saved model reasoning')
         data=deepcopy(data)
         if any(not isinstance(data[key],list) for key in ('replay','summaries','blocks','history')) or not isinstance(data['long_memory'],str) or not isinstance(data['usage'],dict) or type(data['event_cursor']) is not int or data['event_cursor']<0:raise ValueError('Invalid LLM state fields')
         if type(data['generation']) is not int or data['generation']<0:raise ValueError('Invalid control generation')
@@ -93,11 +109,86 @@ class LLMClient:
     def _request_config(self):
         return {**self.cfg,'_ui_expand_message':self.presentation.expand_message}
 
-    def _chat_turn(self, messages, tools, *, on_continuation_error=None, request_overrides=None, **kwargs):
+    def _remember_thought(self, period, phase, text, *, interrupted=False):
+        if (period is not None and isinstance(text,str) and text
+                and not ctx.is_archive_reasoning_placeholder(text)):
+            self.state.thoughts.append({'period':period,'phase':phase,'generation':self.state.generation,
+                                        'text':text,'interrupted':interrupted})
+            return True
+        return False
+
+    def _thought_context(self, *, include_actions=False):
+        # Earlier raw replay is still available in saves from before the reasoning archive.
+        history=[]
+        if include_actions and not any(row['phase']=='行动' and row['generation']==self.state.generation
+                                       for row in self.state.thoughts):
+            for record in self.state.replay[-2:]:
+                history.extend({'period':record['turn'],'phase':'行动','text':m['reasoning_content'],
+                                'interrupted':False} for m in record['messages']
+                               if m.get('reasoning_content') and not ctx.is_archive_reasoning_placeholder(m['reasoning_content']))
+        budget=min(12000, max(256,int(self.cfg.get('ctx_window') or 128000)//12))
+        selected=[]
+        for row in chain(reversed(self.state.thoughts), reversed(history)):
+            if row.get('generation',self.state.generation)!=self.state.generation:
+                continue
+            if not include_actions and row['phase']=='行动' and not row['interrupted']:
+                continue
+            context=f"第 {row['period']} 回合 · {row['phase']}"
+            if row['interrupted']:context+='（未完成的推理）'
+            prefix=context+'\n'
+            room=budget-len(prefix)
+            if room<=16:break
+            text=row['text']
+            selected.append(prefix+(text if len(text)<=room else '〔前文省略〕'+text[-(room-6):]))
+            budget-=len(selected[-1])+2
+            if len(selected)==8:break
+        if not selected:return ''
+        return ('【你自己的近期推理】仅供延续思路，推断须按当前事实复核。\n'
+                +'\n\n'.join(reversed(selected)))
+
+    def _chat_turn(self, messages, tools, *, period=None, phase='行动', private_context=None,
+                   on_thought=None, on_continuation_error=None, request_overrides=None, **kwargs):
         config=self._request_config()
         if request_overrides:config.update(request_overrides)
         if on_continuation_error:config['_on_continuation_error']=on_continuation_error
-        return self._provider().chat_turn(messages, tools, config, **kwargs)
+        # Add only to this provider request, because observers and shared dialogue
+        # services can receive the messages constructed by play().
+        if private_context is None and period is not None:
+            notes=self._thought_context(include_actions=True)
+            if notes:messages=[*messages[:-1],{'role':'user','content':notes},messages[-1]]
+        elif private_context and private_context[1]:
+            index,notes=private_context
+            messages=list(messages)
+            messages[index]={**messages[index],'content':messages[index]['content']+'\n\n'+notes}
+        fragments=[]
+
+        def record(text, *, interrupted=False, discarded=False):
+            if self._remember_thought(period,phase,text,interrupted=interrupted) and on_thought:
+                on_thought(text,interrupted=interrupted,discarded=discarded)
+
+        def capture(kind, text):
+            if kind=='thinking':
+                fragments.append(text)
+            elif kind=='reset' and fragments:
+                record(''.join(fragments),interrupted=True,discarded=True)
+                fragments.clear()
+
+        if period is not None:config['_on_reasoning_delta']=capture
+        try:
+            msg,stats=self._provider().chat_turn(messages, tools, config, **kwargs)
+        except Exception:
+            capture('reset','')
+            raise
+        text=msg.get('reasoning_content')
+        streamed=''.join(fragments)
+        interrupted=stats.get('stop_reason') in ('length','max_tokens')
+        if text:
+            record(text,interrupted=interrupted)
+            if streamed and streamed not in text:
+                record(streamed.removeprefix(text),interrupted=True,discarded=True)
+        elif streamed:
+            record(streamed,interrupted=interrupted,discarded=True)
+        return msg,stats
 
     def _system(self,player):
         text=self.ui.system()
@@ -116,7 +207,8 @@ class LLMClient:
             state=player.action_state()
             if state['generation']!=self.state.generation:
                 if state['context'].get('reset_memory'):
-                    self.state=LLMState(usage=deepcopy(self.state.usage),event_cursor=player.events(0)['cursor'],generation=state['generation'])
+                    self.state=LLMState(usage=deepcopy(self.state.usage),event_cursor=player.events(0)['cursor'],
+                                        generation=state['generation'],thoughts=self.state.thoughts)
                 else:self.state.generation=state['generation']
 
     @staticmethod
@@ -231,6 +323,11 @@ class LLMClient:
                     if emit:emit(self.ui.text('llm.compacting',actor=player.actor,attempt=attempt,limit=10))
                     compressed,stats=self._provider().complete_text(prompt,self._request_config(),max_tokens=NO_OUTPUT_LIMIT,tools=[])
                     self._usage(stats)
+                    thought=stats.get('reasoning_content')
+                    interrupted=stats.get('stop_reason') in ('length','max_tokens')
+                    if self._remember_thought(memory.turn,'记忆压缩',thought,interrupted=interrupted) and emit:
+                        label='记忆压缩未完成' if interrupted else '记忆压缩'
+                        emit(self.ui.text('llm.thinking',actor=player.actor,text=f'【{label}】{thought}'))
                     if (isinstance(compressed,str) and len(compressed.strip())>=20
                         and stats.get('stop_reason') not in ('length','max_tokens')):break
                 else:raise ValueError('Empty, too short, or truncated memory compression after 10 attempts')
@@ -258,7 +355,9 @@ class LLMClient:
         tools=self.ui.actions(self._schemas(player));batch=player.events(self.state.event_cursor)
         self._allowed_actions={tool['function']['name'] for tool in tools}
         self._observed_period=obs['period']
-        messages,plan=self._context(player,obs,batch,tools)
+        notes=self._thought_context()
+        messages,plan=self._context(player,obs,batch,tools,extra_input_tokens=ctx.est_tokens(notes))
+        private_context=(len(messages)-1,notes)
         self._dialogue(player,self._opening_dialogue(messages))
         cache_key=self._cache_key(player)
         description=self.ui.context_plan(plan);hit=ctx.rolling_hit(cache_key)
@@ -287,8 +386,13 @@ class LLMClient:
             stream('begin')
             def delta(kind, text):
                 stream('reset' if kind=='reset' else 'delta',kind=kind,text=text)
+            def log_extra_thought(text, *, interrupted, discarded):
+                if emit and discarded:
+                    label='未完成的推理' if interrupted else '流式推理'
+                    emit(self.ui.text('llm.thinking',actor=player.actor,text=f'【{label}】{text}'))
             try:
-                msg,stats=self._chat_turn(messages,tools,
+                msg,stats=self._chat_turn(messages,tools,period=obs['period'],private_context=private_context,
+                    on_thought=log_extra_thought,
                     on_continuation_error=(lambda exc:diagnostic('模型续写',exc,stage=f'{self.cfg.get("model")} · 第 {step+1} 次调用')) if diagnostic else None,
                     on_retry=(lambda attempt,error,wait,total:emit(self.ui.text('llm.retry',actor=player.actor,attempt=attempt,total=total,error=error,wait=wait))) if emit else None,
                     **({'on_delta':delta} if on_stream else {}))
@@ -353,7 +457,9 @@ class LLMClient:
             if not current_observation['can_act']:ended=True
             if self._after_batch(player,messages,emit):
                 obs=player.observe();batch=player.events(self.state.event_cursor)
-                messages,plan=self._context(player,obs,batch,tools)
+                notes=self._thought_context()
+                messages,plan=self._context(player,obs,batch,tools,extra_input_tokens=ctx.est_tokens(notes))
+                private_context=(len(messages)-1,notes)
                 start=len(messages)-1;ended=False
                 continue
             if ended:break

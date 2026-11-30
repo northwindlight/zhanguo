@@ -260,4 +260,6 @@ class GeminiNative:
         compact.update(api_ttft_timeout=limit, api_chunk_timeout=limit)
         with hard_timeout(limit, 'Gemini 记忆压缩超时'):
             msg, stats = self._stream_once(messages, tools, compact)
+        if msg.get('reasoning_content'):
+            stats['reasoning_content'] = msg['reasoning_content']
         return msg['content'], stats

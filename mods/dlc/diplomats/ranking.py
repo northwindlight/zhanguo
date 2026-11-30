@@ -20,14 +20,15 @@ SELECTION = Tool('select_judges', select_judges, description='自行选出至少
 VOTE = Tool('submit_score', submit_score, description='给出 0 到 100 的整数评分和简短理由。')
 
 
-def _model_choice(client, tool, system, facts, validate, *, on_fault):
+def _model_choice(client, tool, system, facts, validate, *, period, on_fault, on_thought):
     error = ''
     for attempt in range(1, 4):
         try:
             response, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
                  {'role': 'user', 'content': json.dumps({**facts, 'previous_error': error}, ensure_ascii=False)}],
-                [tool.schema()], on_continuation_error=lambda exc: on_fault(exc, attempt))
+                [tool.schema()], period=period, phase=tool.name, on_thought=on_thought,
+                on_continuation_error=lambda exc: on_fault(exc, attempt))
             client._usage(stats)
             calls = response.get('tool_calls') or []
             if len(calls) != 1 or calls[0].get('function', {}).get('name') != tool.name:
@@ -85,7 +86,14 @@ def _rule_score(facts):
             'reason': '规则评议以 50 分为中性，按实际资助和书信往来补分。'}
 
 
-def calculate(session, people):
+def calculate(session, people, *, emit=None):
+    def logger(speaker, phase):
+        def log_thought(text, *, interrupted, discarded):
+            if emit:
+                suffix = ' · 未完成' if interrupted else ''
+                emit(f'💭 {speaker} 【第 {session.clock()} 回合 · {phase}{suffix}】{text}')
+        return log_thought
+
     roster = session.roster
     alive = set(session.actors())
     candidates = [{'id': actor, 'name': data['name'], 'extinct': actor not in alive}
@@ -106,9 +114,10 @@ def calculate(session, people):
                  **({'text': entry['text'][:400]} if 'text' in entry else {})}
                 for entry in person['history'][-12:]],
              'correspondence_with': list(dict.fromkeys(m['nation'] for m in person['evidence']['letters'] if 'nation' in m))},
-            lambda args: _selection(args, roster),
+            lambda args: _selection(args, roster), period=session.clock(),
             on_fault=lambda exc, attempt: session.record_fault(
-                '终局评委选择', exc, actor=ident, stage=f'第 {attempt}/3 次'))
+                '终局评委选择', exc, actor=ident, stage=f'第 {attempt}/3 次'),
+            on_thought=logger(f'[纵横家] {person["name"]}', '选择评委'))
         session.diplomat_call('remember', ident, client.to_save())
         if selection is None:
             result['reason'] = '纵横家未提交有效评委名单'
@@ -121,9 +130,10 @@ def calculate(session, people):
                 vote = _model_choice(
                     getattr(judge, 'monarch', judge), VOTE,
                     '你是本局参赛国的君主。请按所见的纵横家实际贡献和可信度评分，每份评分独立。',
-                    {'court': roster[country]['name'], **facts}, _score,
+                    {'court': roster[country]['name'], **facts}, _score, period=session.clock(),
                     on_fault=lambda exc, attempt: session.record_fault(
-                        '终局评分', exc, actor=country, stage=f'{person["name"]} · 第 {attempt}/3 次'))
+                        '终局评分', exc, actor=country, stage=f'{person["name"]} · 第 {attempt}/3 次'),
+                    on_thought=logger(f'{roster[country]["name"]}君主', f'评分 · {person["name"]}'))
             else:
                 vote = _rule_score(facts)
             if vote is not None:

@@ -461,7 +461,7 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='周室本回合已完成国事。'))
 
         def idle(messages, tools):
-            if tools == ['decide_invitation']:
+            if 'decide_invitation' in tools:
                 return reply(call('refuse', 'decide_invitation', accept=False))
             return reply(call('end', 'end_turn'))
 
@@ -695,7 +695,7 @@ class TestDiplomats(TestCase):
             return reply(call('end', 'end_turn'))
 
         def zhang(messages, tools):
-            if tools == ['decide_invitation']:
+            if 'decide_invitation' in tools:
                 trace.append('refused')
                 return reply(call('refuse', 'decide_invitation', accept=False))
             trace.append('regular-slot')
@@ -734,7 +734,8 @@ class TestDiplomats(TestCase):
 
                 def king(messages, tools):
                     if tools == ['audience_reply']:
-                        return reply(call('farewell', 'audience_reply', text='本席已了解，请便。', done=True))
+                        return {**reply(call('farewell', 'audience_reply', text='本席已了解，请便。', done=True)),
+                                'reasoning_content': '周君密谈的推理原文'}
                     if host.clock() == 1:
                         received = next((row['content'] for row in messages if row.get('tool_call_id')=='summon'), None)
                         if received is None:
@@ -743,10 +744,12 @@ class TestDiplomats(TestCase):
                     return reply(call('policy', 'plan', **POLICY))
 
                 def su(messages, tools):
-                    if tools == ['decide_invitation']:
-                        return reply(call('consent', 'decide_invitation', accept=consent))
+                    if 'decide_invitation' in tools:
+                        return {**reply(call('consent', 'decide_invitation', accept=consent)),
+                                'reasoning_content': '苏秦召见答复的推理原文'}
                     if tools == ['audience_reply']:
-                        return reply(call('greeting', 'audience_reply', text='私下所谈之事。'))
+                        return {**reply(call('greeting', 'audience_reply', text='私下所谈之事。')),
+                                'reasoning_content': '苏秦密谈的推理原文'}
                     return reply(call('end', 'end_turn'))
 
                 host = self.start(config(ministers=True), {'zhou': minister, 'king': king, 'su': su,
@@ -758,6 +761,14 @@ class TestDiplomats(TestCase):
                     host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
                                on_call=observer.on_call, on_model=observer.model_event)
                     terminal = '\n'.join(row.args[0] for row in console.write.call_args_list)
+                    panels = ' '.join((row.kwargs.get('note') or '') for row in console.set_panel.call_args_list)
+                self.assertIn('答复召见 1/5 · 本轮后剩 4 轮', panels)
+                thoughts = observer.thoughts.read_text()
+                self.assertIn('💭 [纵横家] 苏秦 【第 1 回合 · 召见答复 1/5】苏秦召见答复的推理原文', thoughts)
+                self.assertNotIn('苏秦召见答复的推理原文', path.read_text())
+                if consent:
+                    self.assertIn('💭 [纵横家] 苏秦 【第 1 回合 · 密谈 1/8】苏秦密谈的推理原文', thoughts)
+                    self.assertIn('💭 周君主 【第 1 回合 · 密谈 1/8】周君密谈的推理原文', thoughts)
                 result = ('苏秦接受了召见，已和君主谈完，本回合不能再自行活动。' if consent
                           else '苏秦谢绝了君主的召见，这回合仍可自行活动。')
                 self.assertEqual(len(model_receipts), 1)
@@ -987,8 +998,9 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             if host.clock() == 0:
                 return reply(call('end', 'end_turn'))
-            if tools == ['decide_invitation']:
-                self.assertEqual(json.loads(messages[-1]['content'])['role'], '君主')
+            if 'decide_invitation' in tools:
+                invitation = next(m['content'] for m in messages if m['content'].startswith('{"host":'))
+                self.assertEqual(json.loads(invitation)['role'], '君主')
                 self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
@@ -1012,6 +1024,96 @@ class TestDiplomats(TestCase):
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('gift', ZHOU), ('letter', ZHOU)])
 
+    def test_invitation_can_query_then_accept_and_keep_each_speakers_thoughts_private(self):
+        cfg = config()
+        reviews, audience_phases = [], []
+
+        def visitor(messages, tools):
+            request = json.dumps(messages, ensure_ascii=False)
+            if 'decide_invitation' in tools:
+                self.assertIn('出发前就打算见周王', request)
+                reviews.append(messages[-1]['content'])
+                if len(reviews) == 1:
+                    return {**reply(call('inspect', 'review_invitation', panel='host')),
+                            'reasoning_content': '访客私下衡量是否赴会'}
+                self.assertIn('周首辅面板', request)
+                self.assertIn('访客私下衡量是否赴会', request)
+                return {**reply(call('yes', 'decide_invitation', accept=True)),
+                        'reasoning_content': '访客决定带着旧计划赴会'}
+            if tools == ['audience_reply']:
+                self.assertIn('访客决定带着旧计划赴会', request)
+                self.assertNotIn('周王自己的密谈推理', request)
+                if audience_phases:
+                    self.assertIn('访客第一轮的密谈推理', request)
+                response = ('访客第二轮的密谈推理' if audience_phases else '访客第一轮的密谈推理')
+                audience_phases.append(response)
+                return {**reply(call('tell', 'audience_reply', text='访客公开发言', done=len(audience_phases)==2)),
+                        'reasoning_content': response}
+            if host.clock() == 2:
+                self.assertIn('访客决定带着旧计划赴会', request)
+                self.assertIn('访客第二轮的密谈推理', request)
+                self.assertNotIn('周王自己的密谈推理', request)
+            return {**reply(call('end', 'end_turn')), 'reasoning_content': '出发前就打算见周王'}
+
+        def court(messages, tools):
+            request = json.dumps(messages, ensure_ascii=False)
+            self.assertNotIn('访客决定带着旧计划赴会', request)
+            self.assertNotIn('访客第一轮的密谈推理', request)
+            if tools == ['audience_reply']:
+                self.assertIn('访客公开发言', request)
+                return {**reply(call('retort', 'audience_reply', text='周王公开发言')),
+                        'reasoning_content': '周王自己的密谈推理'}
+            return reply(call('plan', 'plan', text='维持周王室国策。'), call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': court, 'su': visitor, 'zhang': lambda *_: reply(call('end','end_turn'))})
+        host.cycle()
+        receipt = host.player(ZHOU).submit('court', {'action':'invite','diplomat':SU, 'text':'请来讨论变法'})
+        self.assertEqual(receipt['data']['meeting'], 'completed')
+        self.assertEqual(len(audience_phases), 2)
+        self.assertIn('本轮结束后还剩 4 轮', reviews[0])
+        self.assertIn('本轮结束后还剩 3 轮', reviews[1])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            with self.assertRaises(SaveFormatError):
+                host.save(path)
+            host.cycle()
+            host.save(path)
+            host = GameHost.load(path, cfg)
+            own = [row['text'] for row in host.diplomat_clients[SU].state.thoughts]
+            self.assertEqual(own, ['出发前就打算见周王', '访客私下衡量是否赴会', '访客决定带着旧计划赴会',
+                                   '访客第一轮的密谈推理', '访客第二轮的密谈推理'])
+            self.assertEqual([row['text'] for row in host.clients[ZHOU].state.thoughts],
+                             ['周王自己的密谈推理'] * 2)
+            host.cycle()
+
+    def test_invitation_counts_down_five_rounds_and_auto_declines_without_a_choice(self):
+        reviews, ordinary = [], []
+
+        def court(*_):
+            return reply(call('plan', 'plan', text='维持周王室国策。'), call('end', 'end_turn'))
+
+        def visitor(messages, tools):
+            if 'decide_invitation' in tools:
+                reviews.append(messages[-1]['content'])
+                return {'content': '再考虑一下', 'reasoning_content': f'第{len(reviews)}轮考虑中'}
+            ordinary.append(host.clock())
+            if host.clock() == 1:
+                self.assertIn('第5轮考虑中', json.dumps(messages, ensure_ascii=False))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(config(), {'zhou': court, 'su': visitor, 'zhang': lambda *_: reply(call('end','end_turn'))})
+        host.cycle()
+        result = host.player(ZHOU).submit('court', {'action':'invite','diplomat':SU})
+        self.assertEqual(result['data']['meeting'], 'auto_declined')
+        person = host.diplomat_call('read', SU)
+        self.assertEqual(person['history'][-1]['action'], 'auto_decline_invitation')
+        self.assertEqual(person['last_period'], 0)
+        self.assertEqual(len(reviews), 5)
+        for remaining, text in zip(range(4,-1,-1), reviews):
+            self.assertIn(f'本轮结束后还剩 {remaining} 轮', text)
+        host.cycle()
+        self.assertEqual(ordinary, [0,1])
+
     def test_declined_summons_consumes_the_quota_and_reloads_at_the_next_boundary(self):
         cfg = config()
 
@@ -1020,7 +1122,7 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='本回合已结束国事。'))
 
         def visitor(messages, tools):
-            if tools == ['decide_invitation']:
+            if 'decide_invitation' in tools:
                 return reply(call('decline', 'decide_invitation', accept=False))
             return reply(call('end', 'end_turn'))
 

@@ -149,10 +149,18 @@ class Observer:
         speaker=fields['speaker']
         if stage=='spoken':
             echo_line(f'🗣 【密谈 {fields["round"]}/{fields["limit"]}】{speaker} {fields["text"]}')
+        elif stage=='thought':
+            label=speaker
+            if speaker==fields['visitor']:
+                label=f'[纵横家] {speaker.removesuffix("（纵横家）")}'
+            suffix=' · 未完成' if fields['interrupted'] else ''
+            heading=f'【第 {fields["period"]} 回合 · {fields["phase"]} {fields["round"]}/{fields["limit"]}{suffix}】'
+            self.model_output(f'💭 {label} {heading}{fields["text"]}')
         elif panel:
             heading=f'【密谈】{fields["court"]}与{fields["visitor"]}'
             if stage=='consent':
-                status=f'等待 {speaker} 答复召见'
+                status=(f'{speaker} 答复召见 {fields["round"]}/{fields["limit"]} · '
+                        f'本轮后剩 {fields["remaining"]} 轮，届时无答复则自动拒绝')
             else:
                 heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
                 status=f'{speaker}正在发言'

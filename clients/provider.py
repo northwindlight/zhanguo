@@ -575,6 +575,16 @@ def _openai_client(cfg: dict, timeout: float):
     return _sdk("openai").OpenAI(api_key=key, base_url=str(cfg.get("base_url") or "").rstrip("/"), **options)
 
 
+def _reasoning_stream(cfg, on_delta):
+    capture=cfg.get('_on_reasoning_delta')
+    if not capture:return on_delta
+
+    def delta(kind,text):
+        if kind in ('thinking','reset'):capture(kind,text)
+        _stream_notify(on_delta,kind,text)
+    return delta
+
+
 def _retry_stream(stream_once, messages, tools, cfg, on_retry=None, on_delta=None):
     """带重试窗口的流式调用（三条提供方同一套分类与退避）。
 
@@ -594,6 +604,7 @@ def _retry_stream(stream_once, messages, tools, cfg, on_retry=None, on_delta=Non
     retries = max(1, int(cfg.get("api_retries", 3)))
     backoff = float(cfg.get("api_retry_wait", 2.0))
     last: Exception | None = None
+    on_delta=_reasoning_stream(cfg,on_delta)
     for attempt in range(1, retries + 1):
         try:
             _stream_notify(on_delta, 'reset', '')
@@ -631,6 +642,7 @@ def _tailing_continue(stream_once, messages, tools, cfg, msg, stats, on_delta=No
     续写请求里**不带 reasoning_content**：被截断的思考没有签名/加密内容，带着它去
     撞 400 不值得（开思考时 prefill 也是官方明令不许的）。
     """
+    on_delta=_reasoning_stream(cfg,on_delta)
     left = int(cfg.get("anthropic_tail_max", 2))
     while (left > 0 and stats.get("stop_reason") == "max_tokens"
            and not msg.get("tool_calls")):
@@ -870,6 +882,8 @@ class OpenAICompat:
         text = str((choice.get("message") or {}).get("content") or "").strip()
         stats = _nonstream_stats(payload.get("usage"), text, time.time() - wall0)
         stats["stop_reason"] = choice.get("finish_reason")
+        if reasoning := (choice.get("message") or {}).get("reasoning_content"):
+            stats["reasoning_content"] = reasoning
         return text, stats
 
 
@@ -1223,6 +1237,10 @@ class ResponsesCompat:
             stats["out_tokens"] = est_tokens(text)
         stats["stop_reason"] = _responses_stop(r.get("status"),
                                                r.get("incomplete_details") or {})
+        reasoning = ''.join(str(part.get('text') or '')
+                            for item in (r.get('output') or []) if item.get('type')=='reasoning'
+                            for part in (item.get('summary') or []))
+        if reasoning:stats['reasoning_content']=reasoning
         return text, stats
 
 
@@ -1696,6 +1714,9 @@ class AnthropicCompat:
             stats["estimated"] = True               # 同 chat_turn：没报就当没报，别装成 0
             stats["out_tokens"] = est_tokens(text)
         stats['stop_reason'] = payload.get('stop_reason')
+        reasoning = ''.join(str(b.get('thinking') or '') for b in (payload.get('content') or [])
+                            if b.get('type')=='thinking')
+        if reasoning:stats['reasoning_content']=reasoning
         return text, stats
 
 

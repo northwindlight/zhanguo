@@ -1,11 +1,12 @@
 """A country's normal turn ends before its visitors get their independent slots."""
+from copy import deepcopy
 from functools import cached_property
 import json
 from time import monotonic, sleep
 
 from clients import memory
 from clients.model_view import ModelView
-from clients.provider import EndpointError, retry_tag
+from clients.provider import EndpointError, REPLAY_KEY, retry_tag
 from engine.api import BoundPlayer, api_entry
 from engine.player import API_VERSION, wire
 from engine.runtime import Tool, ToolArgumentError
@@ -22,6 +23,7 @@ from .presentation import dialogue_text, personal_panel
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
 AUDIENCE_RETRIES = 5
 AUDIENCE_TEXT_LIMIT = 6000
+INVITATION_LIMIT = 5
 
 
 class InvalidAudienceReply(ValueError):
@@ -43,7 +45,8 @@ COURT_REPLY = Tool('audience_reply', court_reply,
                                '可用 award 从国库批准支付整数金币。done 为真表示结束接见。')
 
 
-def reply(client, system, context, transcript, *, panels, round_number, court, report_retry, closing=False):
+def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
+          on_thought=None, closing=False):
     tool = COURT_REPLY if court else DIPLOMAT_REPLY
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -67,7 +70,9 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 [{'role': 'system', 'content': system},
                  *({'role': 'user', 'content': panel} for panel in panels()),
                  {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
-                tools, request_overrides={'api_retries': 1, 'anthropic_tail_max': 0})
+                tools, period=context.get('period'),
+                phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
+                on_thought=on_thought, request_overrides={'api_retries': 1, 'anthropic_tail_max': 0})
             client._usage(stats)
             if stats.get('stop_reason') in ('length', 'max_tokens'):
                 raise InvalidAudienceReply('模型输出达到长度上限，发言没有完成')
@@ -150,8 +155,14 @@ def decide_invitation(actor, diplomat, accept: bool):
     pass
 
 
+def review_invitation(actor, diplomat, panel: str):
+    pass
+
+
 INVITATION_REPLY = Tool('decide_invitation', decide_invitation,
-                        description='同意或拒绝召见。拒绝保留本回合的普通活动机会。')
+                        description='主动选择接受或拒绝并结束召见答复。接受进行密谈，拒绝保留本回合个人行动。')
+INVITATION_REVIEW = Tool('review_invitation', review_invitation,
+                         description='考虑是否赴会。panel=host 查当地首辅面板，inbox 查自己近期来信，history 查近期个人记录。')
 
 
 class DiplomatPlayer(BoundPlayer):
@@ -269,7 +280,8 @@ class DiplomatSession(NativeSession):
         state = self.diplomat_call('to_save')
         if state['ranking'] is not None:
             return False
-        ranking = calculate(self, state['people'])
+        watching = not any(client.kind == 'human' for client in self.clients.values())
+        ranking = calculate(self, state['people'], emit=emit if watching else None)
         self.diplomat_call('publish_ranking', ranking)
         if emit and ranking:
             entries = [f'{row["position"]}. {row["name"]} {row["score"]:g} 分'
@@ -375,15 +387,17 @@ class DiplomatSession(NativeSession):
                 })
 
         if verb == 'invite':
-            report('consent', speaking='diplomat')
             try:
-                consent = self._invite_consent(turn, data)
+                consent = self._invite_consent(turn, data, report)
             finally:
+                self.diplomat_call('remember', ident, client.to_save())
                 report('close')
             if not consent:
-                self.diplomat_call('take_audience', ident, host, consent=False)
-                return {**receipt, 'data': {**data, 'meeting': 'declined'},
-                        'message': '纵横家拒绝召见，保留本回合活动。'}
+                self.diplomat_call('take_audience', ident, host, consent=consent)
+                outcome = 'auto_declined' if consent is None else 'declined'
+                message = ('纵横家未明确答复，自动拒绝召见，保留本回合活动。' if consent is None
+                           else '纵横家拒绝召见，保留本回合活动。')
+                return {**receipt, 'data': {**data, 'meeting': outcome}, 'message': message}
 
         def meet():
             meeting = self.diplomat_call('take_audience', ident, host)
@@ -419,29 +433,80 @@ class DiplomatSession(NativeSession):
         return {**receipt, 'data': {**data, 'accepted': True, 'meeting': outcome['status']},
                 '_private_dialogue': outcome['dialogue']}
 
-    def _invite_consent(self, turn, meeting):
+    def _invite_consent(self, turn, meeting, report):
         personal = turn.observe()['facts']
-        lines = {'host': personal['host_name'], 'role': ROLE_NAMES[meeting['role']],
-                 'invitation': meeting['text'], 'wallet': personal['gold']}
-        try:
-            msg, stats = turn.client._chat_turn(
-                [{'role': 'system', 'content': '你是纵横家。请用 decide_invitation 表示是否接受本轮召见。'},
-                 {'role': 'user', 'content': personal_panel(turn.client.ui.receipts, personal, in_audience=True)},
-                 {'role': 'user', 'content': json.dumps(lines, ensure_ascii=False)}],
-                [INVITATION_REPLY.schema()],
-                on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc,
-                    stage=f'{lines["host"]}{lines["role"]} · {turn.client.cfg["model"]}'))
-            turn.client._usage(stats)
-            calls = msg.get('tool_calls') or []
-            if len(calls) != 1 or calls[0].get('function', {}).get('name') != 'decide_invitation':
-                raise ValueError('召见答复必须调用 decide_invitation 一次')
-            arguments = json.loads(calls[0]['function'].get('arguments') or '{}')
-            if not isinstance(arguments, dict) or set(arguments) != {'accept'} or not isinstance(arguments['accept'], bool):
-                raise ValueError('召见答复的 accept 必须为布尔值')
-            return arguments['accept']
-        except (EndpointError, TimeoutError, ValueError, TypeError) as exc:
-            turn.report_fault('答复召见', exc, stage=f'{lines["host"]}{lines["role"]} · {turn.client.cfg["model"]}')
-            return False
+        host, role = personal['host_name'], ROLE_NAMES[meeting['role']]
+        invitation = {'host': host, 'role': role, 'invitation': meeting['text'], 'wallet': personal['gold']}
+        system = ('你是纵横家，正在考虑是否接受朝廷召见。你可以先思考、陈述想法或用 review_invitation 查资料。'
+                  '准备好后，只调用一次 decide_invitation 选择接受或拒绝并结束答复。'
+                  '接受占用本回合个人行动，拒绝保留。到最后一轮仍无有效决定，将自动拒绝。')
+        messages = [{'role': 'system', 'content': system},
+                    {'role': 'user', 'content': personal_panel(turn.client.ui.receipts, personal, in_audience=True)},
+                    {'role': 'user', 'content': json.dumps(invitation, ensure_ascii=False)}]
+        schemas = [INVITATION_REVIEW.schema(), INVITATION_REPLY.schema()]
+        stage = f'{host}{role} · {turn.client.cfg["model"]}'
+        for number in range(1, INVITATION_LIMIT + 1):
+            remaining = INVITATION_LIMIT - number
+            report('consent', speaking='diplomat', round=number, limit=INVITATION_LIMIT, remaining=remaining)
+
+            def log_thought(text, *, interrupted, discarded):
+                report('thought', speaking='diplomat', round=number, limit=INVITATION_LIMIT,
+                       phase='召见答复', text=text, interrupted=interrupted)
+
+            countdown = (f'召见答复第 {number}/{INVITATION_LIMIT} 轮。本轮结束后还剩 {remaining} 轮。'
+                         '最后一轮结束仍未有效选择接受或拒绝，系统将自动拒绝。')
+            messages.append({'role': 'user', 'content': countdown})
+            try:
+                msg, stats = turn.client._chat_turn(
+                    messages, schemas, period=turn.period, phase=f'召见答复 · {host}{role} · 第 {number} 轮',
+                    on_thought=log_thought, on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc, stage=stage))
+                turn.client._usage(stats)
+            except (EndpointError, TimeoutError) as exc:
+                turn.report_fault('答复召见', exc, stage=f'{stage} · 第 {number} 轮')
+                return None
+
+            try:
+                calls = msg.get('tool_calls') or []
+                if stats.get('stop_reason') in ('length', 'max_tokens'):
+                    raise ValueError('输出达到长度上限，当前轮没有形成有效决定')
+                if not isinstance(calls, list) or any(not isinstance(call, dict)
+                        or not isinstance(call.get('function'), dict) for call in calls):
+                    raise ValueError('召见答复的工具调用格式不正确')
+                if any((call.get('function') or {}).get('name') == INVITATION_REPLY.name for call in calls):
+                    if len(calls) != 1:
+                        raise ValueError('要结束答复，请单独调用 decide_invitation 一次')
+                    args = json.loads(calls[0]['function'].get('arguments') or '{}')
+                    if not isinstance(args, dict) or args.keys() != {'accept'} or type(args['accept']) is not bool:
+                        raise ValueError('召见答复的 accept 必须为布尔值')
+                    return args['accept']
+                ids = [call.get('id') for call in calls]
+                if any(not isinstance(ident, str) or not ident for ident in ids) or len(set(ids)) != len(ids):
+                    raise ValueError('查询调用缺少有效编号，请重新查询')
+            except (ValueError, TypeError) as exc:
+                messages.append({'role': 'user', 'content': str(exc)})
+                continue
+
+            if calls or msg.get('content'):
+                assistant = {key: deepcopy(msg[key]) for key in ('content', 'tool_calls', REPLAY_KEY) if key in msg}
+                messages.append({**assistant, 'role': 'assistant'})
+            for call in calls:
+                fn = call.get('function') or {}
+                try:
+                    args = json.loads(fn.get('arguments') or '{}')
+                    if fn.get('name') != INVITATION_REVIEW.name or not isinstance(args, dict) or args.keys() != {'panel'}:
+                        raise ValueError('只可调用 review_invitation 查询，需填写 panel')
+                    panel = args['panel']
+                    if panel == 'host':
+                        data = turn.query('host')
+                    elif panel in ('history', 'inbox'):
+                        data = personal[f'recent_{panel}']
+                    else:
+                        raise ValueError('panel 可填 host、history 或 inbox')
+                    content = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+                except (ValueError, TypeError) as exc:
+                    content = str(exc)
+                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': content})
+        return None
 
     def _play_actor(self, actor, *, emit, **callbacks):
         started = monotonic()
@@ -569,6 +634,12 @@ class DiplomatSession(NativeSession):
         def report_retry(exc, number):
             diagnostic(exc, action=f'密谈发言重试 {number}/{AUDIENCE_RETRIES}')
 
+        def report_thought(speaking):
+            def log_thought(text, *, interrupted, discarded):
+                report('thought', speaking=speaking, round=round_number, phase='密谈',
+                       text=text, interrupted=interrupted)
+            return log_thought
+
         try:
             for round_number in range(1, AUDIENCE_LIMIT + 1):
                 speaker = f'{visitor}（纵横家）'
@@ -576,7 +647,8 @@ class DiplomatSession(NativeSession):
                 report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, context, transcript,
                                  panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=True),
-                                 round_number=round_number, court=False, report_retry=report_retry)
+                                 round_number=round_number, court=False, report_retry=report_retry,
+                                 on_thought=report_thought('diplomat'))
                 transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
                 report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
                 speaker = f'{host_name}{title}'
@@ -584,7 +656,8 @@ class DiplomatSession(NativeSession):
                 report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
                                panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=False),
-                               round_number=round_number, court=True, closing=visiting['done'], report_retry=report_retry)
+                               round_number=round_number, court=True, closing=visiting['done'],
+                               report_retry=report_retry, on_thought=report_thought(role))
                 statement = {'speaker': role, 'text': answer['text']}
                 if answer['award']:
                     try:

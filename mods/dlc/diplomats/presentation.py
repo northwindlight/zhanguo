@@ -73,6 +73,10 @@ def personal_panel(ctx, facts, *, in_audience=False):
             lines.append(text('diplomat.panel.unread_help'))
         inbox = [row for row in inbox if row is not latest]
     if not in_audience:
+        for row in facts['recent_history']:
+            if row['period'] == facts['period'] and row['action'] in ('decline_invitation', 'auto_decline_invitation'):
+                lines.append(text('diplomat.panel.' + row['action'],
+                                  host=names.get(row['host'], row['host']), role=text(f'content.{row["role"]}')))
         if audience := facts.get('audience'):
             role = text(f'content.{audience["role"]}')
             lines.append(text('diplomat.panel.appointment', role=role, reason=audience['text']))

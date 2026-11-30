@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from tests import test_world_domains as fixtures
 from clients.llm import LLMClient,LLMState,assert_paired
-from clients.provider import NO_OUTPUT_LIMIT
+from clients.provider import NO_OUTPUT_LIMIT,_retry_stream
 from ruleai.v11plus import RuleClient,RuleState
 from ruleai.v13 import RuleClient as V13Client, RuleState as V13State
 from ruleai.v14 import RuleClient as V14Client
@@ -60,6 +60,32 @@ class TestPlayerClients(unittest.TestCase):
         self.assertNotIn(marker,str(messages))
         self.assertIn(genuine,str(messages))
         assert_paired(messages)
+
+    def test_thought_archive_preserves_both_failed_stream_and_success_after_replay_is_pruned(self):
+        class StreamBackend:
+            def __init__(self):
+                self.calls=0
+
+            def chat_turn(self,messages,tools,cfg,**kwargs):
+                return _retry_stream(self.respond,messages,tools,cfg,**kwargs)
+
+            def respond(self,messages,tools,cfg,on_delta):
+                self.calls+=1
+                if self.calls==1:
+                    on_delta('thinking','断线前已收到的推理')
+                    raise TimeoutError('synthetic failure')
+                on_delta('thinking','完成请求的推理')
+                return {'content':'','reasoning_content':'完成请求的推理',
+                        'tool_calls':[call('plan','plan',text='生产优先'),
+                                      call('end','end_turn',summary='本期已经完成')]},{}
+
+        world=self.world()
+        client=LLMClient({'api_retries':2,'api_retry_wait':0},backend=StreamBackend())
+        self.assertTrue(all(r['ok'] for r in client.play(world.runtime.player(world,Q))))
+        client.state.replay.clear()
+        saved=LLMState.from_save(json.loads(json.dumps(client.state.to_save())))
+        self.assertEqual([(r['text'],r['interrupted']) for r in saved.thoughts],
+                         [('断线前已收到的推理',True),('完成请求的推理',False)])
 
     def test_registry_has_only_active_version_and_rejects_all_retired_names(self):
         self.assertEqual(rule_ai.versions(),('v14','v13','v11plus'));self.assertEqual(rule_ai.resolve()[0],'v13')

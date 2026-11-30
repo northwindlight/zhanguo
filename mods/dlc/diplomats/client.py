@@ -134,7 +134,7 @@ class DiplomatClient(LLMClient):
                            '引用馆藏时注明出处，局势与行动以本局事实和回执为准。')
         return text + '可用 query(panel=guide) 重读私人指南。'
 
-    def _context(self, player, obs, batch, tools):
+    def _context(self, player, obs, batch, tools, *, extra_input_tokens=0):
         personal = obs['facts']
         period = obs['period']
         arrived = any(row['period'] == period and row['action'] in ('walk_arrival', 'refuge')
@@ -142,7 +142,7 @@ class DiplomatClient(LLMClient):
         if personal['host'] is not None and (period == 0 or arrived):
             obs = {**obs, 'host_panel': player.query('host')}
         opening_tokens = 0 if self.library_enabled else GUIDE_TOKENS[self.guide_revision]
-        return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens)
+        return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens+extra_input_tokens)
 
     def _tail(self, obs, batch, tool_tokens):
         panel = personal_panel(self.ui.receipts, obs['facts'])
