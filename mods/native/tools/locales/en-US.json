@@ -204,6 +204,7 @@
   "tool.caption.market": "Market",
   "tool.caption.report": "Reports",
   "tool.caption.building_economics": "Building Economics",
+  "tool.site_planning.after_academy": "Once the {name} is completed, {costs}",
   "tool.caption.buy": "Buy",
   "tool.caption.sell": "Sell",
   "tool.bank.head": "Cash {cash} | credit limit {credit}",

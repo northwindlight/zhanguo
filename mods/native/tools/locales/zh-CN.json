@@ -204,6 +204,7 @@
   "tool.caption.market": "市场",
   "tool.caption.report": "经济报表",
   "tool.caption.building_economics": "建筑收益",
+  "tool.site_planning.after_academy": "{name}落成后 {costs}",
   "tool.caption.buy": "购入",
   "tool.caption.sell": "售出",
   "tool.bank.head": "现金{cash}｜信用额度{credit}",

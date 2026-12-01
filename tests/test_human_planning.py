@@ -176,6 +176,9 @@ class TestHumanPlanning(unittest.TestCase):
         self.assertIn('建筑位占',prose)
         self.assertIn('可用库存',prose)
         self.assertIn('实付',prose)
+        self.assertIn('工程院 暂不可建',prose)
+        self.assertIn('工程院落成后',prose)
+        self.assertNotIn('书院',prose)
         self.assertIn('本回合剩余征兵额度',prose)
         self.assertLess(len(prose),len(observer.format(panel))//2)
         for count in (0,-1,True,1.5,'1'):
