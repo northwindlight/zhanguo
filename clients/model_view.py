@@ -117,12 +117,14 @@ class ModelView:
         parts=[]
         panels=self._panel_names()
         if panels:
-            parts.append(self.text.resolve('llm.query_panels','按工具表用 query(panel=…) 查面板。'))
+            parts.append(self.text.resolve('llm.query_panels','query(panel=…) 可查 {panels}。',
+                                           panels='、'.join(panels)))
         else:
             parts.append('只读查询用工具表里标着「只读」的工具；每个工具的说明写明参数与用途。')
         commands=self._command_tools()
         if commands and self.role!='monarch':
-            parts.append(self.text.resolve('llm.action_schema','用各工具的 action 选动作，参数以工具表为准。'))
+            parts.append(self.text.resolve('llm.action_schema','{commands} 按 action 选动作。',
+                                           commands='、'.join(commands)))
         parts.append('规则用 player_rules(topic)；近讯在状态末尾。')
         if 'news' in panels:parts.append('完整事件用 query(panel=news)。')
         if 'manual' in panels:
