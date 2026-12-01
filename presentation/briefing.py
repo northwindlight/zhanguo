@@ -263,6 +263,9 @@ def sections(ui, observation, events, cues, key=lambda value: value, vision=Fals
     for key, title in PANELS:
         data = facts.get(key)
         if strategic and key == 'market':
+            rules = data.get('automatic', {}).get('rules') if isinstance(data, dict) else None
+            if rules:
+                out.append(('market', panel(ui, 'automatic_trade_rules', rules, actor)))
             continue
         if strategic and key == 'bank' and isinstance(data, dict):
             data = {key: value for key, value in data.items() if key != 'purchases'}

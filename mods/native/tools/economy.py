@@ -164,16 +164,79 @@ def _market(data, args, actor, ctx):
         if key in inventory:
             line += ctx.text('tool.market.inventory', inventory=_num(inventory[key]), reference=_num(reference.get(key)))
         lines.append(line)
-    automatic=data.get('automatic',{})
-    for rule in automatic.get('rules',[]):
-        lines.append(f'自动交易 {ctx.label("content",rule["resource"])} · '+('启用' if rule['enabled'] else '暂停')+
-                     f'；低于 {rule["buy_below"]} 买至目标（每期≤{rule["buy_limit"]}），高于 {rule["sell_above"]} 卖至保留量（每期≤{rule["sell_limit"]}），保留金币 {rule["reserve_gold"]}；买价上限 {rule["max_buy_price"]} / 卖价下限 {rule["min_sell_price"]}（null为关闭/不限）')
+    automatic = data.get('automatic', {})
+    if automatic.get('rules'):
+        lines.append(_automatic_rules(automatic['rules'], args, actor, ctx))
     if automatic.get('last'):
-        lines.append(f'最近自动交易：第 {automatic["last"]["period"]+1} 期')
-        for order in automatic['last']['orders']:
-            lines.append('  '+ctx.label('content',order['resource'])+' '+('买' if order['side']=='buy' else '卖')+
-                f' {order["quantity"]}/{order["requested"]}；'+(f'{order["gold"]} 金' if order['quantity'] else order.get('reason','未成交')))
+        lines.append(_auto_trade_execution(automatic['last'], ctx))
     return '\n'.join(lines)
+
+
+def _auto_trade_title(resource, ctx):
+    return ctx.text('tool.auto_trade.caption', resource=ctx.label('content', resource))
+
+
+def _auto_trade_caption(args, actor, receipt, ctx):
+    if receipt.get('automatic') == 'auto_trades':
+        return ctx.text('tool.auto_trade.execution')
+    return _auto_trade_title(args.get('resource', ''), ctx)
+
+
+def _auto_trade_rule(rule, ctx):
+    caption = _auto_trade_title(rule['resource'], ctx)
+    parts = [ctx.text('tool.auto_trade.enabled' if rule['enabled'] else 'tool.auto_trade.paused')]
+    for side, threshold, bound in (('buy', 'buy_below', 'max_buy_price'),
+                                   ('sell', 'sell_above', 'min_sell_price')):
+        if rule[threshold] is None:
+            continue
+        direction = ctx.text('tool.auto_trade.' + side, target=rule[threshold], limit=rule[side + '_limit'])
+        if rule[bound] is not None:
+            direction += ctx.text('tool.auto_trade.' + side + '_price', price=rule[bound])
+        parts.append(direction)
+    if rule['buy_below'] is None and rule['sell_above'] is None:
+        parts.append(ctx.text('tool.auto_trade.no_directions'))
+    if rule['reserve_gold']:
+        parts.append(ctx.text('tool.auto_trade.reserve', gold=rule['reserve_gold']))
+    return ctx.text('tool.auto_trade.rule', caption=caption, details=ctx.text('tool.auto_trade.separator').join(parts))
+
+
+def _automatic_rules(rules, args, actor, ctx):
+    return '\n'.join([ctx.text('tool.auto_trade.rules'), *(_auto_trade_rule(rule, ctx) for rule in rules)])
+
+
+def _auto_trade_execution(data, ctx):
+    lines = [ctx.text('tool.auto_trade.execution_turn', title=ctx.text('tool.auto_trade.execution'),
+                      period=data['period'])]
+    for order in data['orders']:
+        side = order['side']
+        resource = ctx.label('content', order['resource'])
+        if not order['quantity']:
+            lines.append(ctx.text('tool.auto_trade.blocked_' + side, resource=resource,
+                                  requested=order['requested'], reason=order['reason']))
+            continue
+        trade = order['trade']
+        lines.append(ctx.text('tool.auto_trade.filled_' + side, resource=resource,
+                              quantity=order['quantity'], requested=order['requested'],
+                              gold=order['gold'], average=_num(order['exact_total'] / order['quantity']),
+                              remaining=_num(trade['remaining'])) + _churn(trade, ctx))
+    return '\n'.join(lines)
+
+
+def _auto_trade_receipt(args, receipt, actor, ctx):
+    if not receipt['ok']:
+        return None
+    data = receipt['data']
+    if receipt.get('automatic') == 'auto_trades':
+        return _auto_trade_execution(data, ctx)
+    return _auto_trade_rule(data, ctx)
+
+
+def _remove_auto_trade_receipt(args, receipt, actor, ctx):
+    if not receipt['ok']:
+        return None
+    data = receipt['data']
+    return ctx.text('tool.auto_trade.removed' if data['removed'] else 'tool.auto_trade.absent',
+                    caption=_auto_trade_title(data['resource'], ctx))
 
 
 def _reports(data, args, actor, ctx):
@@ -278,9 +341,12 @@ def _churn(data, ctx):
 
 # 同一贡赋视图也供模型开回合的资源简报使用，不另暴露查询工具。
 PANELS = {'econ': _econ, 'market': _market, 'production_tribute': _tribute,
-          'production_tribute_receivables': _tribute_receivables}
-RECEIPTS = {'buy': _trade('buy'), 'sell': _trade('sell'), 'report': _report, 'building_economics': _economics_receipt}
+          'production_tribute_receivables': _tribute_receivables, 'automatic_trade_rules': _automatic_rules}
+RECEIPTS = {'buy': _trade('buy'), 'sell': _trade('sell'), 'report': _report, 'building_economics': _economics_receipt,
+            'auto_trade': _auto_trade_receipt, 'remove_auto_trade': _remove_auto_trade_receipt}
 CAPTIONS = {
+    'auto_trade': _auto_trade_caption,
+    'remove_auto_trade': _auto_trade_caption,
     'econ': lambda args, actor, receipt, ctx: ctx.text('tool.caption.econ'),
     'market': lambda args, actor, receipt, ctx: ctx.text('tool.caption.market'),
     'report': lambda args, actor, receipt, ctx: ctx.text('tool.caption.report'),

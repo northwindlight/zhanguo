@@ -156,7 +156,7 @@ class ReceiptPresentation(QueryPresentation):
             parts.append(f'{self.label("field",key)}={value}')
         return title+(' '+' '.join(parts) if parts else '')
 
-    def action_record(self, row, *, summary=False):
+    def action_record(self, row):
         receipt = row['receipt']
         action, actor = row['action'], receipt.get('actor')
         arguments = row.get('arguments')
@@ -164,8 +164,6 @@ class ReceiptPresentation(QueryPresentation):
         caption = self.call_caption(action, args, actor, receipt)
         header = self.t('orchestration.log_entry', '第 {number} 条，第 {period} 回合。',
                         number=row['id'], period=row['period'])
-        if summary:
-            return header + self.t('orchestration.log_entry_short', '{caption}。正文较长，可按条目号查原文。', caption=caption)
         result = self.receipt_body(action, args, receipt, actor)
         return header + (result if result.startswith(caption) else caption + '\n' + result)
 

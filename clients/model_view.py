@@ -311,7 +311,7 @@ class ModelView:
             if rows:parts.append(self.text('brief.news_head')+'\n'+'\n'.join(text for _,text in rows))
             return '\n\n'.join(parts)
         dropped=[];trimmed=False
-        protected={'report','capital','battle','territory','power','plan','diplomacy'} if strategic else {'report'}
+        protected={'report','capital','battle','territory','power','plan','diplomacy','market'} if strategic else {'report'}
         while not fit(assemble()) and len(items)>1:
             # 财政报告是每回合必显事实，不能再次因简报预算丢失。
             index=next((i for i in range(len(items)-1,-1,-1) if items[i][0] not in protected),None)

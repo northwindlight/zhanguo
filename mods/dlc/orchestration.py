@@ -17,8 +17,6 @@ HELP_LIMIT = 3
 MONARCH_STEPS = 20
 CONTROL_TURNS = 5
 LOG_PAGE = 40
-LOG_SNAPSHOT_TOKENS = 800
-LOG_SNAPSHOT_ROWS = 6
 REPLAY_PAGE_CHARS = 4000
 HANDOVER_SUMMARY_CHARS = 240
 POLICY_SECTIONS = ('direction','economy','diplomacy','military','intelligence')
@@ -30,7 +28,7 @@ LEGACY_LOG_HEADINGS = tuple(re.compile(pattern) for pattern in (
     r'National action log: (\d+) latest records shown out of \d+\. Use action_log to page through the complete log\.',
     r'Actions and receipts from the term: (\d+) latest shown out of \d+\. Use control_history to page through the entire term\.',
 ))
-LEGACY_LOG_ROW = re.compile(r'\{"id":\d+,"period":\d+,"action":')
+LEGACY_LOG_ROW = re.compile(r'\{"id":(\d+),"period":\d+,"action":')
 
 
 @dataclass(frozen=True)
@@ -91,28 +89,34 @@ def log_page(ui, records, after=0, limit=LOG_PAGE):
 def strip_legacy_log(text):
     lines = text.split('\n')
     kept = []
+    through = 0
     index = 0
     while index < len(lines):
         line = lines[index]
         heading = next((match for pattern in LEGACY_LOG_HEADINGS if (match := pattern.fullmatch(line))), None)
         if heading:
             end = index + 1 + int(heading[1])
-            if end <= len(lines) and all(LEGACY_LOG_ROW.match(row) and row.endswith('}')
-                                         for row in lines[index+1:end]):
+            rows = lines[index+1:end]
+            records = [LEGACY_LOG_ROW.match(row) for row in rows]
+            if end <= len(lines) and all(match and row.endswith('}') for match, row in zip(records, rows)):
+                if records and all(int(match[1]) == number for number, match in enumerate(records, 1)):
+                    through = max(through, len(records))
                 index = end
                 continue
         kept.append(line)
         index += 1
-    return '\n'.join(kept)
+    return '\n'.join(kept), through
 
 
-def clean_legacy_replay(state):
+def clean_legacy_replay(state, *, national_log=False):
     for record in state.replay:
         changed = False
         for message in record['messages']:
             content = message.get('content')
             if message.get('role') != 'user' or not isinstance(content, str):continue
-            cleaned = strip_legacy_log(content)
+            cleaned, through = strip_legacy_log(content)
+            if national_log and through:
+                record.setdefault('action_cursor', through)
             if cleaned != content:
                 message['content'] = cleaned
                 changed = True
@@ -188,7 +192,7 @@ class MonarchClient(LLMClient):
     def _prepare(self, player):
         super()._prepare(player)
         if self._legacy_replay:
-            clean_legacy_replay(self.state)
+            clean_legacy_replay(self.state, national_log=True)
             self._legacy_replay = False
 
     def _system(self, player):
@@ -247,9 +251,6 @@ class MonarchClient(LLMClient):
             tail += '\n\n'+self.ui.text('orchestration.brief',reason=self.reason)
             if not self.allow_control_request:
                 tail += '\n'+self.ui.text('orchestration.request_unavailable')
-        total = len(self.action_log)
-        if total:
-            tail += '\n'+self.ui.text('orchestration.log_hint',total=total,after=max(0,total-LOG_PAGE))
         return tail+self._private_meeting+self._opening_actions(), image
 
     def _opening_dialogue(self, messages):
@@ -260,20 +261,19 @@ class MonarchClient(LLMClient):
         return [system, opening]
 
     def _opening_actions(self):
-        heading = '\n\n'+self.ui.text('orchestration.log_snapshot')
-        row_limit = LOG_SNAPSHOT_TOKENS-ctx.est_tokens(heading)
-        remaining = row_limit
-        lines = []
-        for row in reversed(self.action_log[-LOG_SNAPSHOT_ROWS:]):
-            line = self.ui.receipts.action_record(row, summary=row['action']=='plan')
-            size = ctx.est_tokens(line)+1
-            if size>min(row_limit, 350):
-                line = self.ui.receipts.action_record(row, summary=True)
-                size = ctx.est_tokens(line)+1
-            if size>remaining:break
-            lines.append(line)
-            remaining -= size
-        return heading+'\n'+'\n'.join(reversed(lines)) if lines else ''
+        previous = self.state.replay[-1] if self.state.replay else {}
+        cursor = previous.get('action_cursor')
+        total = len(self.action_log)
+        if type(cursor) is not int or not 0 <= cursor <= total:
+            # Older saves have no cursor. Replay the previous briefing's turn too,
+            # since the old snapshot could omit actions taken earlier that turn.
+            cursor = next((index for index, row in enumerate(self.action_log)
+                           if row['period'] >= previous.get('turn', 0)), total)
+        rows = self.action_log[cursor:total]
+        if not rows:
+            return ''
+        return '\n\n' + '\n'.join([self.ui.text('orchestration.log_snapshot'),
+                                *(self.ui.receipts.action_record(row) for row in rows)])
 
     def _thought_context(self, *, include_actions=False):
         if include_actions:
@@ -290,7 +290,9 @@ class MonarchClient(LLMClient):
         if notes:
             first = messages[0]
             messages = [{**first,'content':first['content']+'\n\n'+notes}, *messages[1:]]
-        return {'turn':period,'messages':messages,'thought_cursor':self._opening_thought_cursor}
+        # The ruler's own actions during this consultation are already in its replay.
+        return {'turn':period,'messages':messages,'thought_cursor':self._opening_thought_cursor,
+                'action_cursor':len(self.action_log)}
 
     def _policy_text(self, arguments):
         required = {*POLICY_SECTIONS,'gdp_growth_pct'}

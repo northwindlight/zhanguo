@@ -191,6 +191,58 @@ class TestOrchestration(unittest.TestCase):
         for state in (client.state,client.monarch.state):
             assert_paired(state.replay[-1]['messages'])
 
+    def test_monarch_receives_all_new_actions_without_manually_paging(self):
+        options = cfg()
+        host = GameHost.new(options)
+        player = host.player(QIN)
+        client = host.clients[QIN]
+        self.monarch.responses = [reply(call('initial','plan',**POLICY))]
+        self.assertTrue(client.consult(player,'开局定策')['ok'])
+        receipt = player.submit('economy',{'action':'auto_trade','resource':'wood',
+                                'buy_below':60,'buy_limit':20,'reserve_gold':30,'max_buy_price':3.5})
+        self.assertTrue(receipt['ok'])
+        first = len(client.action_log)
+        for reserve in range(7):
+            sale = player.submit('economy',{'action':'auto_trade','resource':'food','sell_above':0,
+                                          'sell_limit':2,'reserve_gold':reserve})
+            self.assertTrue(sale['ok'])
+        self.minister.responses = [reply(call('end','end_turn',summary='设置自动交易并结算'))]
+        host.cycle()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'session.json'
+            host.save(path)
+            host = GameHost.load(path,options)
+        client = host.clients[QIN]
+        player = host.player(QIN)
+        self.assertEqual(client.action_log[first-1]['receipt'],receipt)
+        settlement = next(row for row in client.action_log if row['receipt'].get('automatic')=='auto_trades')
+        self.monarch.responses = [
+            reply(call('page','action_log',after=first-1)),
+            reply(call('update','plan',**POLICY)),
+            reply(call('follow','plan',**POLICY)),
+        ]
+        self.assertTrue(client.consult(player,'根据已执行行动复核经济路线')['ok'])
+        opening = self.monarch.requests[1][-1]['content']
+        self.assertIn('【本国现行自动交易】',opening)
+        actions = opening.split(ACTION_SNAPSHOT,1)[1]
+        configured = f'第 {first} 条，第 0 回合。木头自动交易已启用'
+        executed = f'第 {settlement["id"]} 条，第 0 回合。回合末自动交易'
+        self.assertIn(configured,actions)
+        self.assertIn('库存不足60时补货，每回合最多买20，整单均价最高3.5金；保留30金',actions)
+        self.assertIn(executed,actions)
+        self.assertIn('粮食自动卖出2/2',actions)
+        self.assertNotIn('第 1 条，第 0 回合。',actions)
+        self.assertNotIn('action_log(after=',opening)
+        history = next(m['content'] for m in self.monarch.requests[2] if m.get('tool_call_id')=='page')
+        for prose in (actions,history):
+            self.assertIn(configured,prose)
+            self.assertIn(executed,prose)
+            for field in ('buy_below：','reserve_gold：','orders：','trade：'):
+                self.assertNotIn(field,prose)
+        self.assertTrue(client.consult(player,'再议，无新首辅行动')['ok'])
+        self.assertNotIn(ACTION_SNAPSHOT,self.monarch.requests[3][-1]['content'])
+        self.assertEqual(str(self.monarch.requests[3]).count(configured),2) # Briefing and explicit historical query.
+
     def test_resume_cleans_embedded_logs_without_losing_replay_or_pagination(self):
         options=cfg();options['ctx_window']=600000
         host=GameHost.new(options)
@@ -209,6 +261,8 @@ class TestOrchestration(unittest.TestCase):
             path=Path(tmp)/'session.json';host.save(path);host=GameHost.load(path,options)
         client=host.clients[QIN]
         self.assertGreater(client.monarch.state.replay[0]['_tokens'],100000)
+        self.assertTrue(host.player(QIN).submit('economy',{'action':'auto_trade','resource':'wood',
+                             'buy_below':60,'buy_limit':20,'reserve_gold':30,'max_buy_price':3.5})['ok'])
         self.minister.responses=[reply(call('ask','ask_monarch',reason='开局定调')),
                                  reply(call('end','end_turn',summary='按新国策完成行动'))]
         self.monarch.responses=[reply(call('audit','action_log',after=59,limit=1)),reply(call('policy','plan',**POLICY))]
@@ -221,9 +275,9 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(replay['_tokens'],ctx.messages_tokens(replay['messages']))
         initial_request=self.monarch.requests[0]
         self.assertLess(ctx.est_tokens(initial_request[-1]['content']),15000)
-        self.assertIn('action_log(after=20)',initial_request[-1]['content'])
-        self.assertIn('第 60 条，第 0 回合。',initial_request[-1]['content'])
-        self.assertIn('正文较长，可按条目号查原文。',initial_request[-1]['content'])
+        self.assertNotIn('action_log(after=',initial_request[-1]['content'])
+        self.assertIn('第 61 条，第 0 回合。木头自动交易已启用',initial_request[-1]['content'])
+        self.assertNotIn('第 60 条，第 0 回合。',initial_request[-1]['content'])
         self.assertNotIn('回执正文',str(initial_request))
         self.assertIn('回执正文',str(self.monarch.requests[1]))
         for request in self.monarch.requests:
@@ -333,7 +387,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(len(self.monarch.requests),22)
             self.assertEqual(len(client.monarch.state.replay),3)
             for request in self.monarch.requests[20:]:
-                self.assertEqual(request[-1]['content'].count(ACTION_SNAPSHOT),1)
+                self.assertNotIn(ACTION_SNAPSHOT,request[-1]['content'])
             path=Path(tmp)/'session.json';host.save(path);host=GameHost.load(path,options)
             client=host.clients[QIN]
             self.assertEqual(client.requests,[0,0,0])
