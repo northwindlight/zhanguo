@@ -395,6 +395,9 @@ class TestDiplomats(TestCase):
             self.assertIn('每回合都有机会成本', messages[0]['content'])
             self.assertEqual(json.loads(messages[-1]['content'])['facts']['academic_title'], '不学无术')
             board, personal = (row['content'] for row in messages[1:3])
+            opening = board.split('\n\n', 1)[0]
+            self.assertTrue(opening.startswith('现在是第 0 回合，你在周，周君主已同意你的请见'))
+            self.assertIn('密谈占用一天，你本回合的独立活动将跳过。现在请发言。', opening)
             self.assertIn(POLICY['direction'], board)
             self.assertIn(f'周国库现有{initial_treasury - (3 if su_calls > 1 else 0)}金', board)
             self.assertIn('按现有设施满负荷运转估算', board)
@@ -680,7 +683,11 @@ class TestDiplomats(TestCase):
             self.assertTrue(all(not host.player(actor).action_state()['can_act'] for actor in host.actors()))
             self.assertIn('💡', messages[-1]['content'])
             if destination is None:
-                self.assertIn('你在徒步途中', messages[-1]['content'])
+                opening = messages[-1]['content'].split('\n\n', 1)[0]
+                self.assertTrue(opening.startswith(f'现在是第 {period} 回合，你正走在从周去秦的路上'))
+                self.assertIn(f'还有 {fare - period} 回合到达。', opening)
+                self.assertIn('你可以著书和学习', opening)
+                self.assertIn('你在这里说的话，旁人听不见。', opening)
                 self.assertEqual(set(tools), {'query', 'write_letter', 'write_book', 'end_turn'})
                 if period == 1:
                     self.assertIn('路上也来得及', messages[-1]['content'])
@@ -694,7 +701,10 @@ class TestDiplomats(TestCase):
                                  call('end', 'end_turn'))
                 return reply(call('end', 'end_turn'))
             name = host.roster[destination]['name']
-            self.assertIn(f'你现在驻在{name}', messages[-1]['content'])
+            opening = messages[-1]['content'].split('\n\n', 1)[0]
+            self.assertTrue(opening.startswith(f'现在是第 {period} 回合，你在{name}的旅店里。'))
+            self.assertIn('你可以著书和学习', opening)
+            self.assertIn('你在这里说的话，旁人听不见。', opening)
             self.assertIn(f'{name}首辅面板 · 第 {period} 回合当下', messages[-1]['content'])
             if destination == ZHOU:
                 return reply(call('paid', 'travel', target=QIN),
@@ -816,6 +826,7 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             if 'end_audience' in tools:
                 self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
+                self.assertTrue(messages[1]['content'].startswith('现在是第 0 回合，你在周，周首辅已同意你的请见'))
                 self.assertIn('学术头衔为「不学无术」', messages[0]['content'])
                 return speech(text='愿同首辅核对账册')
             return reply(call('end', 'end_turn'))
@@ -874,6 +885,7 @@ class TestDiplomats(TestCase):
                         return {**reply(call('consent', 'decide_invitation', accept=consent)),
                                 'reasoning_content': '苏秦召见答复的推理原文'}
                     if 'end_audience' in tools:
+                        self.assertTrue(messages[1]['content'].startswith('现在是第 1 回合，你在周受周君主召见'))
                         return {**speech(text='私下所谈之事。'),
                                 'reasoning_content': '苏秦密谈的推理原文'}
                     return reply(call('end', 'end_turn'))
@@ -1718,7 +1730,7 @@ class TestDiplomats(TestCase):
         self.assertGreater(predicted_arrival, 2)
         host.cycle()
         self.assertEqual(len(visits), 1)
-        self.assertIn('你现在驻在周', visits[0])
+        self.assertTrue(visits[0].startswith('现在是第 0 回合，你在周的旅店里。'))
         sender = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)
         self.assertTrue(sender.submit('write_letter', {'target': SU, 'text': '到站后约个时间谈。'})['ok'])
         self.assertTrue(host.player(QIN).submit('court', {'action': 'letter', 'diplomat': SU, 'text': '欢迎来秦。'})['ok'])
@@ -1748,6 +1760,8 @@ class TestDiplomats(TestCase):
             self.assertIn('欢迎来秦', visits[1])
             self.assertNotIn('到站后约个时间谈', visits[1])
             self.assertIn('到站后约个时间谈', visits[2])
+            self.assertTrue(visits[2].startswith('现在是第 2 回合，你正走在从周去楚的路上'))
+            self.assertIn(f'还有 {predicted_arrival - 2} 回合到达。', visits[2])
             arrived = loaded.diplomat_call('read', SU)
             self.assertEqual(arrived['host'], CHU)
             self.assertIsNone(arrived['journey'])
@@ -1761,7 +1775,7 @@ class TestDiplomats(TestCase):
             loaded.cycle()
             self.assertEqual(len(visits), predicted_arrival + 1)
             self.assertIn(f'楚首辅面板 · 第 {predicted_arrival} 回合当下', visits[-1])
-            self.assertIn('你现在驻在楚', visits[-1])
+            self.assertTrue(visits[-1].startswith(f'现在是第 {predicted_arrival} 回合，你在楚的旅店里。'))
             for notice in arrived['notices']:
                 self.assertIn(notice['text'], visits[-1])
 

@@ -699,14 +699,17 @@ class DiplomatSession(NativeSession):
             host_name = self.roster[host]['name']
         return self._host_panel(self._host_view(host), observation, host_name)
 
-    def _audience_panels(self, view, player, turn, host_name, *, visitor):
+    def _audience_panels(self, view, player, turn, host_name, *, meeting=None):
         with self.lock:
             observation = player.observe()
-            personal = turn.observe()['facts'] if visitor else None
-        panels = [self._host_panel(view, observation, host_name)]
-        if personal is not None:
-            panels.append(personal_panel(turn.client.ui.receipts, personal, in_audience=True))
-        return panels
+            personal = turn.observe()['facts'] if meeting is not None else None
+        board = self._host_panel(view, observation, host_name)
+        if meeting is None:
+            return [board]
+        text = turn.client.ui.text
+        opening = text(f'diplomat.opening.{meeting["kind"]}', period=turn.period, host=host_name,
+                       role=text(f'content.{meeting["role"]}'))
+        return [opening + '\n\n' + board, personal_panel(turn.client.ui.receipts, personal, in_audience=True)]
 
     def _audience(self, turn, meeting, *, report):
         role = meeting['role']
@@ -767,7 +770,7 @@ class DiplomatSession(NativeSession):
                 model = turn.client.cfg['model']
                 report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, context, transcript,
-                                 panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=True),
+                                 panels=lambda: self._audience_panels(view, player, turn, host_name, meeting=meeting),
                                  round_number=round_number, court=False, report_retry=report_retry,
                                  on_thought=report_thought('diplomat'),
                                  on_usage=lambda stats,attempt:report('usage',speaking='diplomat',
@@ -782,7 +785,7 @@ class DiplomatSession(NativeSession):
                 model = court.cfg['model']
                 report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
-                               panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=False),
+                               panels=lambda: self._audience_panels(view, player, turn, host_name),
                                round_number=round_number, court=True, closing=visiting['done'],
                                report_retry=report_retry, on_thought=report_thought(role),
                                append_history=dual_monarch, board_start=board_start,

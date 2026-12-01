@@ -236,6 +236,7 @@ class DiplomatTurn:
         p = self._office('read')
         facts = {key: p[key] for key in ('name', 'host', 'gold', 'funds', 'audience')}
         facts['period'] = self.period
+        facts['library_enabled'] = self.library_enabled
         facts['host_name'] = self.session.roster[p['host']]['name'] if p['host'] is not None else '徒步途中'
         facts['names'] = {**{ident: row['name'] for ident, row in self.session.roster.items()},
                           **{ident: row['name'] for ident, row in self.session.diplomat_configs.items()}}

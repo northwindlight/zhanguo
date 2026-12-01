@@ -86,24 +86,33 @@ def strategy_panel(data, args, actor, ctx, *, in_audience=False):
     return '\n'.join(lines) if len(lines) > 1 else None
 
 
+def _activity_opening(text, facts):
+    period = facts['period']
+    if journey := facts.get('journey'):
+        names = facts['names']
+        redirects = journey.get('redirects', ())
+        source = journey['from']
+        target = redirects[-1]['destination'] if redirects else journey['target']
+        location = text('diplomat.opening.road', period=period, source=names.get(source, source),
+                        target=names.get(target, target), remaining=journey['arrival'] - period)
+    else:
+        location = text('diplomat.opening.inn', period=period, host=facts['host_name'])
+    activities = text('diplomat.opening.library') if facts.get('library_enabled') else ''
+    return text('diplomat.opening.private', location=location, activities=activities)
+
+
 def personal_panel(ctx, facts, *, in_audience=False):
     text = ctx.text
     names = facts.get('names', {})
     journey = facts.get('journey')
     head = 'diplomat.panel.personal' if in_audience else 'diplomat.panel.activity'
-    if journey is not None:
-        head = 'diplomat.panel.travel_activity'
-    lines = [text(head, name=facts['name'], period=facts['period'], host=facts['host_name'],
-                  gold=ctx.money(facts['gold']))]
+    lines = [text(head, name=facts['name'], gold=ctx.money(facts['gold']))]
+    if not in_audience:
+        lines.insert(0, _activity_opening(text, facts) + '\n')
     if title := facts.get('academic_title'):
         lines.append(text('diplomat.panel.academic_title', title=title))
         if facts.get('study_soon'):
             lines.append(text('diplomat.panel.study_soon'))
-    if journey is not None:
-        redirects = journey.get('redirects', ())
-        target = redirects[-1]['destination'] if redirects else journey['target']
-        lines.append(text('diplomat.panel.travel_help', target=names.get(target, target),
-                          remaining=journey['arrival'] - facts['period']))
     if current := strategy_panel(facts.get('strategy'), {}, None, ctx, in_audience=in_audience):
         lines.append(current)
     if gift := facts.get('last_observer_gift'):
