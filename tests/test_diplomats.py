@@ -259,6 +259,37 @@ class TestDiplomats(TestCase):
         mail, = host.player(QIN).query('intel', {'kind': 'diplomat-letter'})
         self.assertEqual((mail['sampled'], mail['payload']), (1, {'sender': '苏秦', 'text': '十' * 10}))
 
+    def test_memory_panel_defaults_to_recent_personal_excerpts(self):
+        cfg = config()
+        host = self.start(cfg, {
+            'zhou':lambda *_:reply(),
+            'zhang':lambda *_:reply(),
+            'su':lambda *_:reply(call('recall','query',panel='memory'),call('stop','end_turn')),
+        })
+        client = host.diplomat_clients[SU]
+        turn = DiplomatTurn(host.session,client,SU,ZHOU)
+        self.assertEqual(turn.submit('query',{'panel':'memory'})['data'],[])
+        personal = '国书见证'
+        client.state.history = [{'period':0,'text':'旧' * 700 + personal}]
+        host.diplomat_clients[ZHANG].state.history = [{'period':0,'text':'别人私下的见闻'}]
+        recent = turn.submit('query',{'panel':'memory'})
+        self.assertTrue(recent['ok'],recent)
+        self.assertEqual(len(recent['data']),1)
+        self.assertLessEqual(len(recent['data'][0]['context']),600)
+        self.assertTrue(recent['data'][0]['context'].endswith(personal))
+        matching = turn.submit('query',{'panel':'memory','arguments':{'query':personal,'limit':1}})
+        self.assertEqual(matching['data'][0]['matched'],[personal])
+        unrelated = turn.submit('query',{'panel':'memory','arguments':{'query':'别人私下的见闻'}})
+        self.assertTrue(unrelated['ok'])
+        self.assertEqual(unrelated['data'],[])
+        for args in ({'limit':0},{'query':' '},{'keyword':personal}):
+            self.assertFalse(turn.submit('query',{'panel':'memory','arguments':args})['ok'])
+        self.assertTrue(all(r['ok'] for r in client.play(turn)))
+        self.assertEqual(client.state.history[0]['text'].count(personal),1)
+        result = next(row['content'] for row in client.state.replay[-1]['messages']
+                      if row.get('tool_call_id')=='recall')
+        self.assertIn(personal,result)
+
     def test_court_normalizes_role_labels_and_rejects_a_conflicting_decline(self):
         cfg = config(ministers=True)
         host = self.start(cfg, {key:lambda *_:reply() for key in ('su','zhang','zhou','king')})

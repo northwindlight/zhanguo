@@ -1,6 +1,7 @@
 """The diplomat has its own provider, replay and narrowly scoped game handle."""
 from pathlib import Path
 
+from clients import memory
 from clients.context import est_tokens
 from clients.llm import LLMClient
 from engine.player import API_VERSION
@@ -71,7 +72,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
@@ -186,6 +187,9 @@ class DiplomatClient(LLMClient):
     def _schemas(self, player):
         return [tool.schema() for tool in player.tools.values()]
 
+    def recent_memory(self, limit=3):
+        return memory.recent(self.state.history, limit=limit, render=self._memory_render)
+
     def _arguments(self, arguments):
         return arguments
 
@@ -293,7 +297,12 @@ class DiplomatTurn:
         if panel == 'manual':
             return self.session.runtime.object_call(self.session.world, 'native:manuals', 'read', 'manual')['body']
         if panel == 'memory':
-            return self.client.search_memory(**args)
+            if args.keys()-{'query','limit'}:
+                raise ValueError('memory 只接受 arguments.query 和 arguments.limit')
+            limit = args.get('limit',3)
+            if 'query' in args:
+                return self.client.search_memory(args['query'],limit=limit)
+            return self.client.recent_memory(limit=limit)
         if panel == 'travel_quote':
             if set(args) != {'target'}:
                 raise ValueError('travel_quote 需要 arguments.target')

@@ -9,6 +9,7 @@ SCHEMA={'type':'function','function':{'name':'memory_search','description':'免�
 
 HISTORY_LIMIT=240
 PERIOD_TEXT_LIMIT=12000
+RECENT_EXCERPT_LIMIT=600
 
 
 def prose_receipt(receipt):
@@ -43,14 +44,16 @@ def action_text(assistant,calls,receipts,contents=None):
         fn=call.get('function',{})
         name=fn.get('name')
         if name=='memory_search':continue
-        rendered=contents[index] if contents and index<len(contents) else None
-        text=rendered if isinstance(rendered,str) and rendered.strip() else prose_receipt(receipt)
-        # 回执可能只说「信已发出，共 N 字」，承诺正文只存在于调用参数。
-        # 参数也是玩家自己的行动记忆；写成散文，不能只存回执或抄观察 JSON。
         arguments=fn.get('arguments') or {}
         if isinstance(arguments,str):
             try:arguments=tool_arguments(arguments)
             except ValueError:arguments={}
+        if name=='query' and isinstance(arguments,dict) and arguments.get('panel')=='memory':
+            continue
+        rendered=contents[index] if contents and index<len(contents) else None
+        text=rendered if isinstance(rendered,str) and rendered.strip() else prose_receipt(receipt)
+        # 回执可能只说「信已发出，共 N 字」，承诺正文只存在于调用参数。
+        # 参数也是玩家自己的行动记忆；写成散文，不能只存回执或抄观察 JSON。
         if isinstance(arguments,dict) and arguments:
             text='参数：'+_argument_prose(arguments)+'\n'+text
         parts.append(f'{name}：{text}' if text else str(name))
@@ -115,9 +118,25 @@ def record(history,period,text):
     if len(history)>HISTORY_LIMIT:del history[:-HISTORY_LIMIT]
 
 
+def _validate_limit(limit):
+    if type(limit) is not int or not 1<=limit<=8:raise ValueError('limit 须为1到8的整数')
+
+
+def recent(history,limit=3,render=None):
+    _validate_limit(limit)
+    excerpts=[]
+    for row in reversed(history[-limit:]):
+        raw=row['text']
+        text=_render_legacy(raw,render) if render is not None else raw
+        if len(text)>RECENT_EXCERPT_LIMIT:
+            text='…\n'+text[-(RECENT_EXCERPT_LIMIT-2):]
+        excerpts.append({'period':row['period'],'context':text})
+    return excerpts
+
+
 def search(history,query,limit=3,render=None):
     if not isinstance(query,str) or not query.strip():raise ValueError('query 须为非空关键词')
-    if type(limit) is not int or not 1<=limit<=8:raise ValueError('limit 须为1到8的整数')
+    _validate_limit(limit)
     words=list(dict.fromkeys(query.lower().split()));matches=[]
     for row in history:
         raw=row['text'];folded=raw.lower();positions=[folded.find(word) for word in words]
