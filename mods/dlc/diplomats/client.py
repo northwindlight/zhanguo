@@ -133,6 +133,9 @@ class DiplomatClient(LLMClient):
         return saved
 
     def _chat_turn(self, messages, tools, **kwargs):
+        if persona := self.cfg.get('private_persona'):
+            system = messages[0]
+            messages = [{**system, 'content': system['content'] + '\n\n' + persona}, *messages[1:]]
         if self.library_enabled:
             return super()._chat_turn(messages, tools, **kwargs)
         opening = GUIDE_MESSAGES[self.guide_revision]
@@ -164,7 +167,9 @@ class DiplomatClient(LLMClient):
                       for row in personal['recent_history'])
         if personal['host'] is not None and (period == 0 or arrived):
             obs = {**obs, 'host_panel': player.query('host')}
-        opening_tokens = 0 if self.library_enabled else GUIDE_TOKENS[self.guide_revision]
+        opening_tokens = est_tokens(self.cfg.get('private_persona', ''))
+        if not self.library_enabled:
+            opening_tokens += GUIDE_TOKENS[self.guide_revision]
         return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens+extra_input_tokens)
 
     def _tail(self, obs, batch, tool_tokens):
@@ -230,7 +235,20 @@ class DiplomatTurn:
         return self.session.diplomat_call(method, *args)
 
     def _office(self, method, *args):
-        return self.session.diplomat_call(method, self.actor, *args)
+        since = self.client.cfg.get('persona_since')
+        if since is not None and method == 'open_inbox':
+            return self.session.diplomat_call(method, self.actor, since=since)
+        result = self.session.diplomat_call(method, self.actor, *args)
+        if since is None:
+            return result
+        if method == 'read':
+            for key in ('history', 'inbox', 'notices'):
+                result[key] = [row for row in result[key] if row['period'] >= since]
+            result['evidence']['income'] = [row for row in result['evidence']['income'] if row['period'] >= since]
+        elif method == 'strategy_status' and result is not None:
+            if (book := result['book']) is not None and book['period'] < since:
+                return {'book': None, 'review_due': True, 'next_review': self.period}
+        return result
 
     def observe(self):
         p = self._office('read')

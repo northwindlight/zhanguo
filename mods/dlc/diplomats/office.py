@@ -662,9 +662,9 @@ class DiplomatOffice:
     def read(self, ident):
         return deepcopy({key: value for key, value in self._person(ident).items() if key != 'model_state'})
 
-    def open_inbox(self, ident):
+    def open_inbox(self, ident, *, since=0):
         self._write()
-        inbox = self._person(ident)['inbox']
+        inbox = [message for message in self._person(ident)['inbox'] if message['period'] >= since]
         for message in inbox:
             message.pop('unread', None)
         return deepcopy(inbox)

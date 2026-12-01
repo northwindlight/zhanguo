@@ -5,6 +5,7 @@ from difflib import SequenceMatcher
 from functools import cached_property
 import json
 from queue import SimpleQueue
+import re
 from time import monotonic, sleep
 
 from clients import memory
@@ -39,6 +40,10 @@ def award(world, actor, amount: int):
 
 
 def end_audience(world, actor):
+    pass
+
+
+def obey(world, actor):
     pass
 
 
@@ -116,7 +121,8 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 concise = True
                 if stats.get('stop_reason') in ('length', 'max_tokens'):
                     raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
-            return _parse_reply(msg, allowed)
+            speaker = context.get('role') if court else 'diplomat'
+            return _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
         except Exception as exc:
             if msg is None:
                 exc.add_note('未取得完整模型响应，正文、推理和工具调用未知')
@@ -171,9 +177,31 @@ def _audience_actions(calls, allowed):
     return 'end_audience' in seen, payment
 
 
-def _parse_reply(msg, allowed):
-    raw = msg.get('content')
+def _speech_body(raw, speaker, transcript):
     text = raw.strip() if isinstance(raw, str) else ''
+    fenced = re.fullmatch(r'```(?:json)?[ \t]*\n(.*?)\n?```', text, re.IGNORECASE | re.DOTALL)
+    candidate = fenced[1].strip() if fenced else text
+    if not candidate.startswith(('{', '[')):
+        return text
+    try:
+        payload = json.loads(candidate)
+    except ValueError:
+        if candidate.startswith('{') and re.match(r'\{\s*"(?:facts|public_transcript|meeting)"\s*:', candidate):
+            raise InvalidAudienceReply('回复混入了未闭合的会谈记录，请直接发言')
+        return text
+    if isinstance(payload, dict) and {'facts', 'public_transcript', 'meeting'} <= payload.keys():
+        turns = payload['public_transcript']
+        if isinstance(turns, list) and turns and isinstance(last := turns[-1], dict) and speaker:
+            body = last.get('text')
+            if last.get('speaker') == speaker and isinstance(body, str) and body.strip():
+                words = body.strip()
+                if not any(row['speaker'] == speaker and row['text'].strip() == words for row in transcript):
+                    return words
+    raise InvalidAudienceReply('回复混入了结构化会谈记录，未找到你本轮的新发言')
+
+
+def _parse_reply(msg, allowed, *, speaker, transcript):
+    text = _speech_body(msg.get('content'), speaker, transcript)
     if len(text) > AUDIENCE_TEXT_LIMIT:
         raise InvalidAudienceReply(f'发言有 {len(text)} 字，超过 {AUDIENCE_TEXT_LIMIT} 字上限')
     try:
@@ -711,6 +739,29 @@ class DiplomatSession(NativeSession):
                        role=text(f'content.{meeting["role"]}'))
         return [opening + '\n\n' + board, personal_panel(turn.client.ui.receipts, personal, in_audience=True)]
 
+    def _notify_audience_end(self, turn, host, role, round_number, report):
+        client = turn.client
+        text = client.ui.text
+        message = text('diplomat.dialogue.dismissed', host=host, role=text(f'content.{role}'), period=turn.period)
+        tools = [Tool('obey', obey, description=text('diplomat.dialogue.obey')).schema()]
+
+        def log_thought(thought, *, interrupted, discarded):
+            report('thought', speaking='diplomat', round=round_number, phase='接见结束',
+                   text=thought, interrupted=interrupted)
+
+        try:
+            # The court has already ended the meeting. This request only informs the visitor.
+            _, stats = client._chat_turn([{'role': 'system', 'content': text('diplomat.dialogue.obey')},
+                                          {'role': 'user', 'content': message}], tools,
+                                         period=turn.period, phase='接见结束', private_context=(1, ''),
+                                         on_thought=log_thought,
+                                         request_overrides={'api_retries': 1, 'anthropic_tail_max': 0})
+            client._usage(stats)
+            report('usage', speaking='diplomat', **client.request_usage(
+                stats, period=turn.period, phase='audience_close', step=round_number))
+        except Exception as exc:
+            turn.report_fault('密谈结束通知', exc, stage=f'{host}{ROLE_NAMES[role]}')
+
     def _audience(self, turn, meeting, *, report):
         role = meeting['role']
         national = self.clients[turn.host]
@@ -722,11 +773,12 @@ class DiplomatSession(NativeSession):
         visitor = turn.client.cfg['name']
         academic = self.diplomat_call('academic_status', turn.actor)['title']
         context = {'period': turn.period, 'host': host_name, 'diplomat': visitor,
-                   'academic_title': academic, 'reason': meeting['text']}
+                   'academic_title': academic, 'reason': meeting['text'], 'role': role}
         view = self._host_view(turn.host)
         visitor_system = (f'你是纵横家{visitor}，学术头衔为「{academic}」，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
-                          '直接用普通回复发言。有事说事，用结束工具结束会谈。'
+                          + turn.client.ui.text('diplomat.dialogue.speech_only') +
+                          '用结束工具结束会谈。'
                           '开口先给明确主张，再讲它如何改变国势和列国站队。只提足以左右判断的依据。'
                           '直指对方在国策上的误判，可引经据典、用夸张的比喻说明利害。争取一项能兑现的决定。')
         if role == 'monarch':
@@ -740,7 +792,8 @@ class DiplomatSession(NativeSession):
                                '对方追问时再展开执行细节。')
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
                         f'现在接见纵横家{visitor}，学术头衔为「{academic}」。核对本国国策与证据。'
-                        '直接用普通回复发言。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
+                        + court.ui.text('diplomat.dialogue.speech_only') +
+                        '你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         if dual_monarch:
@@ -749,6 +802,7 @@ class DiplomatSession(NativeSession):
         board_start = [] if dual_monarch else None
         transcript = []
         interrupted = False
+        dismissed_round = None
 
         def diagnostic(exc, *, action):
             self.record_fault(action, exc, actor=turn.host,
@@ -804,6 +858,8 @@ class DiplomatSession(NativeSession):
                     transcript.append(statement)
                 if answer['text']:
                     report('spoken', speaking=role, round=round_number, text=answer['text'])
+                if answer['done'] and not visiting['done']:
+                    dismissed_round = round_number
                 if visiting['done'] or answer['done']:
                     break
         except Exception as exc:
@@ -812,6 +868,8 @@ class DiplomatSession(NativeSession):
         finally:
             report('close')
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
+        if dismissed_round is not None:
+            self._notify_audience_end(turn, host_name, role, dismissed_round, report)
         dialogue = dialogue_text(self.presentation.text, transcript, visitor, host_name)
         memory.record(turn.client.state.history, turn.period, dialogue)
         memory.record(court.state.history, turn.period, dialogue)

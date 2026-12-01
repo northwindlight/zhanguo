@@ -862,6 +862,7 @@ class TestDiplomats(TestCase):
             with self.subTest(consent=consent), TemporaryDirectory() as directory:
                 seen = set()
                 model_receipts = []
+                dismissals = []
 
                 def minister(messages, tools):
                     if host.clock() not in seen:
@@ -881,6 +882,13 @@ class TestDiplomats(TestCase):
                     return reply(call('policy', 'plan', **POLICY))
 
                 def su(messages, tools):
+                    if 'obey' in tools:
+                        dismissals.append(messages[-1]['content'])
+                        self.assertEqual(tools, ['obey'])
+                        current = host.diplomat_call('read', SU)
+                        self.assertEqual(current['last_period'], 1)
+                        self.assertEqual(current['history'][-1]['action'], 'audience')
+                        return reply(call('bad-dismissal','write_letter'), content='格式坏掉的退场回话。')
                     if 'decide_invitation' in tools:
                         return {**reply(call('consent', 'decide_invitation', accept=consent)),
                                 'reasoning_content': '苏秦召见答复的推理原文'}
@@ -909,9 +917,13 @@ class TestDiplomats(TestCase):
                     self.assertIn('💭 周君主 【第 1 回合 · 密谈 1/8】周君密谈的推理原文', thoughts)
                 result = ('苏秦接受了召见，已和君主谈完，本回合不能再自行活动。' if consent
                           else '苏秦谢绝了君主的召见，这回合仍可自行活动。')
+                self.assertEqual(len(dismissals), int(consent))
+                if consent:
+                    self.assertIn('周君主叫停了你的接见。现在你的回合已经结束。', dismissals[0])
                 self.assertEqual(len(model_receipts), 1)
                 for output in (path.read_text(), terminal, model_receipts[0]):
                     self.assertEqual(output.count(result), 1)
+                    self.assertNotIn('格式坏掉的退场回话', output)
                     self.assertNotIn('meeting：', output)
                     self.assertNotIn('accepted：', output)
                 court_rows = [row for row in host.audit if row['action']=='court']
@@ -1225,6 +1237,25 @@ class TestDiplomats(TestCase):
             self.assertIn('不超过 400 字',json.loads(request.args[0][-1]['content'])['retry'])
         self.assertIn('仅收到推理',str(failures.call_args_list[0].args[0]))
         self.assertIn('长度上限',str(failures.call_args_list[1].args[0]))
+
+    def test_audience_accepts_only_new_speech_from_an_echoed_meeting_envelope(self):
+        from mods.dlc.diplomats.session import reply as audience_reply
+        model = Mock(cfg={})
+        previous = [{'speaker': 'diplomat', 'text': '旧话。'}, {'speaker': 'minister', 'text': '可有凭据？'}]
+        def wrapped(speaker, text):
+            return speech(json.dumps({'facts': {'period': 16}, 'meeting': {'round': 3},
+                                      'public_transcript': [{'speaker': speaker, 'text': text}]},
+                                     ensure_ascii=False))
+        model._chat_turn.side_effect = [
+            (wrapped('minister', '可有凭据？'), {'stop_reason': 'stop'}),
+            (wrapped('diplomat', '旧话。'), {'stop_reason': 'stop'}),
+            (wrapped('diplomat', '请查周室来书。'), {'stop_reason': 'stop'}),
+        ]
+        retries = Mock()
+        result = audience_reply(model, '纵横家', {'period': 16}, previous, panels=list,
+                                round_number=3, court=False, report_retry=retries)
+        self.assertEqual(result, {'text': '请查周室来书。', 'done': False, 'award': 0})
+        self.assertEqual(retries.call_count, 2)
 
     def test_audience_keeps_visible_dialogue_at_the_output_limit_and_supports_control_only(self):
         from mods.dlc.diplomats.session import reply as audience_reply

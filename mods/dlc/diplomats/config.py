@@ -9,7 +9,8 @@ ZHOU = 'scenario:zhou'
 START_GOLD = 200
 SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
                  'start_gold': Field((int,), minimum=0, maximum=2**53 - 1),
-                 'max_steps': Field((int,), minimum=1), 'client': Field((str,), choices=('llm',))})
+                 'max_steps': Field((int,), minimum=1), 'client': Field((str,), choices=('llm',)),
+                 'private_persona': Field((str,)), 'persona_since': Field((int,), minimum=0)})
 
 
 def normalize(cfg):
