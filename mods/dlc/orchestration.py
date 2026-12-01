@@ -1,6 +1,7 @@
 """One LLM seat, with consultation and consent-based temporary rule."""
 from copy import deepcopy
 from dataclasses import dataclass
+import json
 import math
 import re
 
@@ -16,7 +17,9 @@ HELP_LIMIT = 3
 MONARCH_STEPS = 20
 CONTROL_TURNS = 5
 LOG_PAGE = 40
-LOG_SNAPSHOT_TOKENS = 2000
+LOG_SNAPSHOT_TOKENS = 800
+LOG_SNAPSHOT_ROWS = 6
+REPLAY_PAGE_CHARS = 4000
 HANDOVER_SUMMARY_CHARS = 240
 POLICY_SECTIONS = ('direction','economy','diplomacy','military','intelligence')
 
@@ -118,10 +121,11 @@ def clean_legacy_replay(state):
 
 class MonarchClient(LLMClient):
     def __init__(self, cfg, state, ui, actions, publish, backend):
+        cfg = {**cfg, 'ctx_old_reasoning':'full', 'ctx_trim_tool_chars':0, 'ctx_compact':'off'}
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='monarch')
         self.action_log = actions
         self._legacy_replay = state is not None
-        self._action_snapshot = ''
+        self._opening_thought_cursor = 0
         self.publish = publish
         self.term = None
         self._private_meeting = ''
@@ -187,6 +191,23 @@ class MonarchClient(LLMClient):
             clean_legacy_replay(self.state)
             self._legacy_replay = False
 
+    def _system(self, player):
+        return self.ui.system()
+
+    def _compact(self, player, messages, plan, tools, emit):
+        """Keep the complete saved replay even after a request window fills."""
+
+    def _history_page(self, period, after=0):
+        if type(period) is not int or period<0 or type(after) is not int or after<0:
+            raise ValueError(self.ui.text('orchestration.invalid_log'))
+        turns = [[{key:value for key,value in message.items() if key != ctx.REPLAY_KEY}
+                  for message in record['messages']]
+                 for record in self.state.replay if record['turn']==period]
+        text = json.dumps(turns, ensure_ascii=False, separators=(',',':')) if turns else ''
+        start = min(after, len(text))
+        end = min(start+REPLAY_PAGE_CHARS, len(text))
+        return {'period':period,'transcript':text[start:end],'next_after':end,'has_more':end<len(text)}
+
     def _schemas(self, player):
         schemas = [tool for tool in player.actions(read_only=self.term is None)
                    if tool['function']['name'] not in ('plan','explain_plan','memory_search')]
@@ -195,27 +216,34 @@ class MonarchClient(LLMClient):
         sections['gdp_growth_pct'] = {'type':'number','description':self.ui.text('orchestration.policy.gdp_growth_pct')}
         plan_description = 'orchestration.governing_plan' if self.term else 'orchestration.plan'
         schemas += [schema('plan',self.ui.text(plan_description),sections,(*POLICY_SECTIONS,'gdp_growth_pct')),
-                    log_schema('action_log',self.ui.text('orchestration.log_tool'))]
+                    log_schema('action_log',self.ui.text('orchestration.log_tool')),
+                    schema('monarch_history',self.ui.text('orchestration.history_tool'),
+                           {'period':{'type':'integer','minimum':0},
+                            'after':{'type':'integer','minimum':0}},('period',))]
         if self.term is None and hasattr(player, 'court_as_monarch'):
             schemas.append(schema('court','以君主身份写信、赠金、召见，或直接同意/拒绝正在等待见你的纵横家。已有请见用 accept，无待办才用 invite，建议写明议题。',
                                   {'action':{'type':'string','enum':['gift','letter','invite','accept','decline']},'diplomat':{'type':'string'},
                                    'text':{'type':'string'},'amount':{'type':'integer'}},('action','diplomat')))
-        if self.term is None and self.allow_control_request:
+        if self.term is None:
             schemas.append(schema('request_control',self.ui.text('orchestration.request_tool'),
                                   {'reason':{'type':'string','minLength':1,'maxLength':1200}},('reason',)))
         return schemas
 
     def _tail(self, obs, batch, tool_tokens):
-        tail, image = super()._tail(obs, batch, tool_tokens)
+        tail, image = self.ui.state(obs, batch['items'], strategic=self.term is None)
+        update = self._control_context(obs.get('action_state', {}))
+        if update:
+            tail += '\n\n' + update
         if self.term:
             tail += '\n\n'+self.ui.text('orchestration.governing_brief',**self.term.describe())
         else:
             tail += '\n\n'+self.ui.text('orchestration.brief',reason=self.reason)
+            if not self.allow_control_request:
+                tail += '\n'+self.ui.text('orchestration.request_unavailable')
         total = len(self.action_log)
         if total:
             tail += '\n'+self.ui.text('orchestration.log_hint',total=total,after=max(0,total-LOG_PAGE))
-        self._action_snapshot = self._opening_actions()
-        return tail+self._private_meeting+self._action_snapshot, image
+        return tail+self._private_meeting+self._opening_actions(), image
 
     def _opening_dialogue(self, messages):
         system, opening = super()._opening_dialogue(messages)
@@ -229,10 +257,10 @@ class MonarchClient(LLMClient):
         row_limit = LOG_SNAPSHOT_TOKENS-ctx.est_tokens(heading)
         remaining = row_limit
         lines = []
-        for row in reversed(self.action_log[-LOG_PAGE:]):
-            line = self.ui.receipts.action_record(row)
+        for row in reversed(self.action_log[-LOG_SNAPSHOT_ROWS:]):
+            line = self.ui.receipts.action_record(row, summary=row['action']=='plan')
             size = ctx.est_tokens(line)+1
-            if size>row_limit:
+            if size>min(row_limit, 350):
                 line = self.ui.receipts.action_record(row, summary=True)
                 size = ctx.est_tokens(line)+1
             if size>remaining:break
@@ -240,11 +268,22 @@ class MonarchClient(LLMClient):
             remaining -= size
         return heading+'\n'+'\n'.join(reversed(lines)) if lines else ''
 
-    def _replay_messages(self, messages):
-        if not self._action_snapshot:return messages
-        # The opening snapshot stays in this session's live prompt and never becomes replay.
-        first = messages[0]
-        return [{**first,'content':first['content'].removesuffix(self._action_snapshot)},*messages[1:]]
+    def _thought_context(self, *, include_actions=False):
+        if include_actions:
+            return super()._thought_context(include_actions=True)
+        previous = self.state.replay[-1] if self.state.replay else {}
+        start = previous.get('thought_cursor', 0)
+        self._opening_thought_cursor = len(self.state.thoughts)
+        if type(start) is not int or not 0 <= start <= self._opening_thought_cursor:
+            start = 0
+        return super()._thought_context(start=start)
+
+    def _replay_record(self, period, messages, notes):
+        # Keep the opening byte-for-byte as the provider received it for the next request's prefix.
+        if notes:
+            first = messages[0]
+            messages = [{**first,'content':first['content']+'\n\n'+notes}, *messages[1:]]
+        return {'turn':period,'messages':messages,'thought_cursor':self._opening_thought_cursor}
 
     def _policy_text(self, arguments):
         required = {*POLICY_SECTIONS,'gdp_growth_pct'}
@@ -265,7 +304,7 @@ class MonarchClient(LLMClient):
     def _submit(self, player, action, arguments):
         if not isinstance(action,str) or action not in self._allowed_actions:
             return super()._submit(player,action,arguments)
-        if self.term and action not in ('plan','action_log'):
+        if self.term and action not in ('plan','action_log','monarch_history'):
             return super()._submit(player,action,arguments)
         if not player.action_state()['can_act']:
             return local_receipt(player,self.period,action,self.ui.text('orchestration.inactive'),code='unavailable_action')
@@ -285,7 +324,12 @@ class MonarchClient(LLMClient):
                 return receipt
             if action=='action_log':
                 data = log_page(self.ui,self.action_log,**arguments)
+            elif action=='monarch_history':
+                data = self._history_page(**arguments)
             elif action=='request_control':
+                if not self.allow_control_request:
+                    return local_receipt(player,self.period,action,self.ui.text('orchestration.request_unavailable'),
+                                         code='tool_not_exposed')
                 if self.proposal is not None:raise ValueError(self.ui.text('orchestration.request_exists'))
                 if arguments.keys()!={'reason'} or not valid_reason(arguments['reason']):
                     raise ValueError(self.ui.text('orchestration.invalid_reason'))

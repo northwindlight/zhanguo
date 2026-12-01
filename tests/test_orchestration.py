@@ -221,7 +221,96 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn('回执正文',str(self.monarch.requests[1]))
         for request in self.monarch.requests:
             self.assertEqual(str(request).count(ACTION_SNAPSHOT),1)
-        self.assertNotIn(ACTION_SNAPSHOT,str(client.monarch.state.replay))
+        self.assertIn(ACTION_SNAPSHOT,str(client.monarch.state.replay[-1]))
+
+    def test_monarch_keeps_full_replay_at_window_limit_and_after_resume(self):
+        options = cfg()
+        options.update(ctx_full_turns=1, ctx_old_reasoning='strip', ctx_trim_tool_chars=40)
+        host = GameHost.new(options)
+        raw_panel = '旧面板正文。' + '完整的旧账目。' * 700
+        raw_decision = '未删改的旧推理。' + '判断依据。' * 400
+        old_query = '完整旧查询结果。' + '供给与前线。' * 700
+        state = host.clients[QIN].monarch.state
+        state.replay.extend({'turn':0,'messages':[
+            {'role':'user','content':raw_panel if i==0 else f'第 {i} 次议事'},
+            {'role':'assistant','content':'旧决定','reasoning_content':raw_decision if i==0 else f'推理 {i}',
+             'tool_calls':[call(f'query-{i}','query',panel='econ')]},
+            {'role':'tool','tool_call_id':f'query-{i}','content':old_query if i==0 else f'结果 {i}'},
+        ]} for i in range(6))
+        original = deepcopy(state.replay[0]['messages'])
+        self.minister.responses = [reply(call('ask','ask_monarch',reason='查证后定策')),
+                                  reply(call('end','end_turn',summary='按国策推进'))]
+        self.monarch.responses = [reply(call('history','monarch_history',period=0)),
+                                  reply(call('policy','plan',**POLICY))]
+        host.cycle()
+        king = host.clients[QIN].monarch
+        self.assertEqual(king.state.replay[0]['messages'], original)
+        self.assertEqual(len(king.state.replay), 7)
+        opening = self.monarch.requests[0][-1]['content']
+        self.assertNotIn('【世界市场】', opening)
+        self.assertIn('逐军补给用 logistics', opening)
+        self.assertIn('【国策规划】', opening)
+        self.assertIn('推理 5', str(self.monarch.requests[0]))
+        self.assertIn('查证后定策', opening)
+        history_result = next(row['content'] for row in self.monarch.requests[1] if row.get('tool_call_id')=='history')
+        self.assertIn('旧面板正文', history_result)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'session.json'
+            host.save(path)
+            king = GameHost.load(path,options).clients[QIN].monarch
+        pages = []
+        after = 0
+        while True:
+            page = king._history_page(0, after)
+            pages.append(page['transcript'])
+            if not page['has_more']:
+                break
+            after = page['next_after']
+        self.assertEqual(json.loads(''.join(pages))[0], original)
+        self.assertEqual(king.state.replay[0]['messages'], original)
+
+    def test_monarch_prompt_only_changes_after_the_previous_reasoning(self):
+        options = cfg()
+        options['ctx_old_reasoning'] = 'strip'
+        host = GameHost.new(options)
+        self.monarch.responses = [
+            reply(call('first','plan',**POLICY),content='先发展',reasoning='下次也保留的推理'),
+            reply(call('second','plan',**POLICY),content='维持路线',reasoning='本次推理'),
+            reply(call('third','plan',**POLICY)),
+        ]
+        for reason in ('首次议事','核实边境','复核进度'):
+            if host.clock() == 1:
+                host.clients[QIN].monarch._remember_thought(1, '密谈', '会谈产生的私有推理')
+            self.minister.responses = [reply(call('ask','ask_monarch',reason=reason)),
+                                      reply(call('end','end_turn',summary='执行本期国策'))]
+            host.cycle()
+        self.assertEqual([r['turn'] for r in host.clients[QIN].monarch.state.replay], [0,1,2])
+        previous, following = self.monarch.requests[1:]
+        self.assertIn(ACTION_SNAPSHOT, previous[-1]['content'])
+        self.assertIn('会谈产生的私有推理', previous[-1]['content'])
+        self.assertEqual(previous, following[:len(previous)])
+        self.assertEqual(str(following).count('会谈产生的私有推理'), 1)
+        self.assertNotIn('会谈产生的私有推理', str(self.minister.requests))
+        self.assertIn('下次也保留的推理', str(following))
+        self.assertIn('复核进度', following[-1]['content'])
+
+    def test_monarch_keeps_tool_prefix_when_control_request_is_unavailable(self):
+        host = GameHost.new(cfg())
+        client = host.clients[QIN]
+        player = host.player(QIN)
+        self.monarch.responses = [
+            reply(call('policy','plan',**POLICY)),
+            reply(call('blocked','request_control',reason='尝试接管')),
+            reply(call('policy-2','plan',**POLICY)),
+        ]
+        self.assertTrue(client.consult(player,'制定开局路线')['ok'])
+        self.assertTrue(client.consult(player,'接见后复核路线',meeting=lambda: '')['ok'])
+        first, second = self.monarch.requests[:2]
+        self.assertEqual(self.monarch.tools[0], self.monarch.tools[1])
+        self.assertEqual(first, second[:len(first)])
+        self.assertIn('本次议事不接受接管申请', second[-1]['content'])
+        self.assertIn('本次议事不接受接管申请', self.monarch.requests[2][-1]['content'])
+        self.assertIsNone(client._pending_control)
 
     def test_twenty_rounds_quota_and_gate_survive_save_and_reload(self):
         options=cfg();host=GameHost.new(options)
@@ -237,8 +326,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(len(self.monarch.requests),22)
             self.assertEqual(len(client.monarch.state.replay),3)
             for request in self.monarch.requests[20:]:
-                self.assertIn(ACTION_SNAPSHOT,request[-1]['content'])
-                self.assertEqual(str(request).count(ACTION_SNAPSHOT),1)
+                self.assertEqual(request[-1]['content'].count(ACTION_SNAPSHOT),1)
             path=Path(tmp)/'session.json';host.save(path);host=GameHost.load(path,options)
             client=host.clients[QIN]
             self.assertEqual(client.requests,[0,0,0])

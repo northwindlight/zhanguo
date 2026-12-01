@@ -45,7 +45,7 @@ END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密�
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
-          on_thought=None, closing=False):
+          on_thought=None, closing=False, append_history=False):
     allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -61,7 +61,13 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     }
     if closing:
         status['message'] += '对方已请求结束，本次是最后一次答复。'
-    request = {'facts': context, 'meeting': status, 'public_transcript': transcript}
+    request = {'facts': context, 'meeting': status}
+    history = []
+    if append_history:
+        history = [{'role': 'user', 'content': json.dumps({'public_transcript_entry': row}, ensure_ascii=False)}
+                   for row in transcript]
+    else:
+        request['public_transcript'] = transcript
     tools = [tool.schema() for tool in allowed]
     concise = False
     for attempt in range(AUDIENCE_RETRIES + 1):
@@ -73,6 +79,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
             msg, stats = client._chat_turn(
                 [{'role': 'system', 'content': system},
                  *({'role': 'user', 'content': panel} for panel in panels()),
+                 *history,
                  {'role': 'user', 'content': json.dumps(request, ensure_ascii=False)}],
                 tools, period=context.get('period'),
                 phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
@@ -669,7 +676,8 @@ class DiplomatSession(NativeSession):
     def _audience(self, turn, meeting, *, report):
         role = meeting['role']
         national = self.clients[turn.host]
-        court = national.monarch if role == 'monarch' and hasattr(national, 'monarch') else national
+        dual_monarch = role == 'monarch' and hasattr(national, 'monarch')
+        court = national.monarch if dual_monarch else national
         title = ROLE_NAMES[role]
         player = self.player(turn.host)
         host_name = self.roster[turn.host]['name']
@@ -697,6 +705,8 @@ class DiplomatSession(NativeSession):
                         '直接用普通回复发言。你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
+        if dual_monarch:
+            court_system += '先按顺序读已发生的会谈记录，再看末尾的本轮发言次数和重试提示。'
         transcript = []
         interrupted = False
 
@@ -734,7 +744,8 @@ class DiplomatSession(NativeSession):
                 answer = reply(court, court_system, context, transcript,
                                panels=lambda: self._audience_panels(view, player, turn, host_name, visitor=False),
                                round_number=round_number, court=True, closing=visiting['done'],
-                               report_retry=report_retry, on_thought=report_thought(role))
+                               report_retry=report_retry, on_thought=report_thought(role),
+                               append_history=dual_monarch)
                 statement = {'speaker': role, 'text': answer['text']}
                 if answer['award']:
                     try:

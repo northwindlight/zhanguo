@@ -2,7 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass,field
 import json
-from itertools import chain
+from itertools import chain,islice
 from types import SimpleNamespace
 from clients import context as ctx
 from clients import memory
@@ -117,7 +117,7 @@ class LLMClient:
             return True
         return False
 
-    def _thought_context(self, *, include_actions=False):
+    def _thought_context(self, *, include_actions=False, start=0):
         # Earlier raw replay is still available in saves from before the reasoning archive.
         history=[]
         if include_actions and not any(row['phase']=='行动' and row['generation']==self.state.generation
@@ -128,7 +128,8 @@ class LLMClient:
                                if m.get('reasoning_content') and not ctx.is_archive_reasoning_placeholder(m['reasoning_content']))
         budget=min(12000, max(256,int(self.cfg.get('ctx_window') or 128000)//12))
         selected=[]
-        for row in chain(reversed(self.state.thoughts), reversed(history)):
+        thoughts=islice(reversed(self.state.thoughts),len(self.state.thoughts)-start)
+        for row in chain(thoughts, reversed(history)):
             if row.get('generation',self.state.generation)!=self.state.generation:
                 continue
             if not include_actions and row['phase']=='行动' and not row['interrupted']:
@@ -151,8 +152,7 @@ class LLMClient:
         config=self._request_config()
         if request_overrides:config.update(request_overrides)
         if on_continuation_error:config['_on_continuation_error']=on_continuation_error
-        # Add only to this provider request, because observers and shared dialogue
-        # services can receive the messages constructed by play().
+        # Add to a request copy so observers and shared dialogue never receive private notes.
         if private_context is None and period is not None:
             notes=self._thought_context(include_actions=True)
             if notes:messages=[*messages[:-1],{'role':'user','content':notes},messages[-1]]
@@ -190,13 +190,15 @@ class LLMClient:
             record(streamed,interrupted=interrupted,discarded=True)
         return msg,stats
 
+    @staticmethod
+    def _control_context(state):
+        context=state.get('context',{})
+        return '\n'.join(context[key] for key in ('prompt','summary') if context.get(key))
+
     def _system(self,player):
         text=self.ui.system()
-        state=player.action_state() if hasattr(player,'action_state') else {}
-        context=state.get('context',{})
-        if context.get('prompt'):text+='\n'+context['prompt']
-        if context.get('summary'):text+='\n'+context['summary']
-        return text
+        update=self._control_context(player.action_state()) if hasattr(player,'action_state') else ''
+        return text+'\n'+update if update else text
 
     def _usage(self,stats):
         for key,value in stats.items():
@@ -266,7 +268,7 @@ class LLMClient:
 
     def _tail(self,obs,batch,tool_tokens):return self.ui.state(obs,batch['items'])
 
-    def _replay_messages(self,messages):return messages
+    def _replay_record(self,period,messages,notes):return {'turn':period,'messages':messages}
 
     def _completion_action(self):return 'end_turn'
 
@@ -476,7 +478,7 @@ class LLMClient:
             messages.append({'role':'user','content':fallback})
             if emit:emit(fallback)
             if on_result:on_result('end_turn',{'summary':fallback},receipt)
-        record={'turn':obs['period'],'messages':deepcopy(self._replay_messages(messages[start:]))}
+        record=deepcopy(self._replay_record(obs['period'],messages[start:],notes))
         record['_tokens']=ctx.messages_tokens(record['messages']);self.state.replay.append(record)
         self.state.event_cursor=batch['cursor']
         self._compact(player,messages,plan,tools,emit)

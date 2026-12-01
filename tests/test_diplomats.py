@@ -287,6 +287,8 @@ class TestDiplomats(TestCase):
             return reply(call('accept', 'court', action='accept', diplomat=SU),
                          call('end', 'end_turn', summary='已经完成本期政务，现在安排接见。'))
 
+        monarch_transcripts = []
+
         def king(messages, tools):
             nonlocal policy_written, king_audiences
             if 'end_audience' not in tools:
@@ -302,7 +304,12 @@ class TestDiplomats(TestCase):
             last = console.write.call_args.args[0]
             self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
-            self.assertEqual(len(messages), 3)
+            entries = [json.loads(row['content'])['public_transcript_entry'] for row in messages[2:-1]]
+            self.assertEqual(len(entries), king_audiences * 2 - 1)
+            self.assertIn('把预算收拢', entries[-1]['text'])
+            if monarch_transcripts:
+                self.assertEqual(entries[:-2], monarch_transcripts[-1])
+            monarch_transcripts.append(entries)
             board = messages[1]['content']
             self.assertIn(POLICY['direction'], board)
             self.assertIn('【军需面板', board)

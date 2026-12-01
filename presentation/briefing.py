@@ -43,7 +43,7 @@ def panel(ui, action, data, actor):
         return ui.format(data, ui._names)
 
 
-def _power(ui, facts, cues, observation, key):
+def _power(ui, facts, cues, observation, key, *, strategic=False):
     stocks = stocks_of(facts)
     # 国力节要的是经济事实：发行版没有经济概念就不出这一节，
     # 也不该拿「无」冒充「一贫如洗」。
@@ -57,10 +57,10 @@ def _power(ui, facts, cues, observation, key):
         lines.append(ui.text('brief.energy', capacity=energy.get('capacity', 0), demand=energy.get('demand', 0),
                              status=ui.text('brief.energy_short') if energy.get('capacity_gap') else ui.text('brief.energy_ok')))
     inputs = cues.get('planned_regular_inputs') or {}
-    if inputs:
+    if inputs and not strategic:
         lines.append(ui.text('brief.industry', inputs=ui.resources(inputs, gold_short=False)))
     outputs = cues.get('full_load_outputs') or {}
-    if outputs:
+    if outputs and not strategic:
         lines.append(ui.text('brief.full_load_outputs', outputs=ui.resources(outputs, gold_short=False)))
     actor = observation['actor']
     capitals = [row['id'] for row in facts.get('building_catalog') or [] if 'capital' in (row.get('roles') or ())]
@@ -220,27 +220,61 @@ def _army(ui, facts, actor):
     return '\n'.join(lines)
 
 
-def sections(ui, observation, events, cues, key=lambda value: value, vision=False):
+def _strategic_logistics(ui, military):
+    if not military:
+        return None
+    supply = ui.text('tool.logistics.supply', **{key: num(military[key])
+                     for key in ('period', 'need', 'available', 'used', 'shortfall')})
+    equipment = ui.text('brief.strategic_equipment', need=num(military['equipment_need']),
+                        available=num(military['equipment_available']), shortfall=num(military['equipment_shortfall']))
+    return supply + '\n' + equipment
+
+
+def _strategic_land(ui, facts, actor):
+    rows = facts.get('view') or []
+    if not rows:
+        return None
+    own = sum(row.get('owner') == actor for row in rows)
+    return ui.text('brief.map_head') + ' ' + ui.text('atlas.footer', own=own, seen=len(rows), other=len(rows)-own)
+
+
+def sections(ui, observation, events, cues, key=lambda value: value, vision=False, *, strategic=False):
     """有序 `(键, 正文)` 列表；正文为空的节整节不出现，越界时按此序从后往前丢弃。"""
     facts = flatten(observation.get('facts', {}))
     actor = observation['actor']
     names = {n['id']: n['name'] for n in facts.get('nations', []) if isinstance(n, dict)}
     ui._names = names
     ui._actor = actor
+    military = (facts.get('econ') or {}).get('preview', {}).get('military')
     out = [
         ('capital', _capital(ui, cues, actor)),
         ('threats', _threats(ui, facts)),
         ('battle', _battle(ui, facts, actor)),
         ('territory', _territory(ui, events, names)),
-        ('power', _power(ui, facts, cues, observation, key)),
-        ('logistics', panel(ui,'logistics',(facts.get('econ') or {}).get('preview',{}).get('military'),actor)),
+        ('power', _power(ui, facts, cues, observation, key, strategic=strategic)),
+        ('logistics', _strategic_logistics(ui, military) if strategic else panel(ui, 'logistics', military, actor)),
         ('plan', _plan(ui, facts)),
-        ('map', _map(ui, observation, key, vision)),
-        ('army', _army(ui, facts, actor)),
+        ('map', _strategic_land(ui, facts, actor) if strategic else _map(ui, observation, key, vision)),
+        ('army', None if strategic else _army(ui, facts, actor)),
     ]
     out.append(('report', _report(ui, facts)))
     for key, title in PANELS:
-        body = panel(ui, key, facts.get(key), actor)
+        data = facts.get(key)
+        if strategic and key == 'market':
+            continue
+        if strategic and key == 'bank' and isinstance(data, dict):
+            data = {key: value for key, value in data.items() if key != 'purchases'}
+        if strategic and key == 'intel':
+            if not data:
+                continue
+            recent = data[-4:]
+            lines = [ui.text('brief.strategic_intel', shown=len(recent), total=len(data))]
+            for row in reversed(recent):
+                text = ui.message(row, names)
+                lines.append(text if len(text) <= 400 else text[:400] + '…')
+            out.append((key, ui.text(title) + '\n' + '\n'.join(lines)))
+            continue
+        body = panel(ui, key, data, actor)
         if body:
             if key == 'intel':
                 rows = facts.get('intel') or []

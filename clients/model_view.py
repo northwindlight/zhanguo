@@ -266,27 +266,38 @@ class ModelView:
             rows.append((row['id'],text))
         return rows,major
 
-    def briefing_text(self,observation,events,cues,fit):
+    def briefing_text(self,observation,events,cues,fit,*,strategic=False):
         """分节战情总纲；越界时从最不紧迫的节开始整节丢弃，并写明去哪查。"""
-        items=sections(self.receipts,observation,events,cues,self._key,bool(self.cfg.get('vision',False)))
+        items=sections(self.receipts,observation,events,cues,self._key,bool(self.cfg.get('vision',False)),
+                       strategic=strategic)
         information=self.information_guidance()
         if information:
             items.insert(0,('information',self.text('brief.information_head')+'\n'+information))
+        if strategic:
+            # Territory transfers already have their own section.
+            events=[row for row in events if not (row.get('kind')=='occupation'
+                    and isinstance(row.get('details'),dict) and 'previous_owner' in row['details'])]
         rows,major=self.event_lines(self.facts,events)
         head=self.text('brief.head',period=observation['period'],
                        status=self.text('query.acting' if observation['can_act'] else 'query.ended'))
         visitors = self.facts.get('diplomat_status', {}).get('visitors', ())
         guest_names = '、'.join(f'{row["name"]}〔{row["academic_title"]}〕' for row in visitors)
+        opening=[head]
+        if guest_names:opening.append(self.text('brief.diplomat_guests', guests=guest_names))
+        if strategic:
+            for row in visitors:
+                audience = row.get('audience')
+                if audience and audience['kind']=='request' and audience['role']=='monarch' and not audience['accepted']:
+                    opening.append(self.text('brief.strategic_audience', name=row['name'], reason=audience['text']))
         def assemble():
-            parts=[head]
-            if guest_names:parts.append(self.text('brief.diplomat_guests', guests=guest_names))
-            parts.extend(text for _,text in items)
+            parts=[*opening,*(text for _,text in items)]
             if rows:parts.append(self.text('brief.news_head')+'\n'+'\n'.join(text for _,text in rows))
             return '\n\n'.join(parts)
         dropped=[];trimmed=False
+        protected={'report','capital','battle','territory','power','plan','diplomacy'} if strategic else {'report'}
         while not fit(assemble()) and len(items)>1:
             # 财政报告是每回合必显事实，不能再次因简报预算丢失。
-            index=next((i for i in range(len(items)-1,-1,-1) if items[i][0]!='report'),None)
+            index=next((i for i in range(len(items)-1,-1,-1) if items[i][0] not in protected),None)
             if index is None:break
             dropped.append(items.pop(index)[0])
         while not fit(assemble()) and rows:
@@ -297,11 +308,13 @@ class ModelView:
         if trimmed:text+='\n'+self.text('brief.news_trimmed')
         if dropped:
             text+='\n\n'+'；'.join(self.text('brief.omitted',tool=FALLBACK.get(key,key)) for key in dropped)
+        if strategic:
+            return text+'\n\n'+self.text('brief.strategic_queries')
         from presentation.tips import random_tip
         text+='\n\n'+self.text('brief.tip',tip=random_tip(f'{observation["actor"]}:{observation["period"]}:{text}',self.text.language))
         return text
 
-    def state(self,observation,events):
+    def state(self,observation,events,*,strategic=False):
         facts=self._remember(observation)
         for site in facts.get('building_sites',{}).get('sites',[]):self.sites[site['id']]=list(site['position'])
         self.period=observation['period']
@@ -310,7 +323,7 @@ class ModelView:
         self.at_war=any(actor in sum(war_sides(w),[]) for w in facts.get('diplomacy',{}).get('wars',[]))
         cues=self.dashboard(observation)
         cap=self.cfg.get('model_state_tokens',12000)
-        tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap)
+        tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap,strategic=strategic)
         if observation['period']<20 and self.cfg.get('extra_prompt'):
             tail+='\n'+self.text('llm.background',text=self.cfg['extra_prompt'])
         legend,image=self.map_context(observation)
