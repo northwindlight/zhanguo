@@ -411,7 +411,7 @@
   "orchestration.invalid_log": "after 须为非负整数，limit 为 1 至 40 的整数。",
   "orchestration.invalid_policy": "国策须包含总路线、经济、外交、军事、情报五段非空文字，以及数值型的十回合 GDP 增长率目标；具体计划可选。",
   "orchestration.already_published": "本次议事的正式国策已经颁布。",
-  "orchestration.continue": "继续查证，或用 plan 提交总路线、四项定调与十回合 GDP 增长率目标。",
+  "orchestration.continue": "先查关键缺口，再用 plan 定策。",
   "orchestration.minister_continue": "继续执行国策并用 end_turn 收尾。没有有效国策时请用 ask_monarch。",
   "llm.system.governing_monarch": "你是《战国》的君主，首辅已同意由你在简报所列五回合里直接治理本国。按剧本目标经营土地和生产、调度军队并处理外交。你的交易、建设、征兵和军令会在真实对局中执行，后续动作以回执为准。开工与落成、提交与生效、交战与占领分别确认。先看本国看板、预算、供电、补给和外交待办，再执行有明确收益或战略价值的行动。只有你能用 plan 修订国策。保持有效国策并用 end_turn 概括实际行动，逐回合结束。本任期最后一个回合结算后，首辅自动接手，收到各回合小结，并可查询任内行动与回执。你可以用 action_log 按需分页查看本国行动与回执。",
   "orchestration.request_unavailable": "本次议事不接受接管申请，请处理当前议题。",

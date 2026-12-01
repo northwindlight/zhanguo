@@ -8,6 +8,7 @@ from copy import deepcopy
 from urllib.parse import urlsplit
 
 from clients.context import REPLAY_KEY, est_tokens
+from clients.tool_io import tool_arguments
 from clients.provider import (EndpointError, _map_message, _retry_stream,
                               _stream_notify, hard_timeout, stream_timeout)
 
@@ -61,10 +62,13 @@ def contents(messages, cfg):
                     parts.append(types.Part(text=str(message['content'])))
                 for call in message.get('tool_calls') or []:
                     function = call['function']
-                    arguments = json.loads(function.get('arguments') or '{}')
-                    if not isinstance(arguments, dict):
-                        raise ValueError('Gemini function arguments must be an object')
+                    raw = function.get('arguments')
                     names[call['id']] = function['name']
+                    try:
+                        arguments = tool_arguments(raw)
+                    except ValueError:
+                        transcribed.add(call['id'])
+                        arguments = raw
                     if call['id'] in transcribed:
                         parts.append(types.Part(text=f'[历史工具调用 {call["id"]} {function["name"]}] '+json.dumps(arguments, ensure_ascii=False)))
                         continue

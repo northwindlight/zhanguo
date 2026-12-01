@@ -157,6 +157,7 @@ import signal
 import threading
 import time
 
+from clients.tool_io import tool_arguments
 from clients.context import REPLAY_KEY, est_tokens   # 估算（存档校准过的那套，只在"提供方没报用量"时兜底）
                                          # + 提供方私有回填键（定义在 ctx：消息形态的契约归它）
 
@@ -1339,10 +1340,9 @@ def _anthropic_assistant_blocks(m: dict, model: str) -> list[dict]:
         fn = tc.get("function") or {}
         raw = fn.get("arguments")
         try:
-            parsed = json.loads(raw) if raw else {}
-        except (TypeError, ValueError):
-            parsed = {}          # 参数曾被 max_tokens 截断：按空参发（引擎自己会拒这一条）
-        if not isinstance(parsed, dict):
+            parsed = tool_arguments(raw)
+        except ValueError:
+            # A historical rejection still needs a protocol-valid tool-use block.
             parsed = {}
         blocks.append({"type": "tool_use", "id": str(tc.get("id") or f"call_{i}"),
                        "name": str(fn.get("name") or ""), "input": parsed})

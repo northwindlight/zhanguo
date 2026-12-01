@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from clients.tool_io import tool_arguments
 from clients import context as ctx
 from engine.deltas import difference
 from clients.llm import assert_paired
@@ -648,8 +649,7 @@ class CouncilService:
             for call in calls:
                 fn=call.get('function',{})
                 try:
-                    args=json.loads(fn.get('arguments') or '{}')
-                    if not isinstance(args,dict):raise ValueError('Arguments must be an object')
+                    args=tool_arguments(fn.get('arguments'))
                     if fn.get('name')=='player_rules':data=player.query('player_rules',args)
                     elif fn.get('name')=='read_manual':data=self._manual(player,**args)
                     elif fn.get('name')=='council_search':data=self._search(**args)

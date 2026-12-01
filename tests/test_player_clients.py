@@ -12,6 +12,7 @@ from unittest.mock import patch
 from tests import test_world_domains as fixtures
 from clients.llm import LLMClient,LLMState,assert_paired
 from clients.provider import NO_OUTPUT_LIMIT,_retry_stream
+from clients.tool_io import tool_arguments
 from ruleai.v11plus import RuleClient,RuleState
 from ruleai.v13 import RuleClient as V13Client, RuleState as V13State
 from ruleai.v14 import RuleClient as V14Client
@@ -137,6 +138,33 @@ class TestPlayerClients(unittest.TestCase):
         client=LLMClient({},backend=backend);receipts=client.play(w.runtime.player(w,Q))
         self.assertEqual(receipts[0]['code'],'invalid_arguments');self.assertFalse(receipts[1]['ok']);self.assertTrue(receipts[-1]['ok'])
         self.assertEqual(len(backend.requests),3)
+
+    def test_tool_wrappers_and_duplicate_fields_at_the_action_boundary(self):
+        world = self.world()
+        player = world.runtime.player(world, Q)
+        fenced = chr(96) * 3
+        policy = call('p','plan')
+        policy['function']['arguments'] = fenced+'json\n{"text":"保留正文里的 ,}",}\n'+fenced
+        duplicate = call('bad','economy')
+        duplicate['function']['arguments'] = '{"action":"buy","resource":"native:wood","quantity":1,"quantity":2}'
+        truncated = call('short','economy')
+        truncated['function']['arguments'] = '{"action":"buy","resource":"native:wood","quantity":1'
+        backend = FakeBackend([{'tool_calls':[policy,duplicate,truncated,call('e','end_turn',summary='本期行动已经完成')]}])
+        client = LLMClient({}, backend=backend)
+        receipts = client.play(player)
+        self.assertEqual([r['ok'] for r in receipts],[True,False,False,True])
+        self.assertIn('重复',receipts[1]['message'])
+        self.assertIn('不是完整 JSON',receipts[2]['message'])
+        self.assertEqual(player.query('government')['plan']['text'],'保留正文里的 ,}')
+        replay = client.state.replay[-1]['messages']
+        assert_paired(replay)
+        self.assertEqual(replay[1]['tool_calls'][0]['function']['arguments'],policy['function']['arguments'])
+        repaired = tool_arguments('{"x":4,"y</arg_value:6124c78e><arg_key:6124c78e>y":"7"}')
+        self.assertEqual(repaired,{'x':4,'y':'7'})
+        for bad in ('null','[]','{"amount":NaN}','{"amount":1e999}',
+                    '{"x":4,"y</arg_value:aa><arg_key:bb>x":7}'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                tool_arguments(bad)
 
     def test_recursive_compression_keeps_request_prefix_and_client_only_state(self):
         w=self.world();backend=FakeBackend();client=LLMClient({'ctx_full_turns':1,'ctx_compact':'llm'},backend=backend)

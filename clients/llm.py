@@ -3,9 +3,11 @@ from copy import deepcopy
 from dataclasses import dataclass,field
 import json
 from itertools import chain,islice
+from urllib.parse import urlsplit
 from types import SimpleNamespace
 from clients import context as ctx
 from clients import memory
+from clients.tool_io import tool_arguments
 from clients.model_view import ModelView
 from clients.provider import make_backend,REPLAY_KEY,NO_OUTPUT_LIMIT
 
@@ -204,6 +206,19 @@ class LLMClient:
         for key,value in stats.items():
             if isinstance(value,(int,float)) and not isinstance(value,bool):self.state.usage[key]=self.state.usage.get(key,0)+value
 
+    def request_usage(self, stats, *, period, phase, step, attempt=1):
+        hit, miss = stats.get('hit', 0), stats.get('miss', 0)
+        reported = bool(hit or miss) and stats.get('usage_reported', True)
+        try:
+            endpoint = urlsplit(self.cfg.get('base_url') or '').hostname
+        except ValueError:
+            endpoint = None
+        return {'period':period,'phase':phase,'step':step,'attempt':attempt,'role':self.ui.role,
+                'model':self.cfg.get('model') or '','protocol':self.cfg.get('provider') or 'openai',
+                'endpoint':endpoint,'hit':hit if reported else None,
+                'miss':miss if reported else None,'output':stats.get('out_tokens'),
+                'stop':stats.get('stop_reason'),'estimated':bool(stats.get('estimated'))}
+
     def _prepare(self,player):
         if hasattr(player,'action_state'):
             state=player.action_state()
@@ -325,6 +340,8 @@ class LLMClient:
                     if emit:emit(self.ui.text('llm.compacting',actor=player.actor,attempt=attempt,limit=10))
                     compressed,stats=self._provider().complete_text(prompt,self._request_config(),max_tokens=NO_OUTPUT_LIMIT,tools=[])
                     self._usage(stats)
+                    report=getattr(player,'report_model',None)
+                    if report:report('usage',**self.request_usage(stats,period=memory.turn,phase='compaction',step=attempt))
                     thought=stats.get('reasoning_content')
                     interrupted=stats.get('stop_reason') in ('length','max_tokens')
                     if self._remember_thought(memory.turn,'记忆压缩',thought,interrupted=interrupted) and emit:
@@ -411,6 +428,10 @@ class LLMClient:
                    tokens=stats.get('out_tokens'),estimated=bool(stats.get('estimated')),seconds=stats.get('wall'))
             self._usage(stats)
             ctx.record_hit(cache_key,stats.get('hit',0),stats.get('miss',0))
+            if observed:
+                phase = 'opening' if len(messages)-1 == start else 'followup'
+                usage = self.request_usage(stats,period=obs['period'],phase=phase,step=step+1)
+                report('usage',**usage)
             calls=msg.get('tool_calls') or []
             assistant={key:deepcopy(msg[key]) for key in ('content','reasoning_content','tool_calls',REPLAY_KEY) if key in msg}
             assistant['role']='assistant';messages.append(assistant)
@@ -424,13 +445,18 @@ class LLMClient:
             batch_receipts=[];batch_contents=[];dialogue_replies=[]
             for call in calls:
                 fn=call.get('function') or {};action=fn.get('name');arguments={}
-                try:arguments=json.loads(fn.get('arguments') or '{}')
-                except (ValueError,TypeError):
-                    receipt=self._submit(player,action,[])
-                else:receipt=self._submit(player,action,arguments)
+                try:
+                    arguments=tool_arguments(fn.get('arguments'))
+                except (ValueError,TypeError) as exc:
+                    receipt={'api':player.api_version,'actor':player.actor,'action':action,'period':obs['period'],
+                             'ok':False,'status':'rejected','code':'invalid_arguments','message':str(exc),'data':None}
+                    if observed and on_result is None:
+                        report('receipt',action=action,arguments=fn.get('arguments'),receipt=receipt)
+                else:
+                    receipt=self._submit(player,action,arguments)
                 private = receipt.pop('_private_dialogue', None)
                 receipts.append(receipt);batch_receipts.append(receipt)
-                if receipt.get('code')=='tool_not_exposed' and emit:emit('⚠ '+receipt['message'])
+                if receipt.get('code')=='tool_not_exposed' and emit and not observed:emit('⚠ '+receipt['message'])
                 render=getattr(self.ui,'receipt',None)
                 public_content=render(receipt,arguments) if callable(render) else json.dumps(receipt,ensure_ascii=False)
                 content=public_content

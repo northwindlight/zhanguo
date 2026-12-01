@@ -90,7 +90,7 @@ class ModelView:
         key='llm.system' if self.role=='player' else 'llm.system.'+self.role
         text=self.text(key)+'\n'+str(self.cfg.get('system_prompt') or '')+'\n'+str(self.cfg.get('extra_summary') or '')
         text+='\n'+self._tool_guidance()
-        if 'plan' in self.tool_names:
+        if 'plan' in self.tool_names and self.role!='monarch':
             outline = '国策是跨回合战略：经济、军事、情报、外交的目标、优先级、资源约束和调整条件应充分说明。'
             if self.role == 'player':
                 outline = self.text.resolve('llm.policy_outline', outline)
@@ -117,13 +117,12 @@ class ModelView:
         parts=[]
         panels=self._panel_names()
         if panels:
-            parts.append('只读查询统一用 query(panel=…)：'+'、'.join(panels)+'。')
+            parts.append(self.text.resolve('llm.query_panels','按工具表用 query(panel=…) 查面板。'))
         else:
             parts.append('只读查询用工具表里标着「只读」的工具；每个工具的说明写明参数与用途。')
         commands=self._command_tools()
         if commands and self.role!='monarch':
-            parts.append('动作类工具按命令分：'+'、'.join(commands)+'，各自用 action 参数选动作；'
-                         '可选动作与各自参数见工具说明。')
+            parts.append(self.text.resolve('llm.action_schema','用各工具的 action 选动作，参数以工具表为准。'))
         parts.append('规则用 player_rules(topic)；近讯在状态末尾。')
         if 'news' in panels:parts.append('完整事件用 query(panel=news)。')
         if 'manual' in panels:
@@ -203,6 +202,8 @@ class ModelView:
             fn=schema['function'];annotations(fn,'tools.'+fn['name'])
             for ident,key in self.cfg.get('_content_keys',{}).items():
                 fn['description']=fn.get('description','').replace(ident,key)
+            if fn['name']=='court' and self.role!='monarch':
+                fn['description']=self.text.resolve('llm.court_brief',fn.get('description',''))
             fn['description']=rewrite(fn.get('description',''))
             localize(fn.get('parameters') or {})
         return schemas
@@ -266,10 +267,10 @@ class ModelView:
             rows.append((row['id'],text))
         return rows,major
 
-    def briefing_text(self,observation,events,cues,fit,*,strategic=False):
+    def briefing_text(self,observation,events,cues,fit,*,strategic=False,plan_in_replay=False):
         """分节战情总纲；越界时从最不紧迫的节开始整节丢弃，并写明去哪查。"""
         items=sections(self.receipts,observation,events,cues,self._key,bool(self.cfg.get('vision',False)),
-                       strategic=strategic)
+                       strategic=strategic,plan_in_replay=plan_in_replay)
         information=self.information_guidance()
         if information:
             items.insert(0,('information',self.text('brief.information_head')+'\n'+information))
@@ -284,11 +285,15 @@ class ModelView:
         guest_names = '、'.join(f'{row["name"]}〔{row["academic_title"]}〕' for row in visitors)
         opening=[head]
         if guest_names:opening.append(self.text('brief.diplomat_guests', guests=guest_names))
-        if strategic:
-            for row in visitors:
-                audience = row.get('audience')
-                if audience and audience['kind']=='request' and audience['role']=='monarch' and not audience['accepted']:
-                    opening.append(self.text('brief.strategic_audience', name=row['name'], reason=audience['text']))
+        for row in visitors:
+            audience = row.get('audience')
+            if not audience or audience['kind']!='request' or audience['accepted']:
+                continue
+            role = audience['role']
+            if strategic and role!='monarch':
+                continue
+            title = self.text('brief.audience_'+role)
+            opening.append(self.text('brief.strategic_audience', name=row['name'], role=title, reason=audience['text']))
         def assemble():
             parts=[*opening,*(text for _,text in items)]
             if rows:parts.append(self.text('brief.news_head')+'\n'+'\n'.join(text for _,text in rows))
@@ -314,7 +319,7 @@ class ModelView:
         text+='\n\n'+self.text('brief.tip',tip=random_tip(f'{observation["actor"]}:{observation["period"]}:{text}',self.text.language))
         return text
 
-    def state(self,observation,events,*,strategic=False):
+    def state(self,observation,events,*,strategic=False,plan_in_replay=False):
         facts=self._remember(observation)
         for site in facts.get('building_sites',{}).get('sites',[]):self.sites[site['id']]=list(site['position'])
         self.period=observation['period']
@@ -323,7 +328,8 @@ class ModelView:
         self.at_war=any(actor in sum(war_sides(w),[]) for w in facts.get('diplomacy',{}).get('wars',[]))
         cues=self.dashboard(observation)
         cap=self.cfg.get('model_state_tokens',12000)
-        tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap,strategic=strategic)
+        tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap,
+                                strategic=strategic,plan_in_replay=plan_in_replay)
         if observation['period']<20 and self.cfg.get('extra_prompt'):
             tail+='\n'+self.text('llm.background',text=self.cfg['extra_prompt'])
         legend,image=self.map_context(observation)

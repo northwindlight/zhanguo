@@ -111,8 +111,13 @@ class PlayerSession:
         with self.__lock:
             self._validate()
             if arguments is not None and not isinstance(arguments,dict):raise ValueError('参数必须是一个对象：{参数名: 值}')
+            if name == 'memory_search':
+                args = arguments or {}
+                if set(args)-{'query','limit'}:
+                    raise ValueError('memory_search 只接收 query 和 limit')
+                return wire(self.memory_search(args.get('query'), args.get('limit', 3)))
             if name in BUILTINS:
-                methods={'player_state':self.observe,'player_rules':self.rules,'player_events':self.events,'memory_search':self.memory_search}
+                methods={'player_state':self.observe,'player_rules':self.rules,'player_events':self.events}
                 try:inspect.signature(methods[name]).bind(**(arguments or {}))
                 except TypeError as exc:raise ValueError(str(exc)) from exc
                 return wire(methods[name](**(arguments or {})))
@@ -122,7 +127,7 @@ class PlayerSession:
             return wire(self.__runtime.call(self.__world,self.actor,name,arguments or {}))
 
     def memory_search(self,query,limit=3):
-        if not isinstance(query,str) or not query.strip() or type(limit) is not int or not 1<=limit<=8:raise ValueError('需要非空 query，limit 为1—8')
+        if not isinstance(query,str) or not query.strip() or type(limit) is not int or not 1<=limit<=8:raise ValueError('memory_search 需要非空关键词 query，limit 为 1 至 8')
         return self.__memory_query(query,limit) if self.__memory_query else []
 
     def observe(self):

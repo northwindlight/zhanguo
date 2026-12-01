@@ -127,6 +127,13 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn('[首辅] [0·行动] 秦 ◇ 购入 木头×1',journal)
         self.assertIn('[君主] [1·行动] 秦 ◇ 购入 木头×2',journal)
         self.assertEqual(journal.count('先发展后择机'),2)  # Published receipt and the separate help result.
+        traces=[json.loads(line) for line in journal.splitlines()
+                if line.startswith(('{"event":"model_usage"','{"event":"tool_rejected"'))]
+        king=[row for row in traces if row.get('model')=='monarch-b' and row['period']==0]
+        self.assertEqual([(row['phase'],row['step'],row['hit'],row['miss']) for row in king],
+                         [('opening',1,10,2),('followup',2,10,2)])
+        failures=[row for row in traces if row['event']=='tool_rejected']
+        self.assertTrue(any(row['action']=='query' and row['code']=='invalid_arguments' for row in failures))
 
     def test_roles_share_a_view_and_audit_receipts_without_crossing_conversations(self):
         host=GameHost.new(cfg());player=host.player(QIN)
@@ -348,7 +355,10 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(host.player(QIN).query('government')['plan']['valid_until'],19)
             brief=self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT,1)[0]
             self.assertIn('【国策规划】',brief)
-            self.assertEqual(brief.count(POLICY['direction']),1)
+            self.assertIn('现行国策全文已在上次君主回放', brief)
+            request = self.monarch.requests[-1]
+            self.assertNotIn(POLICY['direction'], brief)
+            self.assertIn(POLICY['direction'], str(request[:-1]))
 
     def test_planner_failure_and_exhaustion_do_not_create_a_policy_or_end_turn(self):
         host=GameHost.new(cfg());player=host.player(QIN);client=host.clients[QIN]

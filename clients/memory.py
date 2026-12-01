@@ -1,6 +1,7 @@
 """Search a single client's action prose; never index hidden reasoning."""
 import json
 from copy import deepcopy
+from clients.tool_io import tool_arguments
 
 SCHEMA={'type':'function','function':{'name':'memory_search','description':'免费检索自己的历史行动、发言和回执正文，排除思考过程。关键词空格分隔，全命中优先，返回周期和邻近上下文；压缩上下文后仍可检索，不能读取其他国家记忆。',
  'parameters':{'type':'object','properties':{'query':{'type':'string','minLength':1},'limit':{'type':'integer','minimum':1,'maximum':8,'default':3}},'required':['query'],'additionalProperties':False}}}
@@ -48,7 +49,7 @@ def action_text(assistant,calls,receipts,contents=None):
         # 参数也是玩家自己的行动记忆；写成散文，不能只存回执或抄观察 JSON。
         arguments=fn.get('arguments') or {}
         if isinstance(arguments,str):
-            try:arguments=json.loads(arguments)
+            try:arguments=tool_arguments(arguments)
             except ValueError:arguments={}
         if isinstance(arguments,dict) and arguments:
             text='参数：'+_argument_prose(arguments)+'\n'+text

@@ -14,6 +14,7 @@ CAPABILITY = 'native:diplomats'
 TOWN_HALL = 'native:town-hall'
 GOLD = 'native:gold'
 ROLES = ('monarch', 'minister')
+ROLE_ALIASES = {'君主':'monarch', '首辅':'minister'}
 AUDIENCE_LIMIT = 8
 TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
@@ -66,6 +67,13 @@ def town_centers(snapshot):
                 halls.setdefault(site.owner, []).append(site.position)
     return {owner: (sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points))
             for owner, points in halls.items()}
+
+
+def normalize_court_role(role):
+    if not isinstance(role, str):
+        return role
+    text = role.strip().lower()
+    return ROLE_ALIASES.get(text, text)
 
 
 class DiplomatOffice:
@@ -214,6 +222,7 @@ class DiplomatOffice:
         del person['history'][:-HISTORY_LIMIT]
 
     def _role(self, host, role):
+        role = normalize_court_role(role)
         roles = self.roles.get(host, ())
         if not role and roles:
             return roles[0]
@@ -272,9 +281,9 @@ class DiplomatOffice:
             existing = person['audience']
             if not existing or existing['kind'] != 'request' or existing['accepted']:
                 raise ValueError('该纵横家没有待答复的请见请求')
+            if normalize_court_role(role) not in ('', None, existing['role']):
+                raise ValueError('请见对象以纵横家申请为准')
             if action == 'accept':
-                if role and role != existing['role']:
-                    raise ValueError('请见对象以纵横家申请为准')
                 if person['last_period'] >= self._period():
                     raise ValueError('该纵横家本回合已活动')
                 existing['accepted'] = True

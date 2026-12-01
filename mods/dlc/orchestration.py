@@ -221,7 +221,7 @@ class MonarchClient(LLMClient):
                            {'period':{'type':'integer','minimum':0},
                             'after':{'type':'integer','minimum':0}},('period',))]
         if self.term is None and hasattr(player, 'court_as_monarch'):
-            schemas.append(schema('court','以君主身份写信、赠金、召见，或直接同意/拒绝正在等待见你的纵横家。已有请见用 accept，无待办才用 invite，建议写明议题。',
+            schemas.append(schema('court','letter/gift 可远程联系；invite 仅限本国在场访客。accept/decline 只处理已申请见君主的访客，先核对 diplomat_status。',
                                   {'action':{'type':'string','enum':['gift','letter','invite','accept','decline']},'diplomat':{'type':'string'},
                                    'text':{'type':'string'},'amount':{'type':'integer'}},('action','diplomat')))
         if self.term is None:
@@ -230,7 +230,14 @@ class MonarchClient(LLMClient):
         return schemas
 
     def _tail(self, obs, batch, tool_tokens):
-        tail, image = self.ui.state(obs, batch['items'], strategic=self.term is None)
+        strategic = self.term is None
+        plan = (obs['facts'].get('government') or {}).get('plan') or {}
+        text = plan.get('text')
+        # The latest replay record is always in the selected window.
+        in_replay = bool(strategic and text and self.state.replay and any(
+            isinstance(message.get('content'), str) and text in message['content']
+            for message in self.state.replay[-1]['messages']))
+        tail, image = self.ui.state(obs, batch['items'], strategic=strategic, plan_in_replay=in_replay)
         update = self._control_context(obs.get('action_state', {}))
         if update:
             tail += '\n\n' + update

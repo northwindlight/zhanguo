@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from importlib import import_module
 import inspect
 import json
+import math
 import re
 from pathlib import Path
 import tomllib
@@ -84,8 +85,17 @@ def _convert(value, annotation):
         if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
             raise ValueError("需要整数")
         return int(value)
-    if annotation in (str, float):
-        return annotation(value)
+    if annotation is float:
+        if isinstance(value, bool):
+            raise ValueError('需要数字')
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('数字必须有限')
+        return number
+    if annotation is str:
+        if isinstance(value, (dict, list)) or value is None:
+            raise ValueError('需要文本')
+        return str(value)
     origin = get_origin(annotation)
     if origin is list:
         if not isinstance(value, list):

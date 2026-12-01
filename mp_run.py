@@ -196,6 +196,9 @@ class Observer:
             text=self.ui.text(key,actor=self.actor_label(actor),**fields)
             if CONSOLE is not None and CONSOLE.panel_on:CONSOLE.set_panel(note=text)
             else:echo_line(text)
+        elif event=='usage':
+            trace={'event':'model_usage','actor':actor,**fields}
+            to_journal(self.path,json.dumps(trace,ensure_ascii=False,separators=(',',':')))
         elif event=='text':self.model_output(fields['text'])
         elif event=='receipt':self.result(actor,fields['action'],fields['arguments'],fields['receipt'])
         elif event=='batch':self.on_call(actor,fields['step'],fields['receipts'])
@@ -326,6 +329,10 @@ class Observer:
             full=self.ui.console.action(period,actor,action,args,receipt,self.names())
             if role:full=role+' '+full
             to_journal(self.path,full)
+            if receipt.get('ok') is False:
+                trace={'event':'tool_rejected','actor':actor,'role':role,'period':period,
+                       'action':action,'code':receipt.get('code'),'step':(receipt.get('steps') or {}).get('used')}
+                to_journal(self.path,json.dumps(trace,ensure_ascii=False,separators=(',',':')))
             preview=getattr(self.ui.console,'preview',None)
             echo_line(preview(full,action=action) if callable(preview) else full)
 

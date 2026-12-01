@@ -259,6 +259,19 @@ class TestDiplomats(TestCase):
         mail, = host.player(QIN).query('intel', {'kind': 'diplomat-letter'})
         self.assertEqual((mail['sampled'], mail['payload']), (1, {'sender': '苏秦', 'text': '十' * 10}))
 
+    def test_court_normalizes_role_labels_and_rejects_a_conflicting_decline(self):
+        cfg = config(ministers=True)
+        host = self.start(cfg, {key:lambda *_:reply() for key in ('su','zhang','zhou','king')})
+        su = DiplomatTurn(host.session,host.diplomat_clients[SU],SU,ZHOU)
+        self.assertTrue(su.submit('request_audience',{'role':' 君主 ','text':'请为国定策'})['ok'])
+        player = host.player(ZHOU)
+        wrong = player.submit('court',{'action':'decline','diplomat':SU,'role':'首辅'})
+        self.assertEqual(wrong['code'],'audience_role')
+        self.assertEqual(host.requested_audience(ZHOU,SU)['role'],'monarch')
+        correct = player.submit('court',{'action':'decline','diplomat':SU,'role':' MONARCH '})
+        self.assertTrue(correct['ok'], correct)
+        self.assertIsNone(host.requested_audience(ZHOU,SU))
+
     def test_approved_monarch_audience_precedes_policy_and_resumes_minister(self):
         cfg = config(ministers=True)
         trace = []
@@ -288,6 +301,7 @@ class TestDiplomats(TestCase):
                          call('end', 'end_turn', summary='已经完成本期政务，现在安排接见。'))
 
         monarch_transcripts = []
+        court_boards = []
 
         def king(messages, tools):
             nonlocal policy_written, king_audiences
@@ -304,7 +318,7 @@ class TestDiplomats(TestCase):
             last = console.write.call_args.args[0]
             self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
-            entries = [json.loads(row['content'])['public_transcript_entry'] for row in messages[2:-1]]
+            entries = [json.loads(row['content'])['public_transcript_entry'] for row in messages[3:-1]]
             self.assertEqual(len(entries), king_audiences * 2 - 1)
             self.assertIn('把预算收拢', entries[-1]['text'])
             if monarch_transcripts:
@@ -313,7 +327,17 @@ class TestDiplomats(TestCase):
             board = messages[1]['content']
             self.assertIn(POLICY['direction'], board)
             self.assertIn('【军需面板', board)
-            self.assertIn(f'周国库现有{initial_treasury - (3 if king_audiences > 1 else 0)}金', board)
+            court_boards.append(board)
+            self.assertEqual(board, court_boards[0])
+            changes = json.loads(messages[-1]['content']).get('panel_changes', [])
+            if king_audiences == 1:
+                self.assertEqual(changes, [])
+            paragraphs = [part.split('] ',1)[1] for part in board.split('\n\n')]
+            for change in reversed(changes):
+                paragraphs[change['from']:change['to']] = change['text']
+            current = '\n\n'.join(paragraphs)
+            self.assertLess(len(json.dumps(changes,ensure_ascii=False)),len(board))
+            self.assertIn(f'周国库现有{initial_treasury - (3 if king_audiences > 1 else 0)}金', current)
             self.assertNotIn('个人面板', board)
             self.assertIn('学术头衔为「不学无术」', messages[0]['content'])
             self.assertNotIn('只给周朝廷读的信', board)

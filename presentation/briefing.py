@@ -166,7 +166,7 @@ def _territory(ui, events, names):
     return ui.text('brief.territory_head') + '\n' + '\n'.join(ui.event(row, names) for row in rows)
 
 
-def _plan(ui, facts):
+def _plan(ui, facts, *, in_replay=False):
     government = facts.get('government') or {}
     # government 事实里没有 plan 键 = 这个发行版没有国策概念，整节不出现。
     if 'plan' not in government:return None
@@ -178,7 +178,9 @@ def _plan(ui, facts):
     lines.append(ui.text('query.plan_head', start=plan['period'], end=plan['valid_until'],
                          status=ui.text('query.expired' if plan['valid_until'] < government.get('period', 0)
                                         else 'query.valid')))
-    if plan.get('text'):
+    if in_replay:
+        lines.append(ui.text('brief.strategic_plan_in_replay'))
+    elif plan.get('text'):
         lines.append(plan['text'])
     return '\n'.join(lines)
 
@@ -238,7 +240,7 @@ def _strategic_land(ui, facts, actor):
     return ui.text('brief.map_head') + ' ' + ui.text('atlas.footer', own=own, seen=len(rows), other=len(rows)-own)
 
 
-def sections(ui, observation, events, cues, key=lambda value: value, vision=False, *, strategic=False):
+def sections(ui, observation, events, cues, key=lambda value: value, vision=False, *, strategic=False, plan_in_replay=False):
     """有序 `(键, 正文)` 列表；正文为空的节整节不出现，越界时按此序从后往前丢弃。"""
     facts = flatten(observation.get('facts', {}))
     actor = observation['actor']
@@ -253,7 +255,7 @@ def sections(ui, observation, events, cues, key=lambda value: value, vision=Fals
         ('territory', _territory(ui, events, names)),
         ('power', _power(ui, facts, cues, observation, key, strategic=strategic)),
         ('logistics', _strategic_logistics(ui, military) if strategic else panel(ui, 'logistics', military, actor)),
-        ('plan', _plan(ui, facts)),
+        ('plan', _plan(ui, facts, in_replay=plan_in_replay)),
         ('map', _strategic_land(ui, facts, actor) if strategic else _map(ui, observation, key, vision)),
         ('army', None if strategic else _army(ui, facts, actor)),
     ]
