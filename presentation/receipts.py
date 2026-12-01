@@ -256,7 +256,7 @@ class ReceiptPresentation(QueryPresentation):
             rows=data.get('items') or []
             return (self.t('console.events_head','【事件】共 {count} 条，游标 {cursor}：',count=len(rows),cursor=num(data.get('cursor',0)))+'\n'+
                     ('\n'.join(self.event(row,self._names) for row in rows) or self.t('console.none','无')))
-        if action=='memory_search' and isinstance(data,list):
+        if action in ('memory_search','memory') and isinstance(data,list) and all(isinstance(row,dict) and {'period','context'}<=row.keys() for row in data):
             return (self.t('console.memory_head','【历史记忆】')+'\n'
                     +('\n\n'.join(self.t('console.memory_period','第{period}期：',period=row['period'])+'\n'+row['context'] for row in data)
                       or self.t('console.memory_empty','没有匹配记录。')))

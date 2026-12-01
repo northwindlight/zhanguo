@@ -169,6 +169,15 @@ class TestHumanPlanning(unittest.TestCase):
         x,y=self.site.position
         panel=self.h.player(A).query('query',{'panel':'site_planning','x':x,'y':y})
         self.assertEqual(panel['buildings'],self.read()['buildings'])
+        observer = self.h.ui.console
+        args = {'panel':'site_planning','x':x,'y':y}
+        prose = observer.receipt_body('query',args,{'ok':True,'data':panel},A)
+        self.assertIn('施工与征召预览',prose)
+        self.assertIn('建筑位占',prose)
+        self.assertIn('可用库存',prose)
+        self.assertIn('实付',prose)
+        self.assertIn('本回合剩余征兵额度',prose)
+        self.assertLess(len(prose),len(observer.format(panel))//2)
         for count in (0,-1,True,1.5,'1'):
             with self.subTest(count=count),self.assertRaises(ValueError):self.api.site_options(A,x,y,count)
         other=next(s for s in self.h.world.buildings.snapshot().sites if s.owner==B)

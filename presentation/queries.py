@@ -1,4 +1,5 @@
 """Dedicated query prose over the latest detached player observation."""
+from .facts import flatten
 from .views import player_atlas
 
 
@@ -23,6 +24,25 @@ class QueryPresentation:
         if layer is not None:
             rendered=layer.panel(action,data,args,actor,self)
             if rendered is not None:return rendered
+        if (action=='player_state' and layer is not None and isinstance(data,dict)
+                and {'facts','actor','period','can_act'}<=data.keys()
+                and isinstance(data['facts'],dict) and {'econ','government','foreign'}<=data['facts'].keys()):
+            from .briefing import sections
+            facts = flatten(data['facts'])
+            preview = (facts.get('econ') or {}).get('preview') or {}
+            cues = {'capital_warning':(facts.get('frontier') or {}).get('capital_warning'),
+                     'energy_capacity':preview.get('energy'),
+                     'stock_shortfalls_before_production':preview.get('shortfalls'),
+                     'production_tribute':preview.get('tribute'),
+                     'production_tribute_receivables':preview.get('tribute_receivables')}
+            status = self.text('query.acting' if data['can_act'] else 'query.ended')
+            head = self.text('brief.head',period=data['period'],status=status)
+            names, current_actor = self._names, self._actor
+            try:
+                body = sections(self,data,[],cues,lambda ident:self.label('content',ident),strategic=True)
+            finally:
+                self._names, self._actor = names, current_actor
+            return '\n\n'.join([head, *(text for _,text in body), self.text('brief.strategic_queries')])
         if action=='view' and isinstance(data,list):
             return player_atlas(self.observation(actor,view=data),self.text)
         return None

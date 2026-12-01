@@ -224,6 +224,14 @@ class TestDiplomats(TestCase):
         letter = turn.submit('write_letter', {'target': QIN, 'text': '十' * 10})
         self.assertTrue(letter['ok'], letter)
         self.assertEqual(letter['data']['arrival'], 1)
+        outgoing = {'target':QIN,'text':'十' * 10}
+        model_receipt = turn.client.ui.receipt(letter,outgoing)
+        terminal_receipt = host.ui.console.receipt_body('write_letter',outgoing,letter,SU)
+        self.assertIn('预计第1回合送达',model_receipt)
+        self.assertIn('花费6金',model_receipt)
+        self.assertNotIn(outgoing['text'],model_receipt)
+        self.assertIn(outgoing['text'],terminal_receipt)
+        self.assertEqual(letter['data']['message']['text'],outgoing['text'])
         self.assertFalse(host.player(QIN).query('intel', {'kind': 'diplomat-letter'}))
         self.assertFalse(any(e['kind'] == 'diplomat-letter' for e in host.player(QIN).query('news')))
         self.assertFalse(any(e['kind'] == 'diplomat-funds' for e in host.player(QIN).query('news')))
@@ -573,9 +581,7 @@ class TestDiplomats(TestCase):
         status = palace.submit('query', {'panel': 'diplomat_status'})
         rendered = host.ui.console.action(0, ZHOU, 'query', {'panel': 'diplomat_status'}, status,
                                           {ZHOU: '周', zhang_id: '张仪', SU: '苏秦'})
-        self.assertIn('ID：diplomat:zhang-yi', rendered)
-        self.assertIn('名称：张仪', rendered)
-        self.assertIn('学术头衔：不学无术', rendered)
+        self.assertIn('张仪（diplomat:zhang-yi）〔不学无术〕', rendered)
         self.assertLess(rendered.index('本国访客'), rendered.index('可通信名录'))
 
         letter = palace.submit('court', {'action': 'letter', 'diplomat': '张仪', 'text': '字' * 10})

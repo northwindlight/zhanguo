@@ -168,6 +168,7 @@ class DiplomatClient(LLMClient):
         return super()._context(player, obs, batch, tools, extra_input_tokens=opening_tokens+extra_input_tokens)
 
     def _tail(self, obs, batch, tool_tokens):
+        self.ui.receipts._names = obs['facts']['names']
         panel = personal_panel(self.ui.receipts, obs['facts'])
         if obs.get('host_panel'):
             panel += '\n\n' + obs['host_panel']

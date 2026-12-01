@@ -186,6 +186,145 @@ def dialogue_text(text, transcript, visitor, host):
     return '\n'.join(lines)
 
 
-RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt,
+def _named(ident, ctx):
+    label = ctx.name(ident, ctx._names)
+    return f'{label}（{ident}）' if label != ident else ident
+
+
+def _inbox(data, args, actor, ctx):
+    if not isinstance(data, list):
+        return None
+    lines = []
+    for row in data:
+        sender = row['sender']
+        period = row['period']
+        ident = row['from']
+        who = f'{sender}（{ident}）' if sender != ident else sender
+        title = f'第{period}回合，{who}'
+        if row['kind'] == 'gift':
+            title += f'赠你{ctx.money(row["amount"])}。'
+        else:
+            title += '来信。'
+        if row.get('text'):
+            title += '\n' + row['text']
+        lines.append(title)
+    return '\n\n'.join(lines) or '暂无私人来信或赠金。'
+
+
+HISTORY_ACTIONS = {
+    'accept':'准予请见','decline':'拒绝请见','invite':'收到召见',
+    'request_funds':'请款','decline_funds':'拒绝资助','paid':'到账',
+    'request_audience':'请见','decline_invitation':'谢绝召见','auto_decline_invitation':'未答复，自动谢绝召见',
+    'letter':'寄信','travel':'乘车出行','walk':'徒步出发','walk_arrival':'徒步抵达',
+    'refuge':'避难抵达','donated':'向国库献金','buy_report':'购买报表','audience':'密谈',
+}
+
+
+def _personal_history(data, args, actor, ctx):
+    if not isinstance(data, list):
+        return None
+    lines = []
+    for row in data:
+        action = row['action']
+        if action not in HISTORY_ACTIONS:
+            lines.append(ctx.format(row,ctx._names))
+            continue
+        parts = [f'第{row["period"]}回合 {HISTORY_ACTIONS[action]}']
+        if row.get('source'):
+            parts.append(f'自{_named(row["source"],ctx)}')
+        if target := row.get('host') or row.get('target'):
+            parts.append(_named(target,ctx))
+        if row.get('role'):
+            parts.append(ctx.label('content',row['role']))
+        if 'amount' in row:
+            parts.append(ctx.money(row['amount']))
+        if 'turn' in row:
+            parts.append(f'报表第{row["turn"]}期')
+        if 'fee' in row:
+            parts.append(f'费用{ctx.money(row["fee"])}')
+        if 'arrival' in row:
+            parts.append(f'预计第{row["arrival"]}回合抵达')
+        if action == 'audience':
+            parts.append('中断' if row['interrupted'] else '完成')
+        line = '，'.join(parts)+'。'
+        if row.get('text'):
+            line += '\n' + row['text']
+        if row.get('turns'):
+            host = ctx.name(row['host'],ctx._names)
+            line += '\n' + dialogue_text(ctx.text,row['turns'],ctx.name(actor,ctx._names),host)
+        lines.append(line)
+    return '\n\n'.join(lines) or '暂无个人活动记录。'
+
+
+def _contacts(data, args, actor, ctx):
+    if not isinstance(data, dict) or 'diplomats' not in data or 'nations' not in data:
+        return None
+    return '\n'.join(title+'：'+('、'.join(f'{row["name"]}（{row["id"]}）' for row in data[key]) or '无')
+                     for key,title in (('nations','可通信国家'),('diplomats','可通信纵横家')))
+
+
+def _diplomat_status(data, args, actor, ctx):
+    if not isinstance(data, dict) or 'visitors' not in data:
+        return None
+    roles = '、'.join(ctx.label('content',role) for role in data['roles']) or '无'
+    lines = [f'本国本期还可主动召见{data["invitations_remaining"]}人。可接见者：{roles}。',
+             '本国访客：']
+    if not data['visitors']:
+        lines.append('暂无访客。')
+    for row in data['visitors']:
+        line = f'{row["name"]}（{row["id"]}）〔{row["academic_title"]}〕'
+        if audience := row.get('audience'):
+            role = ctx.label('content',audience['role'])
+            if audience['kind'] == 'request':
+                status = '已获准请见' if audience['accepted'] else '请求见'
+            else:
+                status = '已同意召见' if audience['accepted'] else '待答复召见'
+            line += f'。{status}{role}：{audience["text"]}'
+        if funds := row.get('funds'):
+            line += f'。待答复请款{ctx.money(funds["amount"])}：{funds["text"]}'
+        lines.append(line)
+    lines.append('可通信名录：'+('、'.join(f'{row["name"]}（{row["id"]}）' for row in data['contacts']) or '无'))
+    for key,label in (('investigations','调查'),('ranking','排名')):
+        if data.get(key):
+            lines.extend([label+'：',ctx.format(data[key],ctx._names)])
+    return '\n'.join(lines)
+
+
+def _write_letter(args, receipt, actor, ctx):
+    data = receipt.get('data')
+    if not receipt['ok'] or not isinstance(data,dict) or 'message' not in data:
+        return None
+    line = (f'已寄给{_named(data["target"],ctx)}，花费{ctx.money(data["fee"])}。'
+            f'个人余{ctx.money(data["gold"])}，预计第{data["arrival"]}回合送达。')
+    body = data['message'].get('text')
+    return line+'\n'+body if body else line
+
+
+def _book_title(row):
+    origin = row.get('author_role') or f'第{row["period"]}回合刊藏'
+    return f'《{row["title"]}》（{row["id"]}），{row["author"]}著，{row["category"]}，{row["characters"]}字，{origin}。'
+
+
+def _library(data, args, actor, ctx):
+    if not isinstance(data,dict) or 'books' not in data:
+        return None
+    lines = [_book_title(row) for row in data['books']]
+    if data.get('next_cursor') is not None:
+        lines.append(f'下一页传 arguments.cursor={data["next_cursor"]}。')
+    return '\n'.join(lines) or '没有符合条件的书。'
+
+
+def _book(data, args, actor, ctx):
+    if not isinstance(data,dict) or 'next_offset' not in data:
+        return None
+    lines = [_book_title(data),f'本页从 offset={data["offset"]} 开始。',data['text']]
+    offset = data['next_offset']
+    lines.append(f'续读传 arguments.offset={offset}。' if offset is not None else '已到书末。')
+    return '\n'.join(lines)
+
+
+RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt, 'write_letter': _write_letter,
             'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
-PANELS = {'state': state_panel, 'strategy': strategy_panel}
+PANELS = {'state': state_panel, 'strategy': strategy_panel, 'diplomat_status': _diplomat_status,
+          'inbox': _inbox, 'history': _personal_history, 'contacts': _contacts,
+          'library': _library, 'book': _book}

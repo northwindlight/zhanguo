@@ -69,6 +69,28 @@ class TestModelFacingContract(unittest.TestCase):
         for name in ('military', 'economy', 'relations', 'intelligence'):
             self.assertIn(name, text)
 
+    def test_native_read_receipts_group_history_sources_and_refresh_strategy(self):
+        host = self.native()
+        player = host.player('scenario:qin')
+        observer = host.ui.console
+        obs = player.observe()
+        host.world.intelligence.capture_maps([player.actor])
+        knowledge = player.query('query',{'panel':'map_knowledge'})
+        self.assertTrue(knowledge)
+        before = json.dumps(knowledge,ensure_ascii=False)
+        panel = observer.receipt_body('query',{'panel':'map_knowledge'}, {'ok':True,'data':knowledge}, player.actor)
+        self.assertIn('【历史地图】',panel)
+        self.assertIn('观测序号',panel)
+        self.assertIn('据1',panel)
+        self.assertLess(len(panel),len(observer.format(knowledge))//2)
+        self.assertEqual(json.dumps(knowledge,ensure_ascii=False),before)
+        reply = observer.receipt_body('player_state',{}, {'ok':True,'data':obs}, player.actor)
+        self.assertIn('【国力】', reply)
+        self.assertIn('【经济报表】', reply)
+        self.assertIn('逐军补给用 logistics', reply)
+        self.assertIn('foreign', obs['facts'])
+        self.assertNotIn('facts：', reply)
+
     def test_system_prompt_of_a_non_native_distribution_carries_no_native_vocabulary(self):
         host = self.mini()
         player = host.player('scenario:qin')

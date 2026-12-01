@@ -188,6 +188,101 @@ def _quote(data, args, actor, ctx):
     return None
 
 
-PANELS = {'quote': _quote}
+def _site_requirements(row, ctx):
+    conditions = []
+    for req in row['requirements']:
+        name = req['text']
+        if name.startswith(('每地块每回合只能施工一次', '建筑位 ')):
+            continue
+        if name == '本地资源容量':
+            if not req['met']:
+                conditions.append(f'本地{ctx.label("content",req["resource"])}已占{req["current"]}/{req["required"]}')
+        elif 'resource' in req:
+            if not req['met']:
+                gap = req['required'] - req['current']
+                conditions.append(f'缺{ctx.label("content",req["resource"])}{_fmt(gap,ctx)}')
+        else:
+            conditions.append(name if req['met'] else f'未满足「{name}」')
+    if row.get('reason'):
+        conditions.append(ctx.label('receipt', row['reason']))
+    return '，'.join(conditions)
+
+
+def _site_planning(data, args, actor, ctx):
+    if not isinstance(data, dict) or 'units' not in data:
+        return None
+    place = ctx.pos(data.get('position'), args, actor)
+    lines = [f'【{place}的施工与征召预览】']
+    buildings, units = data.get('buildings', ()), data['units']
+    if 'space' in data:
+        space = data['space']
+        order = '可排队' if data['queued'] else ('本期可动工' if space['order_remaining'] else '本期不可再动工')
+        lines.append(f'第{data["period"]}回合，建筑位占{data["occupied"]}/{data["capacity"]}，'
+                     f'已落成{data["completed"]}处、在建{space["construction"]}处、待建{space["pending"]}处。'
+                     f'{order}，地形造价加成{data["penalty"]}%。')
+        if space['resources']:
+            values = '、'.join(f'{ctx.label("content",r["resource"])}占{r["used"]}/{r["capacity"]}，余{r["free"]}'
+                               for r in space['resources'])
+            lines.append(f'本地资源容量：{values}。')
+    wallet = {req['resource']:req['current'] for row in (*buildings,*units) for req in row['requirements']
+              if req['text'] in ('建造材料','征召材料')}
+    if wallet:
+        lines.append(f'可用库存：{_costs(wallet,ctx)}。')
+    for row in buildings:
+        name = ctx.label('content',row['kind'])
+        price = row.get('price')
+        label = '可建' if row['available'] else '暂不可建'
+        parts = [f'{name} {label}']
+        if price is not None:
+            if row['leveled']:
+                parts[0] = f'{name}第{price["level"]}级 {label}'
+            parts.append(f'实付 {_costs(price["costs"],ctx) or "零"}')
+            if row.get('base_costs') != price['costs']:
+                parts.append(f'基价 {_costs(row["base_costs"],ctx) or "零"}')
+            if price['discount']:
+                parts.append(f'折扣{price["discount"]}%')
+            if price['policy_pct'] != 100:
+                parts.append(f'政策倍率{price["policy_pct"]}%')
+            after = row.get('price_after_academy')
+            if after and after['costs'] != price['costs']:
+                parts.append(f'书院落成后 {_costs(after["costs"],ctx) or "零"}')
+        if conditions := _site_requirements(row,ctx):
+            parts.append(conditions)
+        lines.append('，'.join(parts)+'。')
+    for row in units:
+        name = ctx.label('content',row['kind'])
+        status = '可征' if row['available'] else '暂不可征'
+        costs = _costs(row['costs'],ctx) or '零'
+        conditions = _site_requirements(row,ctx)
+        lines.append(f'{status}{name}{row["count"]}支，材料 {costs}，余下额度{row["quota"]}'
+                     + (f'，{conditions}。' if conditions else '。'))
+    started = {}
+    for row in data.get('orders',()):
+        if row['status']=='construction':
+            started[row['id']] = row
+            continue
+        status = '可开工' if row['can_start'] else row['reason'] or '等待开工'
+        cancel = f'可取消，返还 {_costs(row["refunds"],ctx) or "零"}' if row['can_cancel'] else row['cancel_reason']
+        grade = f'第{row["level"]}级' if row['level']>1 else ''
+        lines.append(f'待建 #{row["id"]} {ctx.label("content",row["kind"])}{grade}，第{row["queued_period"]}期排入本格第{row["line_position"]}项'
+                     f'，已预付 {_costs(row["paid"],ctx) or "零"}，{status}，{cancel}。')
+    unfinished = {row['id']:row['remaining'] for row in data.get('construction',())}
+    if data.get('demolitions'):
+        lines.append('现有建筑与拆除条件')
+    for row in data.get('demolitions',()):
+        kind = ctx.label('content',row['kind'])
+        level = f'第{row["level"]}级' if row['level']>1 else ''
+        remaining = unfinished.get(row['id'])
+        status = '已落成' if row['completed'] else f'施工余{remaining}期' if remaining else '施工中'
+        if order := started.get(row['id']):
+            if order['paid']:
+                status += f'，已付 {_costs(order["paid"],ctx)}'
+        effect = ('拆除或撤销返还 '+(_costs(row['refunds'],ctx) or '零') if row['available']
+                  else row.get('reason') or '暂不可拆除')
+        lines.append(f'#{row["id"]} {kind}{level}，{status}，{effect}。')
+    return '\n'.join(lines)
+
+
+PANELS = {'quote': _quote, 'site_planning': _site_planning}
 RECEIPTS = {}
 CAPTIONS = {}

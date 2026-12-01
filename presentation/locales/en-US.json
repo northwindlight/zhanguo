@@ -189,6 +189,7 @@
   "brief.battle": "! {count} engagement(s): {detail}",
   "brief.omitted": "(this section exceeded the payload budget; use {tool} for the full content)",
   "brief.strategic_plan_in_replay": "The full current policy is in the previous monarch replay. Verify with query(panel=government).",
+  "llm.strategic_state": "Refresh the current strategic briefing. Use query(panel=…) for details by topic.",
   "llm.query_panels": "Panels for query(panel=…): {panels}.",
   "llm.court_brief": "Use diplomat_status. Contacts support remote letters and gifts; visitors support audiences and investigations. Invite a present visitor without an arrangement. Accept or decline a pending request and omit role. Funding decisions require a funding request.",
   "llm.action_schema": "Select an action with {commands}.",

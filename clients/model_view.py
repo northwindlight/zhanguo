@@ -84,7 +84,14 @@ class ModelView:
         if presented.get('action')=='government' and isinstance(presented.get('data'),dict):
             presented['data'].pop('summaries',None)
         args=arguments if isinstance(arguments,dict) else {}
-        return self.receipts.receipt_body(presented.get('action'),args,presented,self.actor)
+        action = presented.get('action')
+        data = presented.get('data')
+        if presented.get('ok') and isinstance(data,dict):
+            if action=='write_letter' and self.role=='diplomat' and isinstance(args.get('text'),str):
+                message = data.get('message')
+                if isinstance(message,dict) and message.get('text')==args['text'].strip():
+                    message.pop('text')
+        return self.receipts.receipt_body(action,args,presented,presented.get('actor',self.actor))
 
     def system(self):
         key='llm.system' if self.role=='player' else 'llm.system.'+self.role
@@ -206,6 +213,9 @@ class ModelView:
                 fn['description']=fn.get('description','').replace(ident,key)
             if fn['name']=='court' and self.role!='monarch':
                 fn['description']=self.text.resolve('llm.court_brief',fn.get('description',''))
+            if fn['name']=='player_state' and self.role=='monarch':
+                fn['description']=self.text.resolve('llm.strategic_state',
+                    '刷新当前战略简报。详细事实按主题用 query(panel=…) 查询。')
             fn['description']=rewrite(fn.get('description',''))
             localize(fn.get('parameters') or {})
         return schemas

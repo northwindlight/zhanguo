@@ -164,7 +164,55 @@ def _countries(data, args, actor, ctx):
     return '\n'.join(lines) if data else ctx.text('tool.intel.no_countries')
 
 
-PANELS = {'intel': _intel, 'news': _news, 'dispatches': _dispatches, 'countries': _countries}
+def _map_offers(data, args, actor, ctx):
+    if not isinstance(data, list):
+        return None
+    lines = ['【各国最新测绘报价】']
+    for row in data:
+        target = ctx.name(row['target'], ctx._names)
+        status = '已购' if row['purchased'] else '未购'
+        lines.append(f'{target}第{row["sampled"]}期测绘，{row["tiles"]}格，{ctx.money(row["price"])}，{status}。')
+    return '\n'.join(lines if data else [*lines,'当前没有报价。'])
+
+
+def _map_observation(key, value, ctx):
+    if key == 'name':
+        return f'地名 {value}' if value else '无地名'
+    if key == 'owner':
+        return '无主' if value is None else f'归属 {ctx.name(value,ctx._names)}'
+    if key == 'terrain':
+        return f'地形 {ctx.label("content",value)}'
+    if key == 'resources':
+        return '资源 '+('、'.join(f'{ctx.label("content",kind)} {amount}' for kind,amount in value.items()) or '无')
+    if key.startswith('building/'):
+        return f'{ctx.label("content",key[9:])}已建{value["count"]}，在建{value["construction"]}'
+    return f'{key} {ctx.format(value,ctx._names)}'
+
+
+def _map_knowledge(data, args, actor, ctx):
+    if not isinstance(data, list):
+        return None
+    sources, places = {}, []
+    for row in data:
+        groups = {}
+        for key, fact in row['fields'].items():
+            source = (fact['source'],fact['sampled'],fact['acquired'],fact['order'])
+            index = sources.setdefault(source, len(sources)+1)
+            groups.setdefault(index,[]).append(_map_observation(key,fact['value'],ctx))
+        x,y = row['position']
+        facts = '。'.join(f'据{index}，'+ '、'.join(words) for index,words in groups.items())
+        places.append(f'({x}, {y}) {facts}。')
+    if not data:
+        return '暂无历史地图记录。'
+    lines = ['【历史地图】每格按采样来源列事实。未记载的项目没有观测，历史记录可过时。']
+    for (source,sampled,acquired,order), index in sources.items():
+        source = {'vision':'本国视野','national-survey':'各国测绘'}.get(source,source)
+        lines.append(f'来源{index}：{source}，第{sampled}期采样，第{acquired}期获知，观测序号{order}。')
+    return '\n'.join(lines+places)
+
+
+PANELS = {'intel': _intel, 'news': _news, 'dispatches': _dispatches, 'countries': _countries,
+          'map_knowledge': _map_knowledge, 'map_offers': _map_offers}
 RECEIPTS = {
     'send_letter': _letter('send_letter'),
     'gift': _letter('gift'),
