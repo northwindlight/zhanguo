@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from host import GameHost
+from presentation.console import ConsoleUI
 from mods.native.human import HumanAPI
 from mods.ui.desktop_catalog import present
 from mods.ui.desktop_player import frame
@@ -179,6 +180,9 @@ class TestHumanPlanning(unittest.TestCase):
         self.assertIn('工程院 暂不可建',prose)
         self.assertIn('工程院落成后',prose)
         self.assertNotIn('书院',prose)
+        english = ConsoleUI({'language':'en-US'},tool_layer=self.h.world.runtime.tool_layer)
+        english_prose = english.receipt_body('query',args,{'ok':True,'data':panel},A)
+        self.assertIn('Once the Academy is completed',english_prose)
         self.assertIn('本回合剩余征兵额度',prose)
         self.assertLess(len(prose),len(observer.format(panel))//2)
         for count in (0,-1,True,1.5,'1'):

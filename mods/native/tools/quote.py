@@ -245,9 +245,9 @@ def _site_planning(data, args, actor, ctx):
                 parts.append(f'政策倍率{price["policy_pct"]}%')
             after = row.get('price_after_academy')
             if after and after['costs'] != price['costs']:
-                parts.append(ctx.t('tool.site_planning.after_academy', '{name}落成后 {costs}',
-                                   name=ctx.label('content','native:academy'),
-                                   costs=_costs(after['costs'],ctx) or '零'))
+                parts.append(ctx.text('tool.site_planning.after_academy',
+                                      name=ctx.label('content','native:academy'),
+                                      costs=_costs(after['costs'],ctx) or '0'))
         if conditions := _site_requirements(row,ctx):
             parts.append(conditions)
         lines.append('，'.join(parts)+'。')
