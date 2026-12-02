@@ -20,7 +20,7 @@
 3. **成交额 / 手续费**：本目录 `behaviour.json` 的 turnover 含终局平仓；`report-metrics.json`（上游发布）不含，因此 Hydrogen 局相差 15,951.64（= 2,671.33 + 13,280.31 两笔终局平仓额）。论文正文引用的是 `report-metrics.json` 口径。
 4. **价格与被动基准**：`history` 每只股票是「20 个锚定值 + 该股上市后逐回合收盘价」。被动等权持有 = 第 1 回合收盘等权买入 10 只初始股票、持有到第 59 回合收盘；IPO 股的区间收益从其上市回合起算。
 5. **公开消息对齐**：以 `(round, tick, symbol, kind)` 为键，逐字段比较 `headline / cashflow_change_pct / effect`。存档只保留最近 160 条消息（本样本覆盖第 53—59 回合），更早的新闻两局都未入档，因此对齐结论仅限该窗口。
-6. **研究/脚本/槽错误**：口径与上游 `experiments/stock_compare.py`（分支 `codex/stock-flash-comparison`）一致，用于交叉校验。
+6. **研究/脚本/槽错误**：口径与上游归档脚本 [experiments/stock_compare.py](https://github.com/northwindlight/zhanguo/blob/617cc70136ce9b76f23ffb1a59aa46f3b9dd2ef0/experiments/stock_compare.py)一致，用于交叉校验。
 
 ## 校验（23 项全部 PASS）
 
