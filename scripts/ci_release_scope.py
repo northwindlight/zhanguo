@@ -14,12 +14,19 @@ def scope(paths, pending):
     return {'portable':pending or runtime,'release':pending}
 
 
+def changed_paths(root, base):
+    # Git 的文本输出会为中文路径加引号。拆开重命名前后的路径也能识别移出随包目录的文件。
+    diff=subprocess.run(['git','diff','--no-renames','--name-only','-z',base,'HEAD'],
+                        cwd=root,capture_output=True,check=False)
+    raw=diff.stdout if diff.returncode==0 else subprocess.check_output(['git','ls-files','-z'],cwd=root)
+    return [os.fsdecode(path) for path in raw.split(b'\0') if path]
+
+
 if __name__=='__main__':
     root=Path(__file__).resolve().parents[1]
     base=os.environ.get('BASE_SHA','')
     if not base or set(base)=={'0'}:base='HEAD^'
-    diff=subprocess.run(['git','diff','--name-only',base,'HEAD'],cwd=root,capture_output=True,text=True,check=False)
-    paths=diff.stdout.splitlines() if diff.returncode==0 else subprocess.check_output(['git','ls-files'],cwd=root,text=True).splitlines()
+    paths=changed_paths(root,base)
     tag=subprocess.run(['git','rev-parse','--verify','--quiet','refs/tags/v'+version(root)+'^{commit}'],cwd=root,capture_output=True,text=True)
     head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
     # A retry of this exact commit may need to finish uploading its draft.

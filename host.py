@@ -66,10 +66,13 @@ class GameHost:
         cfg=RUN_SCHEMA.normalize(cfg,overrides=overrides)
         configuration={**cfg,**(overrides or {})}
         runtime=runtime or Runtime.load(ROOT/cfg.get('mods','mods.toml'),configuration=configuration)
-        if 'dlc' in configuration:
+        if 'experimental_features' in configuration and 'Features' not in runtime.distribution:
+            raise ConfigError('config.experimental_features: 所选发行版不支持实验开关')
+        if 'dlc' in configuration or 'diplomats' in configuration:
             from mods.dlc import available
             if not available(runtime.distribution.get('Id')):
-                raise ConfigError('config.dlc: 所选发行版不支持 DLC')
+                field='dlc' if 'dlc' in configuration else 'diplomats'
+                raise ConfigError(f'config.{field}: 所选发行版不支持 DLC')
         prepared=prepare_config(cfg,runtime=runtime,overrides=overrides)
         # 顶层的 ctx_* 是「所有玩家默认值」，但客户端只拿到自己那条国家配置；
         # 不在这里下沉，顶层 ctx_window 等参数会被静默忽略（--ctx-window 同理）。

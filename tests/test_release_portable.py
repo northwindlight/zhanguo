@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from scripts.ci_release_scope import scope
+from scripts.ci_release_scope import changed_paths,scope
 from scripts.release_portable import find_release, prepare, publish
 
 
@@ -100,6 +100,30 @@ class TestPortableRelease(unittest.TestCase):
         self.assertEqual(scope(['docs/plans/example.md'],False),{'portable':False,'release':False})
         self.assertEqual(scope(['scripts/release_portable.py','scripts/ci_release_scope.py'],False),{'portable':False,'release':False})
         self.assertEqual(scope(['docs/plans/example.md'],True),{'portable':True,'release':True})
+
+    def test_non_ascii_runtime_paths_trigger_build_even_when_moved_out(self):
+        with TemporaryDirectory() as tmp:
+            root,base,_,_=self.checkout(tmp)
+            self.git(root,'config','core.quotePath','true')
+            source=Path('mods/native/docs/游戏说明书.md')
+            (root/source).parent.mkdir(parents=True)
+            (root/source).write_text('随包发布的游戏内说明书\n',encoding='utf-8')
+            self.git(root,'add','--',source.as_posix())
+            self.git(root,'commit','-qm','add runtime manual')
+            self.assertEqual(changed_paths(root,base),[source.as_posix()])
+            self.assertTrue(scope(changed_paths(root,base),False)['portable'])
+            self.assertIn(source.as_posix(),changed_paths(root,'missing-base'))
+
+            target=Path('docs/游戏说明书.md')
+            self.git(root,'mv','--',source.as_posix(),target.as_posix())
+            self.git(root,'commit','-qm','move manual out of runtime')
+            moved=changed_paths(root,'HEAD^')
+            self.assertCountEqual(moved,[source.as_posix(),target.as_posix()])
+            self.assertTrue(scope(moved,False)['portable'])
+
+    def git(self,root,*args):
+        subprocess.run(['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid',*args],
+                       cwd=root,check=True)
 
 
 if __name__=='__main__':unittest.main()

@@ -551,6 +551,9 @@ def report_config(cfg,runtime=None):
     name=(runtime.distribution.get('Id') if runtime else None) or '（未声明）'
     version=(runtime.distribution.get('Version') if runtime else None) or ''
     print(f'  发行版：{name}{" " + str(version) if version else ""}  （入口 {cfg.get("mods","mods.toml")}）')
+    if runtime and (features:=runtime.distribution.get('Features')):
+        switches='、'.join(f"{key}={'开启' if enabled else '关闭'}" for key,enabled in features.items())
+        print('  实验功能：'+switches)
     if runtime and (expansions:=runtime.distribution.get('DLC')):
         print('  DLC：'+ '、'.join(f'{key} {release}' for key,release in expansions.items()))
     print(f'  地图：{cfg.get("map_size","—")}×{cfg.get("map_size","—")}  种子：{cfg.get("seed","—")}')

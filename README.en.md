@@ -28,8 +28,6 @@ The interest lies in the process as much as in who wins: does a model keep its p
 
 Each turn has an action phase, in which nations take turns to act (with a human player, the AIs act in the background at the same time), followed by a single settlement. By default, moves, recruitment, construction starts, trades and diplomatic submissions take effect immediately. Buildings finish, and battles and diplomatic outcomes resolve at settlement. Construction queues and multi-turn movement queues are separate experimental features that can be enabled when starting a game. A nation falls when its last town hall is lost. See the [game manual](mods/native/docs/游戏说明书.md) for the rules.
 
-The first bundled DLC, **Monarch and Chief Minister**, is available when starting a Native or Experimental game and is off by default. Each participating LLM nation can use separate models for issuing policy and running day-to-day affairs. The monarch can also take office for five turns with the chief minister’s consent. [Setup and rules (Chinese)](mods/native/docs/附录-君主与首辅.md)
-
 ## Quick start
 
 ### Windows: download and play
@@ -136,16 +134,27 @@ Each game's `journal` records the whole game, and the `.map.txt` next to it is r
 python3 settlement.py --save mp_save.json --table
 ```
 
-## Distributions and rule AIs
+## Release packages and game setup
 
-The `"mods"` key at the top of the configuration selects a distribution; the default is native:
+Windows and source downloads are built from their release tags. This page describes development on main. The v0.8.0 release offers Monarch and Chief Minister as an experimental feature. On main it is a DLC, alongside the new Diplomats DLC. [v0.8.0 release notes (Chinese)](docs/releases/v0.8.0.md)
+
+| Setup option | Top-level key | What it controls |
+| --- | --- | --- |
+| Distribution | `mods` | Selects the base rules. The desktop offers native and experimental. |
+| Experimental features | `experimental_features` | Toggles individual rules and services. Both editions offer construction and movement queues, off by default. |
+| DLC | `dlc` | Lists optional expansions by ID. Both DLCs are off by default and can be enabled together in either edition. |
 
 | Distribution | Entry | Contents |
 | --- | --- | --- |
-| native | `mods.toml` | The full game: inventory market, bank, national plans and manuals; no council |
-| [experimental](mods/experimental/README.md) | `mods.experimental.toml` | native plus three experiments: a council that reviews national plans (three consecutive rejections replace the monarch), saved Python strategy scripts, and combat probability research for rule AIs; template [`configs/mp_config.experimental.example.json`](configs/mp_config.experimental.example.json) |
-| [stock](mods/stock/README.md) | `mods.stock.toml` | A simulated stock market: a PAMS order book over 20,000 shared ticks, long and short positions, rented compute and trading slots, research and competitive intelligence; install `requirements/stock.txt` first |
-| minigame | `mods.minigame.toml` | A nine-module game written from scratch, with no dependencies, for learning to write mods |
+| native | `mods.toml` (default) | The base game with its economy, national plans, warfare and diplomacy |
+| [experimental](mods/experimental/README.md) | `mods.experimental.toml` | The base game with council review, Python strategy scripts and rule AI combat research enabled by default. Each can be turned off. |
+| [stock](mods/stock/README.md) | `mods.stock.toml` | A separate stock-market simulation run from source in the terminal. Install `requirements/stock.txt` first. |
+| minigame / playable_min | `mods.minigame.toml` / `mods.playable.toml` | A dependency-free minigame and a stripped-down version of Zhanguo, both provided as mod examples |
+
+- **Monarch and Chief Minister** (`model_orchestration`) adds a separate monarch to LLM nations with a configured `monarch` profile. The monarch issues national plans and can take office for five turns with the chief minister's consent. The council skips these seats. [Setup and rules (Chinese)](mods/native/docs/附录-君主与首辅.md)
+- **Diplomats** (`diplomats`) adds landless LLM characters who travel and advise courts in private meetings. Games require four starting nations. Zhou must be present at the start if visitors are configured. [Setup and rules (Chinese)](docs/design/纵横家DLC.md)
+
+A save records the assembled rules. Resume with matching distribution, experiment flags and DLC. Use a new game to change the combination. [Configuration guide (Chinese)](docs/site/content/开始/03-配置与启动.md)
 
 New games use the **v13** rule AI by default. The [v14 joint economic planner](ruleai/v14/README.md) is a candidate strategy: choose it for a new game or set `"rule_ai": "v14"`. It needs NumPy and SciPy (`requirements/ruleai.txt`, bundled in the Windows package) and will become the default once its overall results meet the bar. Old saves keep their original strategy, and v11plus remains available for comparison.
 

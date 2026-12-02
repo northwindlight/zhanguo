@@ -55,7 +55,8 @@ def normalize(cfg,*,runtime,overrides,features=QUEUE_FEATURES):
         item['client']=item.get('client') or ('llm' if item.get('api_key',cfg.get('api_key')) else 'rule')
         if item['client'] not in runtime.distribution.get('ClientFactories',{}) and item['client'] not in ('llm','rule'):
             raise ConfigError(f'{path}.client: factory not declared')
-        if 'dlc' in item:raise ConfigError(f'{path}.dlc: DLC 须在顶层选择')
+        for field in ('mods','experimental_features','dlc','diplomats'):
+            if field in item:raise ConfigError(f'{path}.{field}: 请在配置顶层填写')
         if 'monarch' in item:
             if item['client']!='llm' or not runtime.dlc_enabled(dlc.ORCHESTRATION):
                 raise ConfigError(f'{path}.monarch: 仅启用君臣编排 DLC 的 LLM 席位可以配置君主')

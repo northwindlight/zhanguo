@@ -1,10 +1,10 @@
 # experimental 实验性发行版
 
-`experimental` 是持续更新的实验性发行版；当前开发版为 `0.23.0`。可独立选择议会审核、Python 沙盒，以及仅供规则 AI 使用的战斗概率推演。库存反馈市场属于共享的 native 基础玩法。
+`experimental` 是以 native 为基础的实验性发行版。可独立选择议会审核、Python 沙盒，以及仅供规则 AI 使用的战斗概率推演。库存反馈市场属于共享的 native 基础玩法。当前发行版内部版本见 [mod.toml](mod.toml)。
 
 在 native 领域上按开局选择装配实验模块与服务。默认 `mods.toml` 装配 native；选择 `mods.experimental.toml` 才支持实验功能。旧 World v4 代码保存在 legacy；本发行版不自动迁移旧存档。
 
-配置顶层填写 `"mods":"mods.experimental.toml"`，用新的 save/journal 路径开局。议会默认使用该 LLM 玩家自己的模型与接入；只有单国条目显式写 `parliament.reviewer` 才另换。顶层 `parliament.reviewer` 只作为规则客户端的兜底，不再覆盖 LLM 玩家。示例见 [独立配置模板](../../configs/mp_config.experimental.example.json)。用 `.venv/bin/python mp_run.py --config configs/mp_config.experimental.example.json --new` 启动前填好接入参数，示例路径只用于新局。
+配置顶层填写 `"mods":"mods.experimental.toml"`，用新的 save/journal 路径开局。普通 LLM 席位的议会默认使用本席模型与接入，可用单国的 `parliament.reviewer` 为议会单独配置。顶层 `parliament.reviewer` 是规则客户端的兜底。示例见 [独立配置模板](../../configs/mp_config.experimental.example.json)。用 `.venv/bin/python mp_run.py --config configs/mp_config.experimental.example.json --new` 启动前填好接入参数，示例路径只用于新局。
 
 ## 开局选择实验功能
 
@@ -18,7 +18,7 @@
 }
 ```
 
-这三个开关未指定时均为 `true`，且只接受布尔值。原生版和实验版还可分别开启 `construction_queue` 与 `march_orders`，两者默认关闭。「君主与首辅」通过独立的 [DLC 选项](../native/docs/附录-君主与首辅.md) 启用。
+这三个开关未指定时均为 `true`，且只接受布尔值。原生版和实验版还可分别开启 `construction_queue` 与 `march_orders`，两者默认关闭。「君主与首辅」和「纵横家」通过顶层 `dlc` 独立选择。启用议会时，真人席位和实际选配君主的编排席位免审。[DLC 装配与存档](../../docs/design/DLC装配.md)
 
 | 开关 | 实际影响 | 接入要求 |
 | --- | --- | --- |
@@ -97,7 +97,7 @@
 
 ## UI 与图形地图
 
-experimental 在 native 的领域与 UI 基础上增加议会审核与库存市场。与 native 一样装配独立 `ui:standard`，由宿主注入君主和议长客户端。顶层配置 `vision=true` 时，两者使用同一个 UI Mod 的可见地图；审核第一步使用提交新版之前的快照，第二步才展示新版。中英提示编排、语言覆盖与终端地图导出见 [UI Mod](../ui/README.md)。
+experimental 与 native 共用库存市场和 `ui:standard`。开启议会后，宿主为适用席位装配议长服务。顶层配置 `vision=true` 时，两者使用同一个 UI Mod 的可见地图；审核第一步使用提交新版之前的快照，第二步才展示新版。中英提示编排、语言覆盖与终端地图导出见 [UI Mod](../ui/README.md)。
 
 ## 发行版 API 提供层
 

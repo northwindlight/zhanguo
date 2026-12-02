@@ -96,10 +96,6 @@ SDK 版本固定在 `requirements/llm.txt`，Windows 便携包已内置。Linux�
 
 Windows 用 `.\start.ps1 --config mp_config.json --new`。API key 只写在本地的 `mp_config.json` 里（不入库），整局存档不含接入凭据。上下文窗口、推理预算等字段见[配置与启动](https://northwindlight.github.io/zhanguo/开始/03-配置与启动.html)。
 
-首款 DLC **君主与首辅**随游戏提供，原生版和实验版均可在建局时启用，默认关闭。首辅负责日常行动，君主受邀后可颁布十回合国策，经首辅同意也可直接执政五回合。两个角色可各用不同模型和接入协议。[配置与玩法](mods/native/docs/附录-君主与首辅.md)
-
-第二款 DLC **纵横家**可在周王室开局的对局中加入任意多名独立模型。纵横家根据当期谍报在密谈中提出改革建议并争取报酬，可花钱乘车马，付不起车马费就徒步。[玩法与配置](docs/design/纵横家DLC.md)
-
 ### 八国剧本：战国七雄与周王室
 
 用你的配置作模板，生成一局正式八国对局：
@@ -137,16 +133,27 @@ python3 mp_run.py --config mp_config.8国.20261024.json
 python3 settlement.py --save mp_save.json --table
 ```
 
-## 发行版与规则 AI
+## 发行包与建局选项
 
-配置顶层的 `"mods"` 选择发行版，缺省是 native：
+下载的 Windows 便携包和源码包固定在各自的发布标签。本页讲主线开发版。已发布的 v0.8.0 将「君主与首辅」放在实验功能里，主线已改为独立 DLC，并加入了「纵横家」。[v0.8.0 版本说明](docs/releases/v0.8.0.md)
+
+| 建局选项 | 配置顶层字段 | 作用 |
+| --- | --- | --- |
+| 发行版 | `mods` | 选择整套基础规则；桌面提供 native 和 experimental |
+| 实验功能 | `experimental_features` | 按布尔值改变所选发行版的装配；原生版和实验版的建筑队列、移动队列默认关闭 |
+| DLC | `dlc` | 用 ID 列表添加玩法，两款 DLC 均默认关闭；原生版和实验版可同时启用两款 |
 
 | 发行版 | 入口 | 内容 |
 | --- | --- | --- |
-| native | `mods.toml` | 完整的战国玩法：库存市场、银行、国策、手册，不加载议会 |
-| [experimental](mods/experimental/README.md) | `mods.experimental.toml` | native 加三项实验：议会审核国策（连续三回合不通过会更替君主）、Python 策略脚本、规则 AI 专用的战斗概率研究；模板 [`configs/mp_config.experimental.example.json`](configs/mp_config.experimental.example.json) |
-| [stock](mods/stock/README.md) | `mods.stock.toml` | 模拟股市：PAMS 订单簿上的 20000 tick 共同行情，多空、算力与交易槽租赁、研究与商业谍报；需先装 `requirements/stock.txt` |
-| minigame | `mods.minigame.toml` | 从零写的九模块小游戏，零依赖，用来学写 Mod |
+| native | `mods.toml`（缺省） | 本体的经济、国策、战争和外交 |
+| [experimental](mods/experimental/README.md) | `mods.experimental.toml` | 基于本体，默认启用议会审核、Python 策略脚本、规则 AI 战斗推演，三项可独立关闭 |
+| [stock](mods/stock/README.md) | `mods.stock.toml` | 独立的模拟股市玩法，从源码终端运行，先安装 `requirements/stock.txt` |
+| minigame / playable_min | `mods.minigame.toml` / `mods.playable.toml` | 零依赖小游戏和精简的战国规则，用作 Mod 示例 |
+
+- **君主与首辅**（`model_orchestration`）为选配 `monarch` 的模型国家增加独立君主，负责颁布国策并可经首辅同意接管五回合。这些席位免议会审核，其余席位沿用所选发行版规则。[玩法与配置](mods/native/docs/附录-君主与首辅.md)
+- **纵横家**（`diplomats`）增加无地的独立模型角色。至少四国开局，有访客时须由周王室开场接待。访客周游诸国，凭谍报在密谈中提出建言、争取资助。[玩法与配置](docs/design/纵横家DLC.md)
+
+每局存档记录实际装配。续局使用匹配的发行版、实验开关和 DLC；更换组合用于新局。[配置与启动](docs/site/content/开始/03-配置与启动.md)
 
 规则 AI 新局默认 **v13**。[v14 联合经济规划](ruleai/v14/README.md)是候选策略，可以在新局里选或配置 `"rule_ai": "v14"`，需要 NumPy／SciPy（`requirements/ruleai.txt`，便携包已内置），综合表现达标后再改成默认。旧存档保留原来的策略，v11plus 也仍可用来对照。
 
@@ -175,7 +182,7 @@ python3 settlement.py --save mp_save.json --table
 | --- | --- |
 | 根目录 | 入口：`mp_run.py`（终端）、`desktop.py`（桌面）、`host.py`、`settlement.py`（终局结算）；`start.*`／`settle.*` 启动脚本；发行版入口 `mods*.toml`、`ui.toml`；依赖 `requirements.txt` |
 | `engine/` | 通用引擎：装载、权限裁决、结算调度、会话与存档 |
-| `mods/` | 发行版与模块：`native/`、`experimental/`、`stock/`、`ui/`（桌面版与呈现）、`examples/`（Mod 示例）、`scenarios/` |
+| `mods/` | 发行版与模块：`native/`、`experimental/`、`stock/`、`dlc/`、`ui/`（桌面版与呈现）、`examples/`（Mod 示例）、`scenarios/` |
 | `clients/`、`ruleai/`、`presentation/`、`ui/` | 模型客户端、规则 AI、呈现层、终端与桌面宿主 |
 | `configs/` | 配置模板 |
 | `requirements/` | 分项依赖：`llm.txt`、`ruleai.txt`、`stock.txt`、`vision.txt`（地图 PNG） |

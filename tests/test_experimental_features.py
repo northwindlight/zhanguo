@@ -4,7 +4,7 @@ from itertools import product
 import unittest
 from unittest.mock import patch
 
-from engine.config import require_ready
+from engine.config import ConfigError,require_ready
 from engine.runtime import ModError
 from host import GameHost
 from tests.test_human import config,A,B
@@ -63,3 +63,16 @@ class TestExperimentalFeatures(unittest.TestCase):
         cfg=config('mods.experimental.toml');runtime=GameHost.prepare(cfg).runtime
         cfg['experimental_features']={'scripts':False}
         with self.assertRaises(ValueError):GameHost.prepare(cfg,runtime=runtime)
+
+    def test_edition_only_configuration_is_not_silently_ignored(self):
+        mini={'mods':'mods.minigame.toml','nations':[{'name':'小国','client':'mini'}]}
+        switches={'construction_queue':True}
+        for field,value in (('experimental_features',switches),('diplomats',[{'name':'离线角色'}])):
+            with self.subTest(field=field),self.assertRaisesRegex(ConfigError,rf'^config\.{field}:'):
+                GameHost.prepare({**mini,field:value})
+        for field,value in (('mods','mods.experimental.toml'),('experimental_features',switches),
+                            ('dlc',['model_orchestration']),('diplomats',[{'name':'离线角色'}])):
+            cfg=config()
+            cfg['nations'][0][field]=value
+            with self.subTest(field=field),self.assertRaisesRegex(ConfigError,rf'^config\.nations\[0\]\.{field}:'):
+                GameHost.prepare(cfg)
