@@ -1,5 +1,6 @@
 """Restore legacy design constraints through public facts, without real saves/models."""
 from copy import deepcopy
+from dataclasses import replace
 from clients.model_view import model_view_for
 import json
 from pathlib import Path
@@ -251,6 +252,34 @@ class TestUIRegressions(unittest.TestCase):
         w.units.spawn(C,'native:cavalry',3,1)
         p=w.runtime.player(w,Q)
         self.assertEqual(p.query('frontier')['capital_warning'],[])
+
+    def test_hall_alert_does_not_depend_on_an_unseen_route_corner(self):
+        fixture = fixtures.TestWorldDomains()
+        world = fixture.world()
+        fixture.site(world, 'scenario:view', Q, 1, 5)
+        fixture.site(world, 'scenario:capital', Q, 4, 3)
+        fixture.site(world, 'scenario:enemy-capital', C, 6, 6)
+        fixture.site(world, 'scenario:neutral-blocker', Z, 3, 4)
+        fixture.declare(world, Q, C)
+
+        def terrain(point, kind):
+            cell = world.territory.cell(*point)
+            world.territory._cells[point] = replace(cell, tile=replace(cell.tile, terrain=kind))
+
+        for x in range(2, 5):
+            for y in range(2, 6):
+                terrain((x, y), 'native:plain')
+        world.military.seed(C, 'native:cavalry', 2, 4)
+        player = world.runtime.player(world, Q)
+        before = player.observe()['facts']
+        self.assertIn([2, 4], [tile['position'] for tile in before['view']])
+        self.assertNotIn([2, 3], [tile['position'] for tile in before['view']])
+        self.assertIn([4, 3], [row['position'] for row in before['frontier']['capital_warning']])
+        # The enemy's only possible route runs diagonally past the hidden corner.
+        terrain((2, 3), 'native:high-mountain')
+        self.assertEqual(player.observe()['facts'], before)
+        terrain((3, 3), 'native:high-mountain')
+        self.assertNotIn([4, 3], [row['position'] for row in player.query('frontier')['capital_warning']])
 
     def test_truce_rows_render_from_the_engine_snapshot_shape(self):
         """引擎快照的 truces 是 {'a','b','until'}；按元组取值会抛错并掉进字段倾倒。"""

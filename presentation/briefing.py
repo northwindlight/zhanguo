@@ -113,7 +113,7 @@ def _report(ui, facts):
 
 
 def _capital(ui, cues, actor):
-    """国祚警报：真实路径与行动资格由发行版 frontier 事实判定，UI 不复制规则。"""
+    """国祚警报：呈现军队领域按本国情报判断的风险。"""
     warnings = cues.get('capital_warning') or []
     if not warnings:
         return None

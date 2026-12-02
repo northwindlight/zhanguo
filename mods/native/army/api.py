@@ -136,8 +136,8 @@ class ArmyAPI:
                 continue
             key = (u.owner, u.x, u.y, u.kind)
             if key not in paths:
-                paths[key] = self.military.reachable(u.owner, u.id, True)
-            targets = {p for p, cost in paths[key]} & halls.keys()
+                paths[key] = self.military.possible_attack_targets(u, visible)
+            targets = paths[key] & halls.keys()
             for target in sorted(targets):
                 threats.setdefault(target, []).append({'owner': u.owner, 'id': u.id, 'kind': u.kind, 'position': (u.x, u.y)})
         warnings = [{'position': p, 'name': call(world, 'native:territory', 'cell', *p).tile.name,

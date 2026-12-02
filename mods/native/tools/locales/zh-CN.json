@@ -94,7 +94,7 @@
   "tool.tile.army": "军队：{units}",
   "tool.unowned": "无主",
   "tool.frontier.head": "可见无主地{seen}格｜本期军队可及{reachable}格｜可达无主地{frontier}格（可能有守军）",
-  "tool.frontier.warning": "⚠ 国祚警报：{place}无人守卫，{enemies}本回合可按真实路线抵达。",
+  "tool.frontier.warning": "⚠ 国祚警报：{place}无人守卫，{enemies}按本国当前情报，本回合可能抵达。",
   "tool.frontier.frontier": "可达无主地（可能有守军，进攻前用 tile 复核）：{places}",
   "tool.frontier.reachable": "军队可及：{places}",
   "tool.none": "无",

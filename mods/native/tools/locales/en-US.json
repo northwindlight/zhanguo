@@ -94,7 +94,7 @@
   "tool.tile.army": "Units: {units}",
   "tool.unowned": "Unowned",
   "tool.frontier.head": "Visible unowned: {seen} | Reachable this turn: {reachable} | Reachable unowned: {frontier} (may be guarded)",
-  "tool.frontier.warning": "⚠ Undefended town hall at {place}; {enemies} can reach it this turn by a legal route.",
+  "tool.frontier.warning": "⚠ Undefended town hall at {place}; {enemies} could reach it this turn based on current intelligence.",
   "tool.frontier.frontier": "Reachable unowned (may be guarded; tile first): {places}",
   "tool.frontier.reachable": "Army destinations: {places}",
   "tool.none": "None",

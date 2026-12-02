@@ -237,6 +237,11 @@ class Military(MarchOrders):
         visible={t.position for t in self._call('native:vision','tiles',owner)} if visible_only else None
         return tuple(sorted(self._paths(owner,unit,speed,start,attack,visible=visible,parents=_parents).items()))
 
+    def possible_attack_targets(self, unit, visible):
+        speed=self._parameter(unit.owner,'unit.speed.'+unit.kind,unit.definition['speed'])
+        return self._paths(unit.owner,unit,speed,(unit.x,unit.y),True,
+                           hidden=lambda point:point not in visible).keys()
+
     def reachable_many(self, owner, ids, attack=False):
         units,items=self._selection(owner,ids);self._reject_batch(items)
         rows=[]
