@@ -196,6 +196,7 @@
   "brief.battle": "⚔交战{count}处：{detail}",
   "brief.omitted": "（本节超出载荷预算，完整内容用 {tool} 查询）",
   "brief.strategic_plan_in_replay": "现行国策全文已在上次君主回放。可用 query(panel=government) 核对。",
+  "llm.strategic_state": "刷新当前战略简报。详细事实按主题用 query(panel=…) 查询。",
   "llm.query_panels": "query(panel=…) 可查 {panels}。",
   "llm.court_brief": "查 diplomat_status：远程 letter/gift 用 contacts；当面往来用 visitors。invite 只召见在场且无安排的访客；accept/decline 需有待答复请见，省略 role；pay/decline_funds 需有请款；spy 调查本国访客。",
   "llm.action_schema": "{commands} 按 action 选动作。",
