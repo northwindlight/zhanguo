@@ -281,6 +281,27 @@ class TestHumanMapAndArmy(unittest.TestCase):
         bad=book.to_save();bad['next_order']=1
         with self.assertRaises(ValueError):MapKnowledge().restore(bad,lambda n:None,12)
 
+    def test_map_capture_counts_construction_after_ownership_changes(self):
+        h=GameHost.new(config())
+        owned, foreign, *_ = (site for site in h.world.buildings.snapshot().sites if site.owner == A)
+        h.world.territory.transfer(foreign.id, B)
+        for site in (owned, foreign):
+            h.world.buildings.seed(site.id, 'native:castle', count=2, completed=False)
+        captured = h.world.intelligence
+        captured.capture_maps((A, B))
+
+        def castle(actor, site):
+            fields = next(row['fields'] for row in captured.knowledge(actor)
+                          if tuple(row['position']) == site.position)
+            return fields['building/native:castle']['value']
+
+        self.assertEqual(castle(A, owned), {'count': 0, 'construction': 2})
+        self.assertEqual(castle(B, foreign), {'count': 0, 'construction': 2})
+        self.assertEqual(castle(A, foreign), {'count': 0, 'construction': 0})
+        h.world.territory.transfer(foreign.id, A)
+        captured.capture_maps((A,))
+        self.assertEqual(castle(A, foreign), {'count': 0, 'construction': 2})
+
     def test_only_legal_cells_light_up_and_lost_view_freezes(self):
         h=GameHost.new(config());api=HumanAPI(h)
         self.assertTrue(api.submit(A,'buy_map',{'target':B})['ok'])

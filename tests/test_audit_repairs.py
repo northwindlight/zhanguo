@@ -287,9 +287,10 @@ class AuditRepairs(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path=Path(directory)/'synthetic.json'
             GameHost.new(cfg).save(path);prior=path.read_bytes()
-            with patch('engine.session.write_json',side_effect=OSError('模拟存储失败')):
+            with patch('engine.session.os.replace',side_effect=OSError('模拟存储失败')):
                 with self.assertRaises(OSError):h.save(path)
             self.assertEqual(path.read_bytes(),prior)
+            self.assertEqual(set(Path(directory).iterdir()),{path})
             self.assertEqual(len(h.world.economy.pending_archive()),pending)
             h.save(path)
             data=json.loads(path.read_text(encoding='utf-8'))
@@ -297,6 +298,8 @@ class AuditRepairs(unittest.TestCase):
             self.assertEqual(len(economic),pending)
             self.assertEqual(set(Path(directory).iterdir()),{path})
             self.assertFalse(h.world.economy.pending_archive())
+            # Older checkpoints used indented JSON and remain readable.
+            path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
             resumed=GameHost.load(path,cfg)
             self.assertEqual(resumed.world.economy.spending(Q),h.world.economy.spending(Q))
             self.assertEqual(resumed.to_save(),data)

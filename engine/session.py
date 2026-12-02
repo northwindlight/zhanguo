@@ -24,9 +24,12 @@ SAVE_FORMAT='zhanguo.session/5'
 AUDIT_LIMIT=2048
 class SaveFormatError(ValueError):pass
 
-def write_json(path,data):
+def write_json(path,data,*,compact=False):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    payload=json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+'\n'
+    # A checkpoint can contain long histories. Compact output uses the JSON
+    # encoder's fast path and avoids repeatedly writing indentation to disk.
+    options = {'separators': (',', ':')} if compact else {'indent': 2}
+    payload=json.dumps(data,ensure_ascii=False,allow_nan=False,**options)+'\n'
     fd,temporary=tempfile.mkstemp(prefix='.'+path.name+'.',dir=path.parent)
     try:
         with os.fdopen(fd,'w',encoding='utf-8') as stream:
@@ -705,7 +708,7 @@ class Session:
     def save(self,path):
         with self.lock:
             data=self.to_save()
-            write_json(path,data)
+            write_json(path,data,compact=True)
             # In-memory buffers advance only after the whole checkpoint has been replaced.
             host=data['host']
             history=host.get('history',{})

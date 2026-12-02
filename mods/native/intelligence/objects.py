@@ -70,8 +70,16 @@ class Intelligence:
         if not owners:return
         snap=self._call('native:buildings','snapshot')
         kinds=set(self._call('native:buildings','kinds_with_role','capital')) | set(self._call('native:buildings','kinds_with_role','castle'))
+        sites = {(site.owner, site.position): site.id for site in snap.sites}
+        construction = {}
+        for instance in snap.instances:
+            if instance.remaining:
+                counts = construction.setdefault(instance.site, {})
+                counts[instance.kind] = counts.get(instance.kind, 0) + 1
+        alive = set(self._ids())
+        period = self._period()
         for owner in owners:
-            if owner not in self._ids():continue
+            if owner not in alive:continue
             order=self._knowledge.order()
             for tile in self._call('native:vision','tiles',owner):
                 row={'position':list(tile.position),'terrain':tile.terrain,'owner':tile.owner,
@@ -79,12 +87,9 @@ class Intelligence:
                 full=tile.owner==owner
                 if full:
                     row['resources']=dict(tile.resources)
-                    site=next((s.id for s in snap.sites if s.owner==owner and s.position==tile.position),None)
-                    row['construction']={}
-                    for b in snap.instances:
-                        if b.site==site and b.remaining:row['construction'][b.kind]=row['construction'].get(b.kind,0)+1
-                self._knowledge.merge(owner,[row],sampled=self._period(),order=order,
-                    source='vision',acquired=self._period(),building_kinds=() if full else kinds,complete=full)
+                    row['construction']=construction.get(sites.get((owner, tile.position)), {})
+                self._knowledge.merge(owner,[row],sampled=period,order=order,
+                    source='vision',acquired=period,building_kinds=() if full else kinds,complete=full)
 
     def knowledge(self,owner):
         self._call('native:nation-inspection','get',owner)
