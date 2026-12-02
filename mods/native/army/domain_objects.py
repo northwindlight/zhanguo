@@ -210,23 +210,32 @@ class Military(MarchOrders):
     def _step(self, start, target, passable=None):
         if passable is None:passable=lambda p:self._call('native:territory','terrain',*p).passable
         return navigation.step_allowed(start,target,passable)
+    def _paths(self, owner, unit, speed, start, attack, *, visible=None, parents=None, hidden=None):
+        costs=unit.definition['move_cost']
+        optimistic_cost=None
+        if hidden is not None:
+            optimistic_cost=min((value for value in costs.values() if value is not None),default=None)
+        terrain_cost={}
+        def cost(point):
+            if point not in terrain_cost:
+                if hidden is not None and hidden(point):
+                    terrain_cost[point]=optimistic_cost
+                else:
+                    terrain=self._call('native:territory','terrain',*point)
+                    terrain_cost[point]=costs.get(terrain.id) if terrain.passable else None
+            return terrain_cost[point]
+        return navigation.reachable(start,speed,
+            lambda p:self._call('native:territory','neighbors',*p),cost,
+            lambda p:(hidden is not None and hidden(p)) or self._pass(owner,*p),
+            lambda p:(hidden is not None and hidden(p)) or self._relation(owner,self._call('native:territory','owner',*p))!='neutral',
+            attack=attack,visible=visible,parents=parents)
+
     def reachable(self, owner, aid, attack=False, *, visible_only=False, _origin=None, _parents=None):
         unit=self._own_unit(owner,aid)
         speed=self._parameter(owner,'unit.speed.'+unit.kind,unit.definition['speed'])
         start=_origin or (unit.x,unit.y)
         visible={t.position for t in self._call('native:vision','tiles',owner)} if visible_only else None
-        terrain_cost={}
-        def cost(p):
-            if p not in terrain_cost:
-                terrain=self._call('native:territory','terrain',*p)
-                terrain_cost[p]=unit.definition['move_cost'].get(terrain.id) if terrain.passable else None
-            return terrain_cost[p]
-        best=navigation.reachable(start,speed,
-            lambda p:self._call('native:territory','neighbors',*p),cost,
-            lambda p:self._pass(owner,*p),
-            lambda p:self._relation(owner,self._call('native:territory','owner',*p))!='neutral',
-            attack=attack,visible=visible,parents=_parents)
-        return tuple(sorted(best.items()))
+        return tuple(sorted(self._paths(owner,unit,speed,start,attack,visible=visible,parents=_parents).items()))
 
     def reachable_many(self, owner, ids, attack=False):
         units,items=self._selection(owner,ids);self._reject_batch(items)
@@ -291,36 +300,50 @@ class Military(MarchOrders):
     def _batch(self, owner, ids, x, y, attack):
         self._action(owner);self._call('native:territory','check',x,y)
         units,items=self._selection(owner,ids);period=self._period()
-        for u,row in zip(units,items):
-            if u is not None:
-                row['reason']=self.action_reason(owner,u,attack,(x,y))
-                speed=self._parameter(owner,'unit.speed.'+u.kind,u.definition['speed'])
-                if not row['reason'] and max(abs(u.x-x),abs(u.y-y))>speed:
-                    row['reason']='目标超出移动范围或兵种移动力；先查 reachable'
-        paths={}
-        for u in units:
-            if u is None:continue
-            key=(u.x,u.y,u.kind,self._parameter(owner,'unit.speed.'+u.kind,u.definition['speed']))
-            if key not in paths:paths[key]=dict(self.reachable(owner,u.id,attack))
+        target=(x,y)
+        visibility={}
+        def hidden(point):
+            if point not in visibility:
+                visibility[point]=self._call('native:vision','visible',owner,*point)
+            return not visibility[point]
+
         tile_owner=self._call('native:territory','owner',x,y)
         busy=[self._relation(owner,u.owner) for u in self._units.at(x,y)
               if u.alive and u.engaged and u.owner not in ('野人',owner)]
-        reason=navigation.target_reason(self._relation(owner,tile_owner),tile_owner,
+        blocked=navigation.target_reason(self._relation(owner,tile_owner),tile_owner,
             self._call('native:territory','terrain',x,y).passable,self._pass(owner,x,y),busy,attack)
-        target_blocked=bool(reason)
-        # 先排除不能行动的部队，再处理盲推。盲推不得向玩家泄露真实目标阻挡原因。
-        if target_blocked and not self._call('native:vision','visible',owner,x,y):
-            self._reject_batch(items)
+        known_blocker=blocked and not hidden(target)
+        actual, possible={},{}
+        blind_failure=False
+        for unit,row in zip(units,items):
+            if unit is None:continue
+            start=(unit.x,unit.y)
+            speed=self._parameter(owner,'unit.speed.'+unit.kind,unit.definition['speed'])
+            reason=self.action_reason(owner,unit,attack,target)
+            if not reason and max(abs(unit.x-x),abs(unit.y-y))>speed:
+                reason='目标超出移动范围或兵种移动力；先查 reachable'
+            if reason or known_blocker:
+                row['reason']=reason or known_blocker
+                continue
+
+            key=(start,unit.kind,speed)
+            if not blocked:
+                if key not in actual:actual[key]=self._paths(owner,unit,speed,start,attack)
+                if target in actual[key]:continue
+            # Actual failure only spends an action if it was a feasible
+            # attempt under the player's current facts, including its route.
+            if key not in possible:
+                possible[key]=self._paths(owner,unit,speed,start,attack,hidden=hidden)
+            if target in possible[key]:
+                blind_failure=True
+            else:
+                row['reason']='已知地形或通行条件下无法在本回合到达；先查 reachable'
+        self._reject_batch(items)
+        if blind_failure:
             for unit in units:unit.update(moved_turn=period)
             message='未探明路线或目标位置受阻（盲推）：未移动到目标，行动额度已消耗'
             details=tuple({'aid':u.id,'status':'failed','message':message,'position_changed':False,'consumed_action':True} for u in units)
             return MilitaryReceipt('failed',tuple(ids),False,True,message=message,items=details)
-        for u,row in zip(units,items):
-            if u is None or row.get('reason'):continue
-            if target_blocked:row['reason']=reason
-            elif (x,y) not in paths[(u.x,u.y,u.kind,self._parameter(owner,'unit.speed.'+u.kind,u.definition['speed']))]:
-                row['reason']='超出移动范围或沿途有阻挡；先查 reachable'
-        self._reject_batch(items)
         return units
     def move(self, owner, aid, x, y):
         return self.move_many(owner,[aid],x,y)

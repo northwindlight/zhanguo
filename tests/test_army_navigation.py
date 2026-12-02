@@ -99,4 +99,50 @@ class TestArmyNavigation(unittest.TestCase):
             self.assertEqual(distance,dict(self.w.military.reachable(Q,a.id))[tuple(target['position'])])
 
 
+    def test_hidden_intermediate_blocker_is_an_attempt_even_with_a_visible_destination(self):
+        w = self.w
+        self.f.site(w, 'scenario:vision-west', Q, 1, 5)
+        self.f.site(w, 'scenario:vision-east', Q, 5, 5)
+        start, target = (2, 5), (4, 5)
+        for x in range(2, 5):
+            for y in range(4, 7):
+                terrain = 'native:high-mountain' if x == 3 else 'native:plain'
+                cell = w.territory.cell(x, y)
+                w.territory._cells[x, y] = replace(cell, tile=replace(cell.tile, terrain=terrain))
+        self.assertTrue(w.runtime.object_call(w, 'native:vision', 'visible', Q, *target))
+        self.assertFalse(w.runtime.object_call(w, 'native:vision', 'visible', Q, 3, 5))
+        a, b = w.military.seed(Q, 'native:cavalry', *start, count=2)
+
+        target_row = next(row for row in self.targets([a.id, b.id], 'move') if row['position'] == list(target))
+        self.assertTrue(target_row['uncertain'])
+        for ids in ([a.id, 999], [a.id, b.id]):
+            args = {'ids': ids, 'x': target[0], 'y': target[1]}
+            result = (self.player.submit('military', {'action': 'move', **args}) if 999 in ids
+                      else self.api.submit(Q, 'move', args))
+            self.assertEqual(result['status'], 'rejected' if 999 in ids else 'failed')
+            self.assertEqual([row['consumed_action'] for row in result['data']['items']], [999 not in ids] * 2)
+            self.assertNotIn('高山', result['message'])
+            for unit in w.units.of(Q):
+                self.assertEqual((unit.x, unit.y), start)
+                self.assertEqual(unit.moved_turn == w.government.period(), 999 not in ids)
+
+    def test_known_cost_rejects_a_hidden_destination_without_charging(self):
+        w = self.w
+        for x in range(1, 4):
+            for y in range(1, 4):
+                cell = w.territory.cell(x, y)
+                w.territory._cells[x, y] = replace(cell, tile=replace(cell.tile, terrain='native:mountain'))
+        target = (2, 4)
+        cell = w.territory.cell(*target)
+        w.territory._cells[target] = replace(cell, tile=replace(cell.tile, terrain='native:high-mountain'))
+        self.assertFalse(w.runtime.object_call(w, 'native:vision', 'visible', Q, *target))
+        unit = w.military.seed(Q, 'native:cavalry', 2, 2)[0]
+
+        result = self.player.submit('military', {'action': 'attack', 'ids': [unit.id], 'x': target[0], 'y': target[1]})
+        self.assertEqual(result['status'], 'rejected')
+        self.assertNotIn('高山', result['message'])
+        self.assertFalse(result['data']['items'][0]['consumed_action'])
+        self.assertEqual(w.units.by_id(unit.id, Q).moved_turn, -1)
+
+
 if __name__=='__main__':unittest.main()
