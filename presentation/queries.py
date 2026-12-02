@@ -32,7 +32,7 @@ class QueryPresentation:
             preview = (facts.get('econ') or {}).get('preview') or {}
             cues = {'capital_warning':(facts.get('frontier') or {}).get('capital_warning'),
                      'energy_capacity':preview.get('energy'),
-                     'stock_shortfalls_before_production':preview.get('shortfalls'),
+                     'stock_shortfalls_before_production':preview.get('production_shortfalls'),
                      'production_tribute':preview.get('tribute'),
                      'production_tribute_receivables':preview.get('tribute_receivables')}
             status = self.text('query.acting' if data['can_act'] else 'query.ended')

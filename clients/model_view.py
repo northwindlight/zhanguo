@@ -224,8 +224,8 @@ class ModelView:
         """Decision cues derived exclusively from detached public facts."""
         facts=flatten(observation['facts']);actor=observation['actor'];period=observation['period']
         preview=facts.get('econ',{}).get('preview',{})
-        inputs=preview.get('inputs',{});outputs=preview.get('outputs',{})
-        energy=preview.get('energy',{});shortages=preview.get('shortfalls',{})
+        inputs=preview.get('production_inputs',{});outputs=preview.get('outputs',{})
+        energy=preview.get('energy',{});shortages=preview.get('production_shortfalls',{})
         supply=preview.get('military',{}).get('need',0)
         sites=facts.get('building_sites',{})
         own=[u for u in facts.get('army',[]) if u['owner']==actor and u['hp']>0]

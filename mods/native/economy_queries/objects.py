@@ -107,7 +107,7 @@ class EconomicQueries:
         preview = dict(self._call('native:buildings', 'demand_preview', owner,share))
         # 本期产业按当前建筑与市价的满负荷预演；latest_flows 仍是上一期实际。
         outputs = dict(preview.get('outputs') or ())
-        production_inputs = dict(preview.get('inputs') or ())
+        production_inputs = dict(preview['inputs'])
         primary = {key: outputs[key] for key in PRIMARY_RESOURCES if outputs.get(key)}
         secondary = {key: outputs[key] for key in SECONDARY_RESOURCES if outputs.get(key)}
         primary_value = self._value(primary, 'sell')
@@ -126,7 +126,7 @@ class EconomicQueries:
                           'remainders':self._call('native:buildings','tribute_balances',s.subject,owner)}
                          for s in relations if s.overlord==owner]
             if receivables:preview['tribute_receivables']=receivables
-        inputs = dict(preview['inputs'])
+        inputs = production_inputs.copy()
         military = (self._call('native:army', 'supply_preview', owner)
                     if 'native:army' in self._runtime.capabilities else {})
         if military:
@@ -134,7 +134,10 @@ class EconomicQueries:
             inputs['native:equipment'] = inputs.get('native:equipment', 0) + military['equipment_need']
         preview['energy']['previous_short']=military.get('last_grid_short')
         balances = {row.id: row.amount for row in stocks}
-        preview.update(inputs=inputs, military=military,
+        production_shortfalls = {key: amount-balances.get(key,0) for key,amount in production_inputs.items()
+                                 if amount>balances.get(key,0)}
+        preview.update(inputs=inputs, military=military, production_inputs=production_inputs,
+                       production_shortfalls=production_shortfalls,
                        shortfalls={key:amount-balances.get(key,0) for key,amount in inputs.items() if amount>balances.get(key,0)})
         reports = self.report(owner)
         return BalanceSheet(owner,inventory,buildings,inventory.plus(buildings).plus(prepaid),stocks,
