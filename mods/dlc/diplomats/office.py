@@ -781,12 +781,15 @@ class DiplomatOffice:
                 self.call('native:nation-inspection', 'get', row['host'])
             else:
                 fields = {'from', 'target', 'departure', 'arrival'}
+                # With no country to receive a visitor, settlement leaves
+                # the journey in progress with its original arrival date.
                 if (not isinstance(journey, dict) or fields - journey.keys()
                         or journey.keys() - fields - {'letters_waiting', 'redirects'}
                         or any(row[key] is not None for key in ('host', 'funds', 'audience'))
                         or journey['from'] == journey['target']
                         or type(journey['departure']) is not int or type(journey['arrival']) is not int
-                        or not 0 <= journey['departure'] < self._period() < journey['arrival']):
+                        or not 0 <= journey['departure'] < min(period, journey['arrival'])
+                        or (journey['arrival'] <= period and self._alive())):
                     raise ValueError('Invalid diplomat journey')
                 for key in ('from', 'target'):
                     self.call('native:nation-inspection', 'get', journey[key])

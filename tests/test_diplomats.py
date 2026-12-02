@@ -810,6 +810,53 @@ class TestDiplomats(TestCase):
         host.cycle()
         self.assertEqual(host.diplomat_call('read', SU)['last_period'], 1)
 
+    def test_overdue_walk_at_empty_world_boundary_survives_reload(self):
+        cfg = config()
+        for country in cfg['nations']:
+            country.update(client='llm', **profile('zhou'))
+        cfg['diplomats'][0]['start_gold'] = 1
+
+        def court(messages, tools):
+            if 'submit_score' in tools:
+                return reply(call('score', 'submit_score', score=70, reason='评定本局往来。'))
+            return reply(call('plan', 'plan', text='维持国家运转'), call('end', 'end_turn'))
+
+        def visitor(messages, tools):
+            if 'select_judges' in tools:
+                return reply(call('judges', 'select_judges', countries=[ZHOU, QIN, CHU]))
+            if host.clock() == 0:
+                return reply(call('walk', 'travel', target=QIN, mode='walk'))
+            return reply(call('end', 'end_turn'))
+
+        def idle(messages, tools):
+            if 'select_judges' in tools:
+                return reply(call('judges', 'select_judges', countries=[ZHOU, QIN, CHU]))
+            return reply(call('end', 'end_turn'))
+
+        host = self.start(cfg, {'zhou': court, 'su': visitor, 'zhang': idle})
+        host.cycle()
+        arrival = host.diplomat_call('read', SU)['journey']['arrival']
+        while host.clock() < arrival - 1:
+            host.cycle()
+        buildings = host.world.buildings.snapshot()
+        owners = {site.id: site.owner for site in buildings.sites}
+        for hall in buildings.instances:
+            if hall.kind == 'native:town-hall':
+                demolished = host.player(owners[hall.site]).submit('demolish', {'id': hall.id})
+                self.assertTrue(demolished['ok'])
+        host.cycle()
+        self.assertEqual(host.clock(), arrival)
+        self.assertEqual(tuple(host.actors()), ())
+        person = host.diplomat_call('read', SU)
+        self.assertIsNone(person['host'])
+        self.assertEqual(person['journey']['arrival'], arrival)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            resumed = GameHost.load(path, cfg)
+            self.assertEqual(resumed.diplomat_call('read', SU), person)
+            self.assertEqual(resumed.to_save(), host.to_save())
+
     def test_minister_must_answer_and_declined_summon_keeps_personal_turn(self):
         trace = []
         checked = False
