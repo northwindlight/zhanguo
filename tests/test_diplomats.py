@@ -2223,7 +2223,7 @@ class TestDiplomats(TestCase):
                 host.cycle()
             self.assertEqual((host.clock(), title()), (10, '博览群书'))
 
-    def test_first_twenty_turns_close_court_but_allow_peer_mail(self):
+    def test_court_opens_at_turn_ten_with_peer_mail_available_earlier(self):
         summoned = []
 
         def visitor(messages, tools):
@@ -2241,14 +2241,14 @@ class TestDiplomats(TestCase):
 
         host = self.start(config(), {'zhou': court, 'su': visitor, 'zhang': visitor}, opening_rules=True)
         palace = host.player(ZHOU)
-        for period in range(20):
+        for period in range(10):
             self.assertEqual(host.clock(), period)
             turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 0)
             for action in ('invite', 'accept'):
                 result = palace.submit('court', {'action': action, 'diplomat': SU})
                 self.assertFalse(result['ok'], result)
-                self.assertIn('第 20 回合', result['message'])
+                self.assertIn('第 10 回合', result['message'])
             self.assertFalse(turn.submit('request_audience', {'text': '愿见君主'})['ok'])
             self.assertFalse(turn.submit('write_letter', {'target': ZHOU, 'text': '愿呈策'})['ok'])
             if period == 0:
@@ -2256,6 +2256,7 @@ class TestDiplomats(TestCase):
                 self.assertTrue(turn.submit('write_letter', {'target': ZHANG, 'text': '约同行'})['ok'])
                 self.assertTrue(palace.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '朝廷来信'})['ok'])
             host.cycle()
+        self.assertEqual(host.clock(), 10)
         self.assertEqual(summoned, [])
         self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 1)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
@@ -2266,7 +2267,7 @@ class TestDiplomats(TestCase):
         self.assertTrue(result['ok'], result)
         self.assertEqual(result['data']['meeting'], 'completed')
         self.assertEqual(palace.submit('court', {'action': 'invite', 'diplomat': ZHANG})['data']['meeting'], 'declined')
-        self.assertEqual(summoned, [20])
+        self.assertEqual(summoned, [10])
         self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'][0]['text'], '约同行')
         self.assertEqual(host.diplomat_call('read', SU)['inbox'][0]['text'], '朝廷来信')
 

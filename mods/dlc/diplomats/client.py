@@ -8,7 +8,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .office import COURT_CLOSED, OBSERVER, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
+from .office import COURT_CLOSED, COURT_OPENS, OBSERVER, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
 from .presentation import personal_panel
 from .strategy import PROMPT as STRATEGY_PROMPT
 from .tips import diplomat_tip
@@ -81,9 +81,9 @@ QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，
 
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
-    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。第 20 回合起才可致信君主。'),
+    Tool('write_letter', write_letter, description=f'给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。第 {COURT_OPENS} 回合起才可致信君主。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, description='第 20 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_audience', request_audience, description=f'第 {COURT_OPENS} 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
     Tool('request_meeting', request_meeting, description='邀请同处一国的纵横家，target 填同行姓名或 ID，text 简述议题。'
          '对方立即选择接受或拒绝。接受后在下回合开始时直接密谈，占用双方下回合个人活动。'
          '本回合仍可正常活动。任何一方提前离开约定地点，密谈取消，双方都会收到说明。'),

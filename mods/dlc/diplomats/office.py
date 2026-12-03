@@ -29,7 +29,7 @@ ACADEMIC_TITLES = ('不学无术', '初窥门径', '博览群书', '学贯百家
 TITLE_DECAY = 5
 TRAVEL_REVISIT = 10
 TRAVEL_TITLES = ('闭门塞听', '初涉四方', '见多识广', '周游列国', '博闻广见')
-COURT_OPENS = 20
+COURT_OPENS = 10
 COURT_CLOSED = f'第 0–{COURT_OPENS - 1} 回合禁止朝廷接见及纵横家致君主书信，第 {COURT_OPENS} 回合起开放。'
 
 
