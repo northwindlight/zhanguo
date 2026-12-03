@@ -76,6 +76,8 @@ Windows 把 `python3` 换成 `python`，用 `.\.venv\Scripts\Activate.ps1` 激�
 
 英文界面加 `--language en-US`。不想装任何依赖，可以运行 `./start.sh --offline`，它跑的是零依赖的 minigame 示例。
 
+完整的离线开局模板和字段说明见[配置样例与字段说明](configs/README.md)。
+
 ## 接入模型
 
 从[配置模板](configs/mp_config.example.json)复制一份，把要交给模型的国家设为 `"client": "llm"`，再填好 `provider`、`base_url`、`api_key` 和 `model`。模型可以混用，也可以和 `"client": "rule"` 的国家同场。缺了接入参数，`--check-config` 会逐国报出来。

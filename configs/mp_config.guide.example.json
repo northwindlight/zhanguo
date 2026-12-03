@@ -1,0 +1,62 @@
+{
+  "mods": "mods.toml",
+  "map_size": 24,
+  "seed": 20261204,
+  "max_turns": 12,
+  "planning_workers": 1,
+  "save": "mp_save.guide.json",
+  "journal": "mp_journal.guide.md",
+  "language": "zh-CN",
+  "rule_ai": "v13",
+  "experimental_features": {
+    "construction_queue": true,
+    "march_orders": false
+  },
+  "dlc": [],
+  "nations": [
+    {
+      "id": "scenario:qin",
+      "name": "秦",
+      "client": "rule",
+      "position": [
+        4,
+        12
+      ],
+      "rule_strategy": "balanced",
+      "resources": {
+        "native:gold": 1600
+      },
+      "color": "#4069a6"
+    },
+    {
+      "id": "scenario:wei",
+      "name": "魏",
+      "client": "rule",
+      "position": [
+        17,
+        12
+      ],
+      "rule_strategy": "merchant"
+    },
+    {
+      "id": "scenario:chu",
+      "name": "楚",
+      "client": "rule",
+      "appearance": "scheduled",
+      "enable_turn": 3,
+      "enable_turn_max": 4,
+      "rule_strategy": "integrated"
+    },
+    {
+      "id": "scenario:yan",
+      "name": "燕",
+      "client": "external_agent",
+      "appearance": "manual",
+      "agent": "codex",
+      "agent_timeout": 300,
+      "agent_trim_uncommitted": false,
+      "max_steps": 18,
+      "extra_summary": "优先稳住财政和粮食，按当前情报决定扩张步伐。"
+    }
+  ]
+}
