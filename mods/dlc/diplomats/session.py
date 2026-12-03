@@ -23,7 +23,9 @@ from .client import DiplomatClient, DiplomatTurn
 from .config import require_nations
 from .library import DiplomatLibrary, library_path
 from .ranking import calculate
-from .office import AUDIENCE_LIMIT, CAPABILITY, GOLD, normalize_court_role, positive_gold
+from .office import (
+    AUDIENCE_LIMIT, CAPABILITY, GOLD, court_open, normalize_court_role, peer_meeting_terms, positive_gold,
+)
 from .presentation import dialogue_text, personal_panel
 
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
@@ -115,10 +117,10 @@ def _audience_review_exchange(msg, panels, period):
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
-          on_thought=None, closing=False, replay=None, on_usage=None, review_panels=None):
+          on_thought=None, closing=False, replay=None, on_usage=None, second=False, review_panels=None):
     allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
-    other_left = 0 if closing else after_this + (0 if court else 1)
+    other_left = 0 if closing else after_this + (0 if court or second else 1)
     status = {
         'round': round_number,
         'round_limit': AUDIENCE_LIMIT,
@@ -149,7 +151,8 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     concise = False
     review_exchange = []
     requests = 0
-    phase = f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮'
+    interlocutor = context.get('other', context.get('diplomat' if court else 'host', ''))
+    phase = f'密谈 · {interlocutor} · 第 {round_number} 轮'
     for attempt in range(AUDIENCE_RETRIES + 1):
         msg = None
         overrides = {'api_retries': 1, 'anthropic_tail_max': 0}
@@ -198,7 +201,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 concise = True
                 if stats.get('stop_reason') in ('length', 'max_tokens'):
                     raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
-            speaker = context.get('role') if court else 'diplomat'
+            speaker = context.get('role') if court else context.get('speaker', 'diplomat')
             result = _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
             if replay is not None:
                 replay.messages = messages
@@ -354,6 +357,7 @@ class DiplomatSession(NativeSession):
         self.diplomat_configs = {row['id']: row for row in self.cfg['diplomats']}
         self.diplomat_clients = {}
         self._watch_diplomats = False
+        self._peer_replies = set()
 
     @cached_property
     def library(self):
@@ -485,7 +489,7 @@ class DiplomatSession(NativeSession):
         return None
 
     def requested_audience(self, host, ident):
-        if ident is None:
+        if ident is None or not court_open(self.clock()):
             return None
         guests = self.diplomat_call('status', host)['visitors']
         for guest in guests:
@@ -615,41 +619,58 @@ class DiplomatSession(NativeSession):
         return {**receipt, 'data': {**data, 'accepted': True, 'meeting': outcome['status']},
                 '_private_dialogue': outcome['dialogue']}
 
-    def _invite_consent(self, turn, meeting, report):
-        personal = turn.observe()['facts']
-        host, role = personal['host_name'], ROLE_NAMES[meeting['role']]
-        invitation = {'host': host, 'role': role, 'invitation': meeting['text'], 'wallet': personal['gold']}
-        system = ('你是纵横家，正在考虑是否接受朝廷召见。你可以先思考、陈述想法或用 review_invitation 查资料。'
-                  '准备好后，只调用一次 decide_invitation 选择接受或拒绝并结束答复。'
-                  '接受占用本回合个人行动，拒绝保留。到最后一轮仍无有效决定，将自动拒绝。')
+    def _invite_consent(self, turn, meeting, report, *, initiator=None):
+        with self.lock:
+            personal = turn.observe()['facts']
+        host = personal['host_name']
+        phase = '同行密谈邀约答复' if initiator is not None else '召见答复'
+        if initiator is not None:
+            inviter = self.diplomat_configs[initiator]['name']
+            role = '纵横家'
+            party = f'{inviter}（{role}）'
+            invitation = {'inviter': inviter, 'location': self.roster[turn.host]['name'],
+                          'invitation': meeting['text'], 'terms': peer_meeting_terms(meeting['period'])}
+            system = f'你是纵横家，正在考虑是否接受同行的密谈邀请。{invitation["terms"]}'
+        else:
+            role = ROLE_NAMES[meeting['role']]
+            party = f'{host}{role}'
+            invitation = {'host': host, 'role': role, 'invitation': meeting['text'], 'wallet': personal['gold']}
+            system = ('你是纵横家，正在考虑是否接受朝廷召见。接受占用本回合个人行动，拒绝保留。')
+        system += ('你可以先思考、陈述想法或用 review_invitation 查资料。'
+                   '准备好后，只调用一次 decide_invitation 选择接受或拒绝并结束答复。'
+                   '到最后一轮仍无有效决定，将自动拒绝。')
         messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': personal_panel(turn.client.ui.receipts, personal, in_audience=True)},
                     {'role': 'user', 'content': json.dumps(invitation, ensure_ascii=False)}]
         notes = turn.client._thought_context(include_actions=True)
         if notes:
             messages.append({'role': 'user', 'content': notes})
-        schemas = [INVITATION_REVIEW.schema(), INVITATION_REPLY.schema()]
-        stage = f'{host}{role} · {turn.client.cfg["model"]}'
+        if initiator is not None:
+            decision = Tool(INVITATION_REPLY.name, decide_invitation, description=invitation['terms'])
+        else:
+            decision = INVITATION_REPLY
+        schemas = [INVITATION_REVIEW.schema(), decision.schema()]
+        stage = f'{party} · {turn.client.cfg["model"]}'
         for number in range(1, INVITATION_LIMIT + 1):
             remaining = INVITATION_LIMIT - number
             report('consent', speaking='diplomat', round=number, limit=INVITATION_LIMIT, remaining=remaining)
 
             def log_thought(text, *, interrupted, discarded):
                 report('thought', speaking='diplomat', round=number, limit=INVITATION_LIMIT,
-                       phase='召见答复', text=text, interrupted=interrupted)
+                       phase=phase, text=text, interrupted=interrupted)
 
-            countdown = (f'召见答复第 {number}/{INVITATION_LIMIT} 轮。本轮结束后还剩 {remaining} 轮。'
+            countdown = (f'{phase}第 {number}/{INVITATION_LIMIT} 轮。本轮结束后还剩 {remaining} 轮。'
                          '最后一轮结束仍未有效选择接受或拒绝，系统将自动拒绝。')
             messages.append({'role': 'user', 'content': countdown})
             try:
                 msg, stats = turn.client._chat_turn(
-                    messages, schemas, period=turn.period, phase=f'召见答复 · {host}{role} · 第 {number} 轮',
-                    private_context=(0, ''), on_thought=log_thought, on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc, stage=stage))
+                    messages, schemas, period=turn.period, phase=f'{phase} · {party} · 第 {number} 轮',
+                    private_context=(0, ''), on_thought=log_thought, on_continuation_error=lambda exc: turn.report_fault(phase + '续写', exc, stage=stage))
                 turn.client._usage(stats)
                 report('usage', speaking='diplomat',**turn.client.request_usage(
-                    stats,period=turn.period,phase='invitation',step=number))
+                    stats,period=turn.period,phase='invitation' if initiator is None else 'peer_invitation',step=number))
             except (EndpointError, TimeoutError) as exc:
-                turn.report_fault('答复召见', exc, stage=f'{stage} · 第 {number} 轮')
+                turn.report_fault('答复召见' if initiator is None else phase, exc, stage=f'{stage} · 第 {number} 轮')
                 return None
 
             try:
@@ -658,13 +679,13 @@ class DiplomatSession(NativeSession):
                     raise ValueError('输出达到长度上限，当前轮没有形成有效决定')
                 if not isinstance(calls, list) or any(not isinstance(call, dict)
                         or not isinstance(call.get('function'), dict) for call in calls):
-                    raise ValueError('召见答复的工具调用格式不正确')
+                    raise ValueError(f'{phase}的工具调用格式不正确')
                 if any((call.get('function') or {}).get('name') == INVITATION_REPLY.name for call in calls):
                     if len(calls) != 1:
                         raise ValueError('要结束答复，请单独调用 decide_invitation 一次')
                     args = tool_arguments(calls[0]['function'].get('arguments'))
                     if not isinstance(args, dict) or args.keys() != {'accept'} or type(args['accept']) is not bool:
-                        raise ValueError('召见答复的 accept 必须为布尔值')
+                        raise ValueError(f'{phase}的 accept 必须为布尔值')
                     return args['accept']
                 ids = [call.get('id') for call in calls]
                 if any(not isinstance(ident, str) or not ident for ident in ids) or len(set(ids)) != len(ids):
@@ -695,6 +716,115 @@ class DiplomatSession(NativeSession):
                 messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': content})
         return None
 
+    def _peer_report(self, participants, host, observer):
+        labels = {actor: f'{self.diplomat_configs[actor]["name"]}（纵横家）' for actor in participants}
+        source, target = participants
+        watching = observer is not None and not any(client.kind == 'human' for client in self.clients.values())
+
+        def report(stage, *, speaking=None, **fields):
+            if not watching:
+                return
+            if stage == 'usage':
+                observer(speaking, 'usage', fields)
+            else:
+                observer(host, 'audience', {
+                    'stage': stage, 'period': self.clock(), 'visitor': labels[target],
+                    'court': labels[source], 'speaker': labels.get(speaking), 'limit': AUDIENCE_LIMIT,
+                    'peer': True, **fields,
+                })
+        return report
+
+    def peer_meeting_consent(self, turn, meeting):
+        source, target = meeting['participants']
+        host = meeting['host']
+        report = self._peer_report(meeting['participants'], host, turn.observer)
+        consent = None
+        try:
+            with self.lock:
+                recipient = DiplomatTurn(self, self.diplomat_clients[target], target, host)
+            consent = self._invite_consent(recipient, meeting, lambda stage, *, speaking=None, **fields:
+                                           report(stage, speaking=target, **fields), initiator=source)
+        except Exception as exc:
+            self.record_fault('同行密谈邀约答复', exc, actor=target, stage=f'邀请人 {source}')
+        finally:
+            with self.lock:
+                result = self.diplomat_call('answer_meeting', meeting['participants'], consent)
+                self._peer_replies.add(target)
+            report('close')
+        return result
+
+    def before_actions(self):
+        super().before_actions()
+        for meeting in self.diplomat_call('take_peer_meetings'):
+            self._peer_meeting(meeting)
+
+    def _peer_meeting(self, meeting):
+        host = meeting['host']
+        host_name = self.roster[host]['name']
+        period = self.clock()
+        participants = meeting['participants']
+        names = {ident: self.diplomat_configs[ident]['name'] for ident in participants}
+        report = self._peer_report(participants, host, self.report_model if self._watch_diplomats else None)
+        turns = [DiplomatTurn(self, self.diplomat_clients[ident], ident, host) for ident in participants]
+        replays = {ident: AudienceReplay() for ident in participants}
+        sections = {ident: {} for ident in participants}
+        transcript = []
+        interrupted = False
+        last_reply = False
+
+        def panels(turn):
+            personal = turn.observe()['facts']
+            return [self.diplomat_host_panel(turn.actor, sections=sections[turn.actor]),
+                    personal_panel(turn.client.ui.receipts, personal, in_audience=True)]
+
+        try:
+            for round_number in range(1, AUDIENCE_LIMIT + 1):
+                for index, turn in enumerate(turns):
+                    speaker = turn.actor
+                    other = participants[1 - index]
+                    client = turn.client
+                    system = (f'你是纵横家{names[speaker]}。现在是第 {period} 回合开始，'
+                              f'按上回合的约定在{host_name}和同行{names[other]}直接进行双人密谈，'
+                              '双方本回合的个人活动已用于这场密谈。每方最多八次发言。'
+                              + client.ui.text('diplomat.dialogue.speech_only') + '可用 end_audience 结束密谈。')
+                    context = {'period': period, 'host': host_name, 'speaker': speaker, 'other': names[other],
+                               'reason': meeting['text'], 'participants': names}
+                    def diagnostic(exc, action):
+                        self.record_fault(action, exc, actor=speaker, stage=f'同行密谈 · {names[other]} · 第 {round_number} 轮')
+
+                    def thought(text, *, interrupted, discarded):
+                        report('thought', speaking=speaker, round=round_number, phase='密谈',
+                               text=text, interrupted=interrupted)
+
+                    report('waiting', speaking=speaker, round=round_number)
+                    answer = reply(
+                        client, system, context, transcript, panels=lambda: panels(turn), round_number=round_number,
+                        court=False, second=index == 1, closing=last_reply, replay=replays[speaker],
+                        review_panels=sections[speaker],
+                        report_retry=lambda exc, attempt: diagnostic(exc, f'同行密谈发言重试 {attempt}/{AUDIENCE_RETRIES}'),
+                        on_thought=thought, on_usage=lambda stats, attempt: report(
+                            'usage', speaking=speaker, **client.request_usage(stats, period=period,
+                                phase='peer_meeting', step=round_number, attempt=attempt)))
+                    if answer['text']:
+                        transcript.append({'speaker': speaker, 'text': answer['text']})
+                        report('spoken', speaking=speaker, round=round_number, text=answer['text'])
+                    if last_reply or (answer['done'] and (index == 1 or not answer['text'])):
+                        last_reply = True
+                        break
+                    last_reply = answer['done']
+                if last_reply:
+                    break
+        except Exception as exc:
+            interrupted = True
+            diagnostic(exc, '同行密谈')
+        finally:
+            report('close')
+        self.diplomat_call('finish_peer_meeting', meeting, transcript, interrupted=interrupted)
+        dialogue = dialogue_text(self.presentation.text, transcript, names[participants[0]], host_name, speakers=names)
+        for turn in turns:
+            memory.record(turn.client.state.history, period, dialogue)
+            self.diplomat_call('remember', turn.actor, turn.client.to_save())
+
     def before_settlement(self):
         self.diplomat_call('deliver_court_letters')
         private = any(client.kind == 'human' for client in self.clients.values())
@@ -706,6 +836,12 @@ class DiplomatSession(NativeSession):
             self._diplomat_slot(*slots[0], emit=emit, report_model=report)
         elif slots:
             self._play_diplomats(slots, emit=emit, report_model=report)
+        # Persist each client's state once personal actions and concurrent invitation replies have finished.
+        acted = {ident for ident, _ in slots} | self._peer_replies
+        for ident, client in self.diplomat_clients.items():
+            if ident in acted:
+                self.diplomat_call('remember', ident, client.to_save())
+        self._peer_replies.clear()
         super().before_settlement()
 
     def _play_diplomats(self, slots, *, emit, report_model):
@@ -745,7 +881,7 @@ class DiplomatSession(NativeSession):
         def report(event, **fields):
             return report_model(ident, 'diplomat', {'actor': ident, 'event': event, 'fields': fields})
 
-        turn = DiplomatTurn(self, client, ident, host, report=report if watch else None)
+        turn = DiplomatTurn(self, client, ident, host, report=report if watch else None, observer=report_model)
         options = {}
         if watch:
             report('start', host=host)
@@ -769,7 +905,6 @@ class DiplomatSession(NativeSession):
                 emit(text)
         finally:
             turn.ended = True
-            self.diplomat_call('remember', ident, client.to_save())
             if watch:
                 report('finish', seconds=monotonic() - started)
 
@@ -808,14 +943,14 @@ class DiplomatSession(NativeSession):
                            treasury=view.receipts.money(stocks_of(facts).get(GOLD, 0)))
         return header + '\n\n' + board
 
-    def diplomat_host_panel(self, ident):
+    def diplomat_host_panel(self, ident, *, sections=None):
         with self.lock:
             host = self.diplomat_call('read', ident)['host']
             if host is None:
                 raise ValueError('徒步途中没有驻在国，抵达后可看首辅面板。')
             observation = self.player(host).observe()
             host_name = self.roster[host]['name']
-        return self._host_panel(self._host_view(host), observation, host_name)
+        return self._host_panel(self._host_view(host), observation, host_name, sections=sections)
 
     def _audience_panels(self, view, player, turn, host_name, *, meeting=None, sections=None):
         with self.lock:
@@ -863,7 +998,9 @@ class DiplomatSession(NativeSession):
         visitor = turn.client.cfg['name']
         academic = self.diplomat_call('academic_status', turn.actor)['title']
         context = {'period': turn.period, 'host': host_name, 'diplomat': visitor,
-                   'academic_title': academic, 'reason': meeting['text'], 'role': role}
+                   'academic_title': academic,
+                   'travel_title': self.diplomat_call('travel_status', turn.actor)['title'],
+                   'reason': meeting['text'], 'role': role}
         view = self._host_view(turn.host)
         visitor_system = (f'你是纵横家{visitor}，学术头衔为「{academic}」，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'

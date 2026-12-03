@@ -1,5 +1,6 @@
 """The diplomat has its own provider, replay and narrowly scoped game handle."""
 from pathlib import Path
+from threading import RLock
 
 from clients import memory
 from clients.context import est_tokens
@@ -7,8 +8,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .library import ARCHIVED_PERSUASION
-from .office import OBSERVER, REPORT_FEE, letter_fee
+from .office import COURT_CLOSED, OBSERVER, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
 from .presentation import personal_panel
 from .strategy import PROMPT as STRATEGY_PROMPT
 from .tips import diplomat_tip
@@ -42,6 +42,10 @@ def request_audience(turn, actor, text: str, role: str = ''):
     return turn.call('request_audience', actor, role, text)
 
 
+def request_meeting(turn, actor, target: str, text: str):
+    return turn.call('propose_meeting', actor, target, text)
+
+
 def donate(turn, actor, amount: int, text: str = ''):
     return turn.call('donate', actor, amount, text)
 
@@ -72,14 +76,17 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板，panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
-    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。'),
+    Tool('write_letter', write_letter, description='给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。第 20 回合起才可致信君主。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, description='向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_audience', request_audience, description='第 20 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_meeting', request_meeting, description='邀请同处一国的纵横家，target 填同行姓名或 ID，text 简述议题。'
+         '对方立即选择接受或拒绝。接受后在下回合开始时直接密谈，占用双方下回合个人活动。'
+         '本回合仍可正常活动。任何一方提前离开约定地点，密谈取消，双方都会收到说明。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('buy_report', buy_report,
          description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
@@ -90,7 +97,7 @@ TOOLS = {tool.name: tool for tool in (
 LIBRARY_TOOLS = {
     **TOOLS,
     'query': Tool('query', query, description=QUERY_DESCRIPTION
-                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数（最多 8000）。'),
+                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数；读完一本即可提高学识，旧书重读也算，每回合至多晋升一级。'),
     'write_book': Tool('write_book', write_book, description='将自己撰写的书稿署名收入纵横家图书馆。title 为书名，text 为完整书稿，category 可填历史、见闻、谋略或其他自定分类。刊藏后供本局和以后各局的纵横家阅读。'),
 }
 
@@ -107,6 +114,7 @@ class DiplomatClient(LLMClient):
     persist_opening_notes = True
 
     def __init__(self, cfg, state=None, *, ui, library_enabled=False):
+        self._request_lock = RLock()
         self.library_enabled = library_enabled
         self.guide_revision = 0
         if isinstance(state, dict) and state.get('version') in ('1', '2', self.version):
@@ -133,7 +141,20 @@ class DiplomatClient(LLMClient):
         saved['state']['guide_revision'] = self.guide_revision
         return saved
 
+    def _usage(self, stats):
+        with self._request_lock:
+            super()._usage(stats)
+
+    def _thought_context(self, **kwargs):
+        with self._request_lock:
+            return super()._thought_context(**kwargs)
+
     def _chat_turn(self, messages, tools, **kwargs):
+        # A peer invitation can arrive while the recipient has a personal slot.
+        with self._request_lock:
+            return self._diplomat_request(messages, tools, **kwargs)
+
+    def _diplomat_request(self, messages, tools, **kwargs):
         if persona := self.cfg.get('private_persona'):
             system = messages[0]
             messages = [{**system, 'content': system['content'] + '\n\n' + persona}, *messages[1:]]
@@ -210,12 +231,13 @@ class DiplomatClient(LLMClient):
 class DiplomatTurn:
     api_version = API_VERSION
 
-    def __init__(self, session, client, actor, host, *, report=None):
+    def __init__(self, session, client, actor, host, *, report=None, observer=None):
         self.session = session
         self.client = client
         self.actor = actor
         self.host = host
         self._report = report
+        self.observer = observer
         self.period = session.clock()
         self.ended = False
         self.library_enabled = self.call('has_library')
@@ -226,8 +248,6 @@ class DiplomatTurn:
         if self.strategy_enabled:
             self.tools = {**self.tools, STRATEGY_TOOL.name: STRATEGY_TOOL}
         self.routes = self.call('routes', host) if host is not None else {}
-        self.book_ranges = {}
-        self.finished_books = set()
 
     def report_model(self, event, **fields):
         return self._report(event, **fields) if self._report else False
@@ -265,6 +285,14 @@ class DiplomatTurn:
         academic = self._office('academic_status')
         facts['academic_title'] = academic['title']
         facts['study_soon'] = academic['next_decay'] == self.period + 1
+        travel_rank = self._office('travel_status')
+        facts['travel_title'] = travel_rank['title']
+        facts['travel_soon'] = travel_rank['next_decay'] == self.period + 1
+        if not court_open(self.period):
+            facts['court_restriction'] = COURT_CLOSED
+        facts['peer_meetings'] = self._office('meeting_status')
+        if appointment := facts['peer_meetings']['appointment']:
+            facts['meeting_terms'] = peer_meeting_terms(appointment['period'])
         if self.strategy_enabled:
             facts['strategy'] = self._office('strategy_status')
         if p['journey']:
@@ -312,6 +340,8 @@ class DiplomatTurn:
             if args:
                 raise ValueError('strategy 查询无需参数。')
             return self._office('strategy_status')
+        if panel == 'meetings':
+            return self._office('meeting_status')
         if panel == 'contacts':
             return self._office('correspondents')
         if panel == 'inbox':
@@ -340,7 +370,7 @@ class DiplomatTurn:
                 raise ValueError('reports 只接受 arguments.target 和 arguments.turn')
             return self._office('purchased_reports', args.get('target'), args.get('turn'))
         if panel == 'panels':
-            panels = ['state', 'host', 'contacts', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
+            panels = ['state', 'host', 'contacts', 'meetings', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
             if self.host is None:
                 panels.remove('host')
                 panels.remove('travel_quote')
@@ -353,30 +383,15 @@ class DiplomatTurn:
             return self.session.library.list_books(**args)
         if self.library_enabled and panel == 'book':
             page = self.session.library.read_book(**args)
-            self._record_reading(page)
+            edition = page.pop('edition')
+            self._office('record_reading', page['id'], page['characters'], edition,
+                         page['offset'], page['offset'] + len(page['text']))
             return page
         if panel == 'host':
             if args:
                 raise ValueError('host 只查询当前驻在国，无需参数')
             return self.session.diplomat_host_panel(self.actor)
         raise ValueError('未知查询项，请查 panels。可查看驻在国首辅面板或个人记录。')
-
-    def _record_reading(self, page):
-        ident, start, size = page['id'], page['offset'], page['characters']
-        end = start + len(page['text'])
-        if start >= end or ident == ARCHIVED_PERSUASION or ident in self.finished_books:
-            return
-        ranges = []
-        for left, right in sorted([*self.book_ranges.get(ident, ()), (start, end)]):
-            if ranges and left <= ranges[-1][1]:
-                ranges[-1] = (ranges[-1][0], max(right, ranges[-1][1]))
-            else:
-                ranges.append((left, right))
-        self.book_ranges[ident] = ranges
-        if ranges == [(0, size)]:
-            self.finished_books.add(ident)
-            if len(self.finished_books) == 2:
-                self._office('promote_academic')
 
     def submit(self, action, arguments):
         base = {'api': API_VERSION, 'actor': self.actor, 'period': self.period, 'action': action}
@@ -392,6 +407,9 @@ class DiplomatTurn:
                     if self._office('strategy_status')['review_due']:
                         raise ValueError('纵横战略书待修订。请用 revise_strategy 答完七问，再出行或结束回合。')
                 data = self.tools[action].call(self, self.actor, arguments)
+            if action == 'request_meeting':
+                data = self.session.peer_meeting_consent(self, data)
         except (ValueError, TypeError) as exc:
             return {**base, 'ok': False, 'status': 'rejected', 'code': 'invalid_arguments', 'message': str(exc), 'data': None}
-        return {**base, 'ok': True, 'status': 'effective', 'code': None, 'message': '', 'data': data}
+        message = data['message'] if action == 'request_meeting' else ''
+        return {**base, 'ok': True, 'status': 'effective', 'code': None, 'message': message, 'data': data}

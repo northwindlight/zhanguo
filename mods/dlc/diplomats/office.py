@@ -26,15 +26,40 @@ SPY_DELAY = 1
 OBSERVER = 'observer'
 OBSERVER_SENDER = '神秘人'
 ACADEMIC_TITLES = ('不学无术', '初窥门径', '博览群书', '学贯百家', '学富五车')
-ACADEMIC_DECAY = 5
+TITLE_DECAY = 5
+TRAVEL_REVISIT = 10
+TRAVEL_TITLES = ('闭门塞听', '初涉四方', '见多识广', '周游列国', '博闻广见')
+COURT_OPENS = 20
+COURT_CLOSED = f'第 0–{COURT_OPENS - 1} 回合禁止朝廷接见及纵横家致君主书信，第 {COURT_OPENS} 回合起开放。'
+
+
+def court_open(period):
+    return period >= COURT_OPENS
 
 
 def academic_title(person):
     return ACADEMIC_TITLES[person['academic']['level'] - 1]
 
 
-def initial_academic():
+def initial_title():
     return {'level': 1, 'next_decay': None, 'promoted_at': None}
+
+
+def travel_title(person):
+    return TRAVEL_TITLES[person['travel_rank']['level'] - 1]
+
+
+def promote_title(standing, titles, period):
+    if standing['promoted_at'] != period and standing['level'] < len(titles):
+        standing['level'] += 1
+        standing['promoted_at'] = period
+        if standing['next_decay'] is None:
+            standing['next_decay'] = period + TITLE_DECAY
+
+
+def peer_meeting_terms(period):
+    return (f'若接受，第 {period} 回合开始时双方直接进入密谈，占用届时各自的个人活动。'
+            '邀请与答复当回合仍可正常活动。任何一方提前离开约定地点，密谈取消，双方都会收到说明。')
 
 
 def text_field(text, *, limit=TEXT_LIMIT):
@@ -83,6 +108,7 @@ class DiplomatOffice:
         self.roles = {}
         self.invited_at = {}
         self.pending_letters = []
+        self.peer_meetings = []
         self.investigations = []
         self.ranking = None
         self.library_enabled = False
@@ -110,7 +136,8 @@ class DiplomatOffice:
         self.people = {cfg['id']: {'name': cfg['name'], 'host': ZHOU, 'gold': cfg['start_gold'],
                                   'last_period': -1, 'funds': None, 'audience': None,
                                   'journey': None, 'history': [], 'inbox': [], 'model_state': None,
-                                  'academic': initial_academic(),
+                                  'academic': initial_title(),
+                                  'travel_rank': {**initial_title(), 'arrivals': {ZHOU: self._period()}},
                                   'evidence': {'complete': True, 'income': [{
                                       'period': self._period(), 'source': ZHOU, 'kind': 'opening',
                                       'amount': cfg['start_gold']}], 'letters': []},
@@ -119,7 +146,7 @@ class DiplomatOffice:
         for ident, person in self.people.items():
             if strategy_book:
                 person['strategy_book'] = None
-            self._notice('arrival', person, ZHOU, f'{person["name"]} 已在周王室，下回合起可主动召见。', id=ident)
+            self._arrival_notice(ident, person, ZHOU, '已在周王室')
 
     def has_library(self):
         return self.library_enabled
@@ -135,10 +162,11 @@ class DiplomatOffice:
         # Mail due on a walker's arrival boundary is included in the arrival notice.
         self._deliver_letters(period, alive)
         for person in self.people.values():
-            academic = person['academic']
-            if academic['next_decay'] == period:
-                academic['level'] -= 1
-                academic['next_decay'] = period + ACADEMIC_DECAY if academic['level'] > 1 else None
+            for key in ('academic', 'travel_rank'):
+                standing = person[key]
+                if standing['next_decay'] == period:
+                    standing['level'] -= 1
+                    standing['next_decay'] = period + TITLE_DECAY if standing['level'] > 1 else None
         if not alive:
             return
         refuge = ZHOU if ZHOU in alive else alive[0]
@@ -167,14 +195,21 @@ class DiplomatOffice:
                 person['host'], person['journey'] = target, None
                 self._history(person, 'walk_arrival', host=target)
                 self._walk_notices(person, journey)
-                self._notice('arrival', person, target, f'{person["name"]} 徒步抵达，可以召见。', id=ident)
+                self._record_travel(person, target, qualifies=target != journey['from'])
+                self._arrival_notice(ident, person, target, '徒步抵达')
             elif person['host'] not in alive:
                 previous = person['host']
                 target = successor(previous, refuge)
                 person['host'] = target
+                self._record_travel(person, target, qualifies=False)
                 person['funds'] = person['audience'] = None
                 self._history(person, 'refuge', source=previous, host=target)
                 self._notice('arrival', person, target, f'{person["name"]} 避难抵达。', id=ident)
+
+    def _arrival_notice(self, ident, person, host, reason):
+        availability = ('可使用 court 召见。' if court_open(self._period())
+                        else f'第 {COURT_OPENS} 回合起可召见。')
+        self._notice('arrival', person, host, f'{person["name"]} {reason}，{availability}', id=ident)
 
     def _walk_notices(self, person, journey):
         period = self._period()
@@ -232,11 +267,13 @@ class DiplomatOffice:
 
     def status(self, actor):
         return {'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
-                              'funds': deepcopy(p['funds']), 'academic_title': academic_title(p)}
+                              'funds': deepcopy(p['funds']), 'academic_title': academic_title(p),
+                              'travel_title': travel_title(p)}
                              for ident, p in self.people.items() if p['host'] == actor],
                 'contacts': [{'id': ident, 'name': person['name']} for ident, person in self.people.items()],
                 'roles': list(self.roles.get(actor, ())),
-                'invitations_remaining': int(self._period() > 0 and self.invited_at.get(actor) != self._period()),
+                'court_opens': COURT_OPENS,
+                'invitations_remaining': int(court_open(self._period()) and self.invited_at.get(actor) != self._period()),
                 'investigations': [{key: deepcopy(value) for key, value in row.items()
                                    if key != 'evidence' or row['ready'] <= self._period()}
                                   for row in self.investigations if row['investigator'] == actor],
@@ -251,7 +288,8 @@ class DiplomatOffice:
         person = self.people[diplomat]
         name = {'diplomat_name': person['name']}
         if action in ('invite', 'accept'):
-            name['academic_title'] = academic_title(person)
+            self._require_open_court()
+            name.update(academic_title=academic_title(person), travel_title=travel_title(person))
         if action in ('gift', 'letter'):
             return {**self.send_from_court(actor, diplomat, action, amount, text), **name}
         if action == 'spy':
@@ -260,8 +298,6 @@ class DiplomatOffice:
         person = self._person(diplomat, actor)
         if action == 'invite':
             period = self._period()
-            if period == 0:
-                raise ValueError('开局首回合不能主动召见纵横家，下回合起可召见。')
             if self.invited_at.get(actor) == period:
                 raise ValueError('本国本回合已主动召见过一名纵横家，君主与首辅共用此额度。')
             existing = person['audience']
@@ -306,6 +342,91 @@ class DiplomatOffice:
             raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds 或 spy')
         self._history(person, action, host=actor, **data)
         return {'diplomat': diplomat, **name, **data}
+
+    def meeting_status(self, ident):
+        person = self._person(ident)
+        host = person['host']
+        available = [{'id': other, 'name': peer['name']} for other, peer in self.people.items()
+                     if other != ident and host is not None and peer['host'] == host]
+        meeting = next((row for row in self.peer_meetings if ident in row['participants']), None)
+        return {'nearby': available,
+                'appointment': deepcopy(meeting) if meeting and meeting['accepted'] else None}
+
+    def propose_meeting(self, ident, target, text):
+        self._write()
+        person = self._person(ident)
+        target = self.resolve_diplomat(target)
+        if target == ident:
+            raise ValueError('不能邀请自己密谈。')
+        host = person['host']
+        if host is None or self.people[target]['host'] != host:
+            raise ValueError('只能邀请同处一国的纵横家。徒步途中不能预约密谈。')
+        participants = [ident, target]
+        if any(peer in row['participants'] for row in self.peer_meetings for peer in participants):
+            raise ValueError('你或对方已有正在答复或已约好的同行密谈。')
+        meeting = {'participants': participants, 'host': host, 'period': self._period() + 1,
+                   'text': text_field(text), 'departed': [], 'accepted': False}
+        self.peer_meetings.append(meeting)
+        return deepcopy(meeting)
+
+    def answer_meeting(self, participants, consent):
+        self._write()
+        meeting = next(row for row in self.peer_meetings if row['participants'] == participants)
+        source, target = participants
+        if consent:
+            meeting['accepted'] = True
+            message = (f'{self.people[target]["name"]}已接受{self.people[source]["name"]}的密谈邀请。'
+                       + peer_meeting_terms(meeting['period']))
+        else:
+            self.peer_meetings.remove(meeting)
+            outcome = '拒绝了' if consent is False else '未明确答复，自动拒绝了'
+            message = f'{self.people[target]["name"]}{outcome}{self.people[source]["name"]}的密谈邀请。'
+        self._meeting_notice(meeting, 'peer_meeting_reply', message)
+        return {**deepcopy(meeting), 'message': message}
+
+    def _meeting_notice(self, meeting, kind, message):
+        for ident in meeting['participants']:
+            notices = self.people[ident]['notices']
+            notices.append({'kind': kind, 'period': self._period(), 'text': message})
+            self._history(self.people[ident], kind, host=meeting['host'], text=message)
+
+    def _mark_departure(self, ident):
+        for row in self.peer_meetings:
+            if ident in row['participants'] and ident not in row['departed']:
+                row['departed'].append(ident)
+
+    def take_peer_meetings(self):
+        self._write()
+        period = self._period()
+        meetings = [row for row in self.peer_meetings if row['period'] <= period]
+        self.peer_meetings = [row for row in self.peer_meetings if row['period'] > period]
+        ready = []
+        for meeting in meetings:
+            if not meeting['accepted']:
+                continue
+            host = meeting['host']
+            participants = meeting['participants']
+            departed = [ident for ident in participants
+                        if ident in meeting['departed'] or self.people[ident]['host'] != host]
+            if departed:
+                names = '、'.join(self.people[ident]['name'] for ident in departed)
+                self._meeting_notice(meeting, 'peer_meeting_cancelled',
+                                     f'第 {period} 回合同行密谈取消。{names}提前离开了约定地点，未能赴约。')
+            elif host not in self._alive():
+                self._meeting_notice(meeting, 'peer_meeting_cancelled',
+                                     f'第 {period} 回合同行密谈取消。约定地点已经不复存在，双方均未主动离开。')
+            else:
+                for ident in participants:
+                    self.begin(ident, host)
+                ready.append(meeting)
+        return ready
+
+    def finish_peer_meeting(self, meeting, turns, *, interrupted):
+        self._write()
+        for ident in meeting['participants']:
+            peer = next(other for other in meeting['participants'] if other != ident)
+            self._history(self.people[ident], 'peer_meeting', host=meeting['host'], target=peer,
+                          turns=turns, interrupted=interrupted)
 
     def correspondents(self, ident):
         self._person(ident)
@@ -548,6 +669,7 @@ class DiplomatOffice:
             p['journey'] = {'from': p['host'], 'target': target,
                             'departure': self._period(), 'arrival': arrival, 'letters_waiting': 0}
             p['host'] = p['funds'] = p['audience'] = None
+            self._mark_departure(ident)
             self._history(p, 'walk', source=quote['from'], target=target, arrival=arrival)
             return {**quote, 'fee': 0, 'arrival': arrival, 'ended': True}
         if mode != 'paid':
@@ -557,9 +679,11 @@ class DiplomatOffice:
         self._spend(p, quote['fee'])
         p['host'] = target
         p['funds'] = p['audience'] = None
+        self._mark_departure(ident)
+        self._record_travel(p, target)
         self._history(p, 'travel', source=quote['from'], host=target, amount=quote['fee'])
-        self._notice('arrival', p, target, f'{p["name"]} 抵达本国，可使用 court 召见。', id=ident)
-        return {**quote, 'gold': p['gold'], 'ended': True}
+        self._arrival_notice(ident, p, target, '抵达本国')
+        return {**quote, 'gold': p['gold'], 'travel_title': travel_title(p), 'ended': True}
 
     def write_letter(self, ident, target, text):
         self._write()
@@ -568,6 +692,7 @@ class DiplomatOffice:
         if target == ident:
             raise ValueError('不能给自己寄信')
         if target not in self.people:
+            self._require_open_court()
             self._nation(target)
         text = text_field(text)
         fee = letter_fee(text)
@@ -594,8 +719,13 @@ class DiplomatOffice:
                      id=ident, **data)
         return deepcopy(data)
 
+    def _require_open_court(self):
+        if not court_open(self._period()):
+            raise ValueError(COURT_CLOSED)
+
     def request_audience(self, ident, role, text):
         self._write()
+        self._require_open_court()
         person = self._person(ident)
         host = person['host']
         self._nation(host)
@@ -604,9 +734,9 @@ class DiplomatOffice:
             raise ValueError('已有待答复的请见或已受邀接见')
         person['audience'] = data
         self._history(person, 'request_audience', host=host, **data)
-        title = academic_title(person)
-        self._notice('audience-request', person, host, f'{person["name"]}（{title}）请求接见：{data["text"]}',
-                     id=ident, academic_title=title, **data)
+        title, travel = academic_title(person), travel_title(person)
+        self._notice('audience-request', person, host, f'{person["name"]}（{title} · {travel}）请求接见：{data["text"]}',
+                     id=ident, academic_title=title, travel_title=travel, **data)
         return deepcopy(data)
 
     def donate(self, ident, amount, text=''):
@@ -651,16 +781,39 @@ class DiplomatOffice:
         person = self._person(ident)
         return {**person['academic'], 'title': academic_title(person)}
 
-    def promote_academic(self, ident):
+    def record_reading(self, ident, book, size, edition, start, end):
         self._write()
-        academic = self._person(ident)['academic']
+        person = self._person(ident)
+        if start >= end:
+            return
+        reading = person.setdefault('reading', {})
+        previous = reading.get(book)
+        read = previous['ranges'] if previous and (previous['size'], previous['edition']) == (size, edition) else []
+        ranges = []
+        for left, right in sorted([*read, [start, end]]):
+            if ranges and left <= ranges[-1][1]:
+                ranges[-1][1] = max(right, ranges[-1][1])
+            else:
+                ranges.append([left, right])
+        if ranges == [[0, size]]:
+            reading.pop(book, None)
+            promote_title(person['academic'], ACADEMIC_TITLES, self._period())
+        else:
+            reading[book] = {'size': size, 'edition': edition, 'ranges': ranges}
+        if not reading:
+            del person['reading']
+
+    def travel_status(self, ident):
+        person = self._person(ident)
+        return {**deepcopy(person['travel_rank']), 'title': travel_title(person)}
+
+    def _record_travel(self, person, target, *, qualifies=True):
+        standing = person['travel_rank']
         period = self._period()
-        if academic['promoted_at'] != period and academic['level'] < len(ACADEMIC_TITLES):
-            academic['level'] += 1
-            academic['promoted_at'] = period
-            if academic['next_decay'] is None:
-                academic['next_decay'] = period + ACADEMIC_DECAY
-        return self.academic_status(ident)
+        previous = standing['arrivals'].get(target)
+        standing['arrivals'][target] = period
+        if qualifies and (previous is None or period - previous >= TRAVEL_REVISIT):
+            promote_title(standing, TRAVEL_TITLES, period)
 
     def read(self, ident):
         return deepcopy({key: value for key, value in self._person(ident).items() if key != 'model_state'})
@@ -682,6 +835,8 @@ class DiplomatOffice:
         return True
 
     def pending_minister(self, host):
+        if not court_open(self._period()):
+            return []
         return [{'id': ident, 'name': p['name'], 'academic_title': academic_title(p)}
                 for ident, p in self.people.items()
                 if p['host'] == host and p['audience'] and p['audience']['kind'] == 'request'
@@ -695,6 +850,7 @@ class DiplomatOffice:
 
     def take_audience(self, ident, host, *, consent=True):
         self._write()
+        self._require_open_court()
         person = self._person(ident, host)
         meeting = person['audience']
         if not meeting or (meeting['kind'] == 'request' and not meeting['accepted']):
@@ -735,13 +891,15 @@ class DiplomatOffice:
             data['invited_at'] = self.invited_at
         if self.pending_letters:
             data['pending_letters'] = self.pending_letters
+        if self.peer_meetings:
+            data['peer_meetings'] = self.peer_meetings
         return deepcopy(data)
 
     def restore(self, data):
         self._write()
         complete = {'people', 'roles', 'investigations', 'ranking'}
         if not isinstance(data, dict) or (data.keys() != {'people', 'roles'} and not
-                complete <= data.keys() <= complete | {'library_enabled', 'invited_at', 'pending_peer_letters', 'pending_letters'}):
+                complete <= data.keys() <= complete | {'library_enabled', 'invited_at', 'pending_peer_letters', 'pending_letters', 'peer_meetings'}):
             raise ValueError('Invalid diplomat save')
         if 'library_enabled' in data and data['library_enabled'] is not True:
             raise ValueError('Invalid diplomat library setting')
@@ -763,22 +921,14 @@ class DiplomatOffice:
                 raise ValueError('Invalid diplomat identity')
             fields = {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}
             required = fields if legacy else fields | {'evidence', 'notices'}
-            if not required <= row.keys() <= required | {'reports', 'academic', 'strategy_book'}:
+            if not required <= row.keys() <= required | {'reports', 'academic', 'strategy_book', 'travel_rank', 'reading'}:
                 raise ValueError('Invalid diplomat record')
             self._validate_reports(row.get('reports', []))
+            self._validate_reading(row.get('reading', {}))
             if row.get('strategy_book') is not None:
                 strategy.validate(row['strategy_book'], self._period())
-            academic = row.setdefault('academic', initial_academic())
-            if not isinstance(academic, dict) or set(academic) != {'level', 'next_decay', 'promoted_at'}:
-                raise ValueError('Invalid diplomat academic standing')
-            level, decay, promoted = (academic[key] for key in ('level', 'next_decay', 'promoted_at'))
             period = self._period()
-            if (type(level) is not int or not 1 <= level <= len(ACADEMIC_TITLES)
-                    or (level == 1 and decay is not None)
-                    or (level > 1 and (type(decay) is not int or not period < decay <= period + ACADEMIC_DECAY))
-                    or (level > 1 and promoted is None)
-                    or (promoted is not None and (type(promoted) is not int or not 0 <= promoted <= period))):
-                raise ValueError('Invalid diplomat academic level or period')
+            self._validate_title(row.setdefault('academic', initial_title()), ACADEMIC_TITLES, period)
             journey = row['journey']
             if journey is None:
                 self.call('native:nation-inspection', 'get', row['host'])
@@ -816,6 +966,29 @@ class DiplomatOffice:
                     if (not isinstance(turns, list) or len(turns) > AUDIENCE_LIMIT * 2
                             or any(not isinstance(turn, dict) or not isinstance(turn.get('text'), str) for turn in turns)):
                         raise ValueError('Invalid diplomat audience history')
+                    if record['action'] == 'peer_meeting':
+                        peer = record.get('target')
+                        if (not isinstance(peer, str) or peer == ident or peer not in people
+                                or any(turn.get('speaker') not in (ident, peer) for turn in turns)):
+                            raise ValueError('Invalid diplomat peer dialogue')
+            if 'travel_rank' not in row:
+                arrivals = {ZHOU: 0}
+                for record in history:
+                    target = record.get('host')
+                    if record['action'] in ('travel', 'walk_arrival', 'refuge') and isinstance(target, str):
+                        arrivals[target] = max(arrivals.get(target, 0), record['period'])
+                row['travel_rank'] = {**initial_title(), 'arrivals': arrivals}
+            rank = row['travel_rank']
+            if not isinstance(rank, dict) or 'arrivals' not in rank:
+                raise ValueError('Invalid diplomat travel standing')
+            self._validate_title({key: value for key, value in rank.items() if key != 'arrivals'}, TRAVEL_TITLES, period)
+            arrivals = rank['arrivals']
+            if (not isinstance(arrivals, dict) or ZHOU not in arrivals
+                    or any(not isinstance(target, str) or type(when) is not int or not 0 <= when <= period
+                           for target, when in arrivals.items())):
+                raise ValueError('Invalid diplomat travel arrivals')
+            for target in arrivals:
+                self.call('native:nation-inspection', 'get', target)
             inbox = row['inbox']
             if not isinstance(inbox, list) or len(inbox) > HISTORY_LIMIT:
                 raise ValueError('Invalid diplomat inbox')
@@ -886,11 +1059,64 @@ class DiplomatOffice:
             self.call('native:nation-inspection', 'get', actor)
             if not isinstance(values, list) or values not in ([], ['monarch'], ['minister', 'monarch']):
                 raise ValueError('Invalid court delegation')
+        self.peer_meetings = self._validate_peer_meetings(data.get('peer_meetings', []), people, roles)
         self.people, self.roles = people, roles
         self.invited_at = invited_at
         self.pending_letters = pending_letters
         self.investigations, self.ranking = investigations, ranking
         self.library_enabled = data.get('library_enabled', False)
+
+    @staticmethod
+    def _validate_reading(reading):
+        if not isinstance(reading, dict):
+            raise ValueError('Invalid diplomat reading')
+        for book, progress in reading.items():
+            if (not isinstance(book, str) or not book.startswith('book:') or not isinstance(progress, dict)
+                    or set(progress) != {'size', 'edition', 'ranges'}
+                    or type(progress['edition']) is not int or progress['edition'] < 0
+                    or type(progress['size']) is not int or progress['size'] < 1
+                    or not isinstance(progress['ranges'], list) or not progress['ranges']):
+                raise ValueError('Invalid diplomat reading progress')
+            previous = -1
+            for pair in progress['ranges']:
+                if (not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int for value in pair)
+                        or not previous < pair[0] < pair[1] <= progress['size']):
+                    raise ValueError('Invalid diplomat reading ranges')
+                previous = pair[1]
+
+    def _validate_peer_meetings(self, meetings, people, roles):
+        if not isinstance(meetings, list):
+            raise ValueError('Invalid diplomat meetings')
+        booked = set()
+        for row in meetings:
+            if (not isinstance(row, dict)
+                    or set(row) != {'participants', 'host', 'period', 'text', 'departed', 'accepted'}
+                    or row['accepted'] is not True or type(row['period']) is not int
+                    or row['period'] != self._period() or row['period'] < 1
+                    or not isinstance(row['host'], str) or row['host'] not in roles):
+                raise ValueError('Invalid diplomat meeting')
+            participants, departed = row['participants'], row['departed']
+            if (not isinstance(participants, list) or len(participants) != 2
+                    or any(not isinstance(ident, str) or ident not in people or ident in booked for ident in participants)
+                    or participants[0] == participants[1] or not isinstance(departed, list)
+                    or any(ident not in participants for ident in departed) or len(set(departed)) != len(departed)
+                    or any(ident not in departed and people[ident]['host'] != row['host'] for ident in participants)):
+                raise ValueError('Invalid diplomat meeting participants')
+            text_field(row['text'])
+            booked.update(participants)
+        return meetings
+
+    @staticmethod
+    def _validate_title(standing, titles, period):
+        if not isinstance(standing, dict) or set(standing) != set(initial_title()):
+            raise ValueError('Invalid diplomat title standing')
+        level, decay, promoted = (standing[key] for key in ('level', 'next_decay', 'promoted_at'))
+        if (type(level) is not int or not 1 <= level <= len(titles)
+                or (level == 1 and decay is not None)
+                or (level > 1 and (type(decay) is not int or not period < decay <= period + TITLE_DECAY))
+                or (level > 1 and promoted is None)
+                or (promoted is not None and (type(promoted) is not int or not 0 <= promoted <= period))):
+            raise ValueError('Invalid diplomat title level or period')
 
     def _validate_reports(self, entries):
         if not isinstance(entries, list):
@@ -982,7 +1208,8 @@ class DiplomatMod(GameMod):
             'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
             'contacts 可用于远程联系，visitors 才是本国访客。court 可用纵横家姓名、短 ID 或完整 ID；'
             '信费可查 query(panel=quote,action=letter,target=纵横家)。朝廷给纵横家的信在本回合国事后送达，纵横家回信于次回合开场送达。指定纵横家为 intelligence 的 spy 目标，100 金调查本国访客，'
-            '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。开局首回合不能主动召见。此后每国每回合可主动召见一人，君主与首辅共用额度，'
+            '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。'
+            f'第 {COURT_OPENS} 回合起，每国每回合可主动召见一人，君主与首辅共用额度。'
             '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。首辅结束回合前先处理请见首辅的待办。',
             keywords=('纵横家','court','spy','接见'), system=True),)
 

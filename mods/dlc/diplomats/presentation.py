@@ -116,6 +116,19 @@ def personal_panel(ctx, facts, *, in_audience=False):
         lines.append(text('diplomat.panel.academic_title', title=title))
         if facts.get('study_soon'):
             lines.append(text('diplomat.panel.study_soon'))
+    if title := facts.get('travel_title'):
+        lines.append(text('diplomat.panel.travel_title', title=title))
+        if facts.get('travel_soon'):
+            lines.append(text('diplomat.panel.travel_soon'))
+    if restriction := facts.get('court_restriction'):
+        lines.append(restriction)
+    if not in_audience and (meetings := facts.get('peer_meetings')):
+        if meetings['nearby']:
+            nearby = '、'.join(f'{peer["name"]}（{peer["id"]}）' for peer in meetings['nearby'])
+            lines.append(text('diplomat.panel.nearby', peers=nearby))
+        if appointment := meetings['appointment']:
+            lines.append(text('diplomat.panel.peer_appointment', period=appointment['period'],
+                              location=names[appointment['host']], topic=appointment['text']))
     if current := strategy_panel(facts.get('strategy'), {}, None, ctx, in_audience=in_audience):
         lines.append(current)
     if gift := facts.get('last_observer_gift'):
@@ -182,11 +195,14 @@ def state_panel(data, args, actor, ctx):
     return None
 
 
-def dialogue_text(text, transcript, visitor, host):
+def dialogue_text(text, transcript, visitor, host, *, speakers=None):
     lines = [text('diplomat.dialogue.head')]
     for turn in transcript:
         role = turn['speaker']
-        speaker = visitor if role == 'diplomat' else host + ' ' + text(f'content.{role}')
+        if speakers is None:
+            speaker = visitor if role == 'diplomat' else host + ' ' + text(f'content.{role}')
+        else:
+            speaker = speakers[role]
         if turn['text']:
             lines.append(text('diplomat.dialogue.spoke', speaker=speaker, words=turn['text']))
         payment = turn.get('payment')
@@ -229,6 +245,7 @@ HISTORY_ACTIONS = {
     'request_audience':'请见','decline_invitation':'谢绝召见','auto_decline_invitation':'未答复，自动谢绝召见',
     'letter':'寄信','travel':'乘车出行','walk':'徒步出发','walk_arrival':'徒步抵达',
     'refuge':'避难抵达','donated':'向国库献金','buy_report':'购买报表','audience':'密谈',
+    'peer_meeting':'同行密谈','peer_meeting_reply':'密谈邀约答复','peer_meeting_cancelled':'同行密谈取消',
 }
 
 
@@ -244,7 +261,7 @@ def _personal_history(data, args, actor, ctx):
         parts = [f'第{row["period"]}回合 {HISTORY_ACTIONS[action]}']
         if row.get('source'):
             parts.append(f'自{_named(row["source"],ctx)}')
-        if target := row.get('host') or row.get('target'):
+        if target := row.get('target') or row.get('host'):
             parts.append(_named(target,ctx))
         if row.get('role'):
             parts.append(ctx.label('content',row['role']))
@@ -256,14 +273,16 @@ def _personal_history(data, args, actor, ctx):
             parts.append(f'费用{ctx.money(row["fee"])}')
         if 'arrival' in row:
             parts.append(f'预计第{row["arrival"]}回合抵达')
-        if action == 'audience':
+        if action in ('audience', 'peer_meeting'):
             parts.append('中断' if row['interrupted'] else '完成')
         line = '，'.join(parts)+'。'
         if row.get('text'):
             line += '\n' + row['text']
         if row.get('turns'):
             host = ctx.name(row['host'],ctx._names)
-            line += '\n' + dialogue_text(ctx.text,row['turns'],ctx.name(actor,ctx._names),host)
+            speakers = ({turn['speaker']: ctx.name(turn['speaker'], ctx._names) for turn in row['turns']}
+                        if action == 'peer_meeting' else None)
+            line += '\n' + dialogue_text(ctx.text, row['turns'], ctx.name(actor, ctx._names), host, speakers=speakers)
         lines.append(line)
     return '\n\n'.join(lines) or '暂无个人活动记录。'
 
@@ -279,12 +298,12 @@ def _diplomat_status(data, args, actor, ctx):
     if not isinstance(data, dict) or 'visitors' not in data:
         return None
     roles = '、'.join(ctx.label('content',role) for role in data['roles']) or '无'
-    lines = [f'本国本期还可主动召见{data["invitations_remaining"]}人。可接见者：{roles}。',
-             '本国访客：']
+    lines = [f'第 {data["court_opens"]} 回合起可接见纵横家。',
+             f'本国本期还可主动召见{data["invitations_remaining"]}人。可接见者：{roles}。', '本国访客：']
     if not data['visitors']:
         lines.append('暂无访客。')
     for row in data['visitors']:
-        line = f'{row["name"]}（{row["id"]}）〔{row["academic_title"]}〕'
+        line = f'{row["name"]}（{row["id"]}）〔{row["academic_title"]} · {row["travel_title"]}〕'
         if audience := row.get('audience'):
             role = ctx.label('content',audience['role'])
             if audience['kind'] == 'request':
@@ -336,6 +355,7 @@ def _book(data, args, actor, ctx):
 
 
 RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt, 'write_letter': _write_letter,
+            'request_meeting': lambda args, receipt, actor, ctx: receipt['message'] if receipt['ok'] else None,
             'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
 PANELS = {'state': state_panel, 'strategy': strategy_panel, 'diplomat_status': _diplomat_status,
           'inbox': _inbox, 'history': _personal_history, 'contacts': _contacts,

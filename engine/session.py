@@ -414,6 +414,10 @@ class Session:
         with self.lock:self._model_observer(actor,event,wire(fields))
         return True
 
+    def before_actions(self):
+        """Resolve work due before the national action phase."""
+        pass
+
     def before_actor(self, player):
         """Distribution action-start work; truthy requests a presentation flush."""
         return False
@@ -431,6 +435,7 @@ class Session:
         self.scheduled();receipts=[];self._boundary=False
         self._callbacks=on_result;self._emit=emit;self._model_observer=on_model
         try:
+            self.before_actions()
             if self._human_parallel(on_human,on_batch):
                 receipts.extend(self._cycle_human_parallel(emit,head,on_call,on_stream,on_batch,on_human))
             elif self._parallel_action(on_batch,on_human):
