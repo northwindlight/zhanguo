@@ -78,10 +78,12 @@ def feature_equivalences():
     implementation edit produces an unknown digest and is rejected as usual.
     """
     path=Path(__file__).with_name('feature_equivalences.json')
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
 
 def contracts_from_files(files):
+    # Windows 的 Path.relative_to 会给反斜杠；契约摘要必须与 POSIX 训练机逐位一致。
+    files={Path(p).as_posix():b for p,b in files.items()}
     world={p:canonical(b,Path(p).suffix)for p,b in files.items() if p=='host.py' or any(p.startswith(f+'/')for f in WORLD_FOLDERS)}
     feature=dict(version=1,world=world,economy={p:canonical(files[p],Path(p).suffix)for p in ECONOMY_FILES},
         adapter=canonical(files['rl/economy/adapter.py'],'.py'),
@@ -113,7 +115,7 @@ def contract_files(root=ROOT):
     result={}
     for folder in (*WORLD_FOLDERS,'ruleai'):
         for p in (root/folder).rglob('*'):
-            if p.suffix in ('.py','.toml','.c'):result[str(p.relative_to(root))]=p.read_bytes()
+            if p.suffix in ('.py','.toml','.c'):result[p.relative_to(root).as_posix()]=p.read_bytes()
     for name in ('host.py','rl/economy/adapter.py','rl/economy/projects.py','rl/economy/online.py','rl/economy/scenarios.py'):
         result[name]=(root/name).read_bytes()
     cache=root/'rl/economy/query_cache.py'
@@ -146,7 +148,7 @@ def provenance():
 @lru_cache(maxsize=1)
 def legacy_registry():
     path=Path(__file__).with_name('legacy_contracts.json')
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
 
 def resolved_contracts(metadata):
