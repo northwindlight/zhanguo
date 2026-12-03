@@ -177,7 +177,11 @@ class DiplomatClient(LLMClient):
             if not isinstance(action, str) or action not in allowed or not isinstance(arguments, dict):
                 raise TurnInputError('动作未向本次个人活动开放，或参数格式不正确')
             if len(receipts) >= limit and action != 'end_turn':
-                raise TurnInputError('本期动作额度已用完，请调用 end_turn')
+                review_due = player.strategy_review_due()
+                if action != 'revise_strategy' or not review_due:
+                    message = ('本期动作额度已用完，请先用 revise_strategy 补修到期战略书，再调用 end_turn'
+                               if review_due else '本期动作额度已用完，请调用 end_turn')
+                    raise TurnInputError(message)
             receipt = self._submit(player, action, arguments)
             receipts.append(receipt)
             if on_result:
@@ -194,7 +198,7 @@ class DiplomatClient(LLMClient):
             context['guide'] = guide
         instruction = (self._system(player) + self.cfg.get('private_persona','') +
                        f'你负责完整的个人回合。用战国 MCP 的 actions 查动作，submit 提交并立即读回执。'
-                       f'本回合动作额度 {limit}，结束时调用 end_turn；出行会直接结束活动。')
+                       f'本回合动作额度 {limit}，额度用完后仍可补修到期战略书并用 end_turn 结束；出行会直接结束活动。')
         _, stats = self.agent_request(player.period, instruction, context, actions, submit)
         self.guide_revision = GUIDE_REVISION
         player.report_model('usage', **self.request_usage(stats, period=player.period, phase='external_activity', step=1))
@@ -334,7 +338,7 @@ class DiplomatTurn:
             for key in ('history', 'inbox', 'notices'):
                 result[key] = [row for row in result[key] if row['period'] >= since]
             result['evidence']['income'] = [row for row in result['evidence']['income'] if row['period'] >= since]
-        elif method == 'strategy_status' and result is not None:
+        elif method == 'strategy_status' and result is not None and since <= self.period:
             if (book := result['book']) is not None and book['period'] < since:
                 return {'book': None, 'review_due': True, 'next_review': self.period}
         return result
@@ -458,6 +462,9 @@ class DiplomatTurn:
             return self.session.diplomat_host_panel(self.actor)
         raise ValueError('未知查询项，请查 panels。可查看驻在国首辅面板或个人记录。')
 
+    def strategy_review_due(self):
+        return self.strategy_enabled and self._office('strategy_status')['review_due']
+
     def submit(self, action, arguments):
         base = {'api': API_VERSION, 'actor': self.actor, 'period': self.period, 'action': action}
         try:
@@ -468,9 +475,8 @@ class DiplomatTurn:
                     if self.host is None and action in TOOLS:
                         raise ValueError('徒步途中可收发信、查阅资料和读写书，抵达后再办理此项。')
                     raise ValueError('此动作不属于纵横家')
-                if self.strategy_enabled and action in ('end_turn', 'travel'):
-                    if self._office('strategy_status')['review_due']:
-                        raise ValueError('纵横战略书待修订。请用 revise_strategy 答完七问，再出行或结束回合。')
+                if action in ('end_turn', 'travel') and self.strategy_review_due():
+                    raise ValueError('纵横战略书待修订。请用 revise_strategy 答完七问，再出行或结束回合。')
                 data = self.tools[action].call(self, self.actor, arguments)
             if action == 'request_meeting':
                 data = self.session.peer_meeting_consent(self, data)

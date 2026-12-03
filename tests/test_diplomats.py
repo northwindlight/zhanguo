@@ -107,6 +107,52 @@ class TestDiplomats(TestCase):
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
 
+    def test_future_persona_cutoff_keeps_current_turn_strategy_visible(self):
+        from mods.dlc.diplomats.strategy import QUESTIONS
+
+        cfg = config()
+        cfg['diplomat_strategy_book'] = True
+        cfg['diplomats'][1]['persona_since'] = 17
+        host = self.start(cfg, {model: lambda *_: reply() for model in ('zhou','su','zhang')})
+        turn = DiplomatTurn(host.session, host.diplomat_clients[ZHANG], ZHANG, ZHOU)
+        answers = {key:'本期核对国情' for key, *_ in QUESTIONS}
+        written = turn.submit('revise_strategy', {**answers, 'mode':'study'})
+        self.assertTrue(written['ok'])
+        self.assertEqual(written['data']['book']['period'], 0)
+        self.assertEqual(turn.query('strategy'), written['data'])
+        self.assertTrue(turn.submit('end_turn', {})['ok'])
+
+    def test_external_diplomat_can_finish_mandatory_revision_after_action_limit(self):
+        import sys
+        from uuid import uuid4
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+        from mods.dlc.diplomats.strategy import QUESTIONS
+
+        cfg = config()
+        cfg['diplomat_strategy_book'] = True
+        cfg['diplomats'][1].update(client='external_agent',agent='agy',agent_executable=sys.executable)
+        host = self.start(cfg, {model: lambda *_: reply() for model in ('zhou','su','zhang')})
+        player = host.diplomat_clients[ZHANG]
+        turn = DiplomatTurn(host.session, player, ZHANG, ZHOU)
+        answers = {key:'本期核对国情' for key, *_ in QUESTIONS}
+
+        def run(agent, executable, directory, address, server, prompt):
+            def submit(action, arguments):
+                return server.dispatch('tools/call', {'name':'submit','arguments':{'action':action,'arguments':arguments}})
+
+            self.assertFalse(submit('query', {'panel':'state'}).get('isError'))
+            self.assertTrue(submit('query', {'panel':'state'}).get('isError'))
+            required = submit('revise_strategy', {**answers, 'mode':'study'})
+            self.assertFalse(required.get('isError'), required)
+            self.assertTrue(submit('revise_strategy', {**answers, 'mode':'study'}).get('isError'))
+            self.assertFalse(submit('end_turn', {}).get('isError'))
+            return {'conversation_id':str(uuid4()),'response':''}
+
+        with patch.object(ExternalDiplomatAgent, '_run', autospec=True, side_effect=run):
+            receipts = player.play(turn,max_steps=1)
+        self.assertEqual([row['action'] for row in receipts], ['query','revise_strategy','end_turn'])
+        self.assertTrue(turn.ended)
+
     def test_external_diplomats_use_national_mcp_session_without_sending_old_history(self):
         import sys
         from uuid import uuid4
