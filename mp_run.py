@@ -105,7 +105,9 @@ class Observer:
         clients=[]
         for actor,client in self.host.clients.items():
             if actor not in self.host.roster:continue
-            model=getattr(client,'cfg',{}).get('model') or '规则 AI'
+            seat_cfg=getattr(client,'cfg',{})
+            default=seat_cfg.get('agent') or '规则 AI'
+            model=seat_cfg.get('model') or default
             monarch=getattr(client,'monarch',None)
             if monarch is not None:
                 model=f'首辅 {model} / 君主 {monarch.cfg["model"]}'

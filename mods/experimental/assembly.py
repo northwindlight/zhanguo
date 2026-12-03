@@ -24,13 +24,20 @@ def selection(cfg, features=FEATURES):
 def assemble_native(distribution,cfg):
     distribution['Features']=selection(cfg,QUEUE_FEATURES)
     nations=cfg.get('nations')
-    if isinstance(nations,list) and any(isinstance(item,dict) and item.get('client')=='agy'
-                                        for item in nations):
-        # Keep the dependency manifest of games without an Antigravity seat.
-        distribution['ClientFactories']['agy']={
-            'Entry':'clients.agy_seat:AgyClient',
-            'Configuration':'clients.agy_seat:normalize',
-        }
+    if isinstance(nations,list):
+        kinds={item.get('client') for item in nations if isinstance(item,dict)
+               and isinstance(item.get('client'),str)}
+        # Adding a factory only when selected preserves older game manifests.
+        if 'agy' in kinds:
+            distribution['ClientFactories']['agy']={
+                'Entry':'clients.agy_seat:AgyClient',
+                'Configuration':'clients.agy_seat:normalize',
+            }
+        if 'external_agent' in kinds:
+            distribution['ClientFactories']['external_agent']={
+                'Entry':'clients.external_agent:ExternalAgentClient',
+                'Configuration':'clients.external_agent:normalize',
+            }
     install(distribution,cfg)
     return distribution
 
