@@ -101,10 +101,14 @@ def _audience_review_exchange(msg, panels, period):
     except (TypeError, ValueError) as exc:
         data = {'error': str(exc)}
     data['message'] = '本次发言的查询机会已用完。请直接发言。'
+    return _tool_exchange(msg, call['id'], data)
+
+
+def _tool_exchange(msg, call_id, data):
     assistant = {key: deepcopy(msg[key]) for key in ('content', 'reasoning_content', 'tool_calls', REPLAY_KEY)
                  if key in msg}
     return [{'role': 'assistant', **assistant},
-            {'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(data, ensure_ascii=False)}]
+            {'role': 'tool', 'tool_call_id': call_id, 'content': json.dumps(data, ensure_ascii=False)}]
 
 
 def _review_board(panels, arguments, period):
@@ -157,7 +161,8 @@ def _agent_audience(client, system, context, status, transcript, panels, review_
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
-          on_thought=None, closing=False, replay=None, on_usage=None, second=False, review_panels=None):
+          on_thought=None, closing=False, replay=None, on_usage=None, second=False, review_panels=None,
+          on_award=None):
     allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court or second else 1)
@@ -193,6 +198,8 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         tools.append(AUDIENCE_REVIEW.schema())
     concise = False
     review_exchange = []
+    award_prefix = None
+    applying_award = False
     requests = 0
     interlocutor = context.get('other', context.get('diplomat' if court else 'host', ''))
     phase = f'密谈 · {interlocutor} · 第 {round_number} 轮'
@@ -240,21 +247,40 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                     on_usage(usage, requests)
                 return answer, usage
 
-            messages = [*history, {'role': 'user', 'content': packed(request)}, *review_exchange]
-            msg, stats = send(messages)
-            if review_panels is not None and not review_exchange:
-                review_exchange = _audience_review_exchange(msg, review_panels, context.get('period'))
-                if review_exchange:
-                    messages = [*messages, *review_exchange]
-                    msg = None
-                    msg, stats = send(messages)
-            body = msg.get('content')
-            if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
-                concise = True
-                if stats.get('stop_reason') in ('length', 'max_tokens'):
-                    raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
+            if award_prefix is None:
+                messages = [*history, {'role': 'user', 'content': packed(request)}, *review_exchange]
+            else:
+                messages = [*award_prefix, {'role': 'user', 'content': request['retry']}]
             speaker = context.get('role') if court else context.get('speaker', 'diplomat')
-            result = _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
+            while True:
+                msg = None
+                msg, stats = send(messages)
+                if review_panels is not None and not review_exchange and award_prefix is None:
+                    review_exchange = _audience_review_exchange(msg, review_panels, context.get('period'))
+                    if review_exchange:
+                        messages = [*messages, *review_exchange]
+                        continue
+                body = msg.get('content')
+                if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
+                    concise = True
+                    if stats.get('stop_reason') in ('length', 'max_tokens'):
+                        raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
+                result = _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
+                if not on_award or not result['award'] or result['text'] or result['done']:
+                    break
+
+                call_id = msg['tool_calls'][0].get('id')
+                if not isinstance(call_id, str) or not call_id:
+                    raise InvalidAudienceReply('打赏工具缺少调用编号')
+                # Pay once and keep the receipt in the prompt across retries of this speech.
+                applying_award = True
+                payment = on_award(result['award'])
+                prompt = '打赏操作已处理。请根据回执在同一轮继续发言，或用 end_audience 结束会谈。'
+                award_prefix = [*messages, *_tool_exchange(msg, call_id, {**payment, 'next': prompt})]
+                applying_award = False
+                allowed = (END_AUDIENCE,)
+                tools = [END_AUDIENCE.schema()]
+                messages = award_prefix
             if replay is not None:
                 replay.messages = messages
                 replay.transcript_cursor = len(transcript)
@@ -273,7 +299,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                     f"推理字符数={len(reasoning) if isinstance(reasoning, str) else 0}，"
                     f"工具调用数={len(calls) if isinstance(calls, list) else 0}"
                 )
-            if attempt == AUDIENCE_RETRIES:
+            if applying_award or attempt == AUDIENCE_RETRIES:
                 raise
             report_retry(exc, attempt + 1)
             if isinstance(exc, InvalidAudienceReply):
@@ -1124,7 +1150,7 @@ class DiplomatSession(NativeSession):
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
                         f'现在接见纵横家{visitor}，学术头衔为「{academic}」。核对本国国策与证据。'
                         + court.ui.text('diplomat.dialogue.speech_only') +
-                        '你可询问、拒绝，或用 award 以国库支付有价值的建议。'
+                        '你可询问、拒绝，或用 award 以国库支付有价值的建议。单独打赏后请根据回执在同一轮继续发言。'
                         '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         visitor_replay = AudienceReplay()
@@ -1148,6 +1174,27 @@ class DiplomatSession(NativeSession):
                 report('thought', speaking=speaking, round=round_number, phase='密谈',
                        text=text, interrupted=interrupted)
             return log_thought
+
+        def record_court_reply(text, amount):
+            statement = {'speaker': role, 'text': text}
+            payment_notice = None
+            if amount:
+                try:
+                    payment = self.diplomat_call('pay', turn.host, turn.actor, amount,
+                                                 text='接见酬金', audience=True)
+                except ValueError as exc:
+                    statement['payment'] = {'ok': False, 'message': str(exc)}
+                    payment_notice = {'reason': str(exc)}
+                else:
+                    statement['payment'] = {'ok': True, 'amount': payment['amount']}
+                    payment_notice = {'event': wire(payment['event'])}
+            if text or amount:
+                transcript.append(statement)
+            if text:
+                report('spoken', speaking=role, round=round_number, text=text)
+            if payment_notice is not None:
+                report('payment', speaking=role, round=round_number, **payment_notice)
+            return statement.get('payment')
 
         try:
             for round_number in range(1, AUDIENCE_LIMIT + 1):
@@ -1176,28 +1223,11 @@ class DiplomatSession(NativeSession):
                                review_panels=court_sections,
                                round_number=round_number, court=True, closing=visiting['done'],
                                report_retry=report_retry, on_thought=report_thought(role),
-                               replay=court_replay,
+                               replay=court_replay, on_award=lambda amount: record_court_reply('', amount),
                                on_usage=lambda stats,attempt:report('usage',speaking=role,
                                    **court.request_usage(stats,period=turn.period,phase='audience',
                                                         step=round_number,attempt=attempt)))
-                statement = {'speaker': role, 'text': answer['text']}
-                payment_notice = None
-                if answer['award']:
-                    try:
-                        payment = self.diplomat_call('pay', turn.host, turn.actor, answer['award'],
-                                                     text='接见酬金', audience=True)
-                    except ValueError as exc:
-                        statement['payment'] = {'ok': False, 'message': str(exc)}
-                        payment_notice = {'reason': str(exc)}
-                    else:
-                        statement['payment'] = {'ok': True, 'amount': payment['amount']}
-                        payment_notice = {'event': wire(payment['event'])}
-                if answer['text'] or 'payment' in statement:
-                    transcript.append(statement)
-                if answer['text']:
-                    report('spoken', speaking=role, round=round_number, text=answer['text'])
-                if payment_notice is not None:
-                    report('payment', speaking=role, round=round_number, **payment_notice)
+                record_court_reply(answer['text'], answer['award'])
                 if answer['done'] and not visiting['done']:
                     dismissed_round = round_number
                 if visiting['done'] or answer['done']:

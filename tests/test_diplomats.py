@@ -1496,6 +1496,70 @@ class TestDiplomats(TestCase):
         person = host.diplomat_call('read', SU)
         self.assertEqual(len(person['history'][-1]['turns']), 2)
 
+    def test_audience_award_does_not_use_up_the_courts_speech(self):
+        for amount, payment in ((7, {'ok': True, 'amount': 7}),
+                                (999999, {'ok': False, 'message': '本国国库金币不足'})):
+            with self.subTest(amount=amount):
+                trace = []
+                receipts = []
+                payments = []
+
+                def visitor(messages, tools):
+                    if 'end_audience' not in tools:
+                        return reply(call('end', 'end_turn'))
+                    trace.append('visitor')
+                    if trace.count('visitor') == 1:
+                        return speech(text='请首辅考虑我的建议。')
+                    self.assertEqual(transcript_entries(messages), [
+                        {'speaker': 'diplomat', 'text': '请首辅考虑我的建议。'},
+                        {'speaker': 'minister', 'text': '', 'payment': payment},
+                        {'speaker': 'minister', 'text': '请详述怎么落实。'},
+                    ])
+                    return speech(done=True)
+
+                def minister(messages, tools):
+                    if 'end_audience' not in tools:
+                        if not host.clients[ZHOU].requests:
+                            return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
+                        if not trace:
+                            return reply(call('accept', 'court', action='accept', diplomat=SU))
+                        return reply(call('end', 'end_turn', summary='本期国事已结束。'))
+                    trace.append('minister')
+                    if trace.count('minister') == 1:
+                        return speech(award=amount)
+                    self.assertNotIn('award', tools)
+                    self.assertEqual(payments, [1])
+                    self.assertEqual(host.diplomat_call('read', SU)['gold'], 200 + payment.get('amount', 0))
+                    receipt = next(row for row in messages if row.get('tool_call_id') == 'award')
+                    receipts.append(json.loads(receipt['content']))
+                    if trace.count('minister') == 2:
+                        return {'content': None}
+                    self.assertIn('同一轮', messages[-1]['content'])
+                    return speech(text='请详述怎么落实。')
+
+                host = self.start(config(ministers=True), {
+                    'zhou': minister, 'su': visitor,
+                    'zhang': lambda *_: reply(call('end', 'end_turn')),
+                    'king': lambda *_: reply(call('plan', 'plan', **POLICY)),
+                })
+                turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+                self.assertTrue(turn.submit('request_audience', {'role': 'minister', 'text': '献策'})['ok'])
+                def observe(_actor, event, fields):
+                    if event == 'audience' and fields['stage'] == 'payment':
+                        payments.append(fields['round'])
+
+                host.cycle(on_model=observe)
+                self.assertEqual(trace, ['visitor', 'minister', 'minister', 'minister', 'visitor'],
+                                 [row['message'] for row in host.faults])
+                self.assertEqual([{key: result[key] for key in payment} for result in receipts], [payment, payment])
+                person = host.diplomat_call('read', SU)
+                self.assertEqual(person['gold'], 200 + payment.get('amount', 0))
+                self.assertEqual(sum(row['action'] == 'paid' for row in person['history']), int(payment['ok']))
+                meeting = next(row for row in person['history'] if row['action'] == 'audience')
+                self.assertFalse(meeting['interrupted'])
+                self.assertEqual([row['text'] for row in meeting['turns']],
+                                 ['请首辅考虑我的建议。', '', '请详述怎么落实。'])
+
     def test_audience_retries_reasoning_only_or_truncated_output_with_a_shorter_request(self):
         from mods.dlc.diplomats.session import reply as audience_reply
         model=Mock(cfg={'thinking':'enabled','reasoning_effort':'high'})
