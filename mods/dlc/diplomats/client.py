@@ -134,7 +134,16 @@ class DiplomatClient(LLMClient):
                     raise SaveFormatError('Invalid diplomat guide revision')
                 self.guide_revision = revision
             state = {**state, 'version': self.version, 'state': saved}
-        super().__init__(cfg, record=state, ui=ui, role='diplomat')
+        backend = None
+        if cfg.get('client') == 'external_agent':
+            from .external import ExternalDiplomatBackend
+            backend = ExternalDiplomatBackend(cfg)
+            cfg = {**cfg, 'provider': cfg['agent']+'-cli'}
+        super().__init__(cfg, record=state, ui=ui, role='diplomat', backend=backend)
+
+    def _compact(self, player, messages, plan, tools, emit):
+        if self.cfg.get('client') != 'external_agent':
+            super()._compact(player, messages, plan, tools, emit)
 
     def to_save(self):
         saved = super().to_save()

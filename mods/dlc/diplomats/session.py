@@ -156,7 +156,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     for attempt in range(AUDIENCE_RETRIES + 1):
         msg = None
         overrides = {'api_retries': 1, 'anthropic_tail_max': 0}
-        if concise and client.cfg.get('thinking') != 'disabled':
+        if concise and client.cfg.get('thinking') != 'disabled' and not client.cfg.get('lock_reasoning_effort'):
             overrides['reasoning_effort'] = 'low'
         try:
             shows = panels()

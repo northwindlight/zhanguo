@@ -10,6 +10,7 @@ TRANSPORT_FIELDS.update({
     'gemini_thinking_budget':Field((int,),minimum=-1),
     'gemini_legacy_tool_batches':Field((int,),minimum=0),
     'thinking':Field((str,),choices=('enabled','disabled','adaptive')),
+    'lock_reasoning_effort':Field((bool,)),
     'temperature':Field((int,float),minimum=0,maximum=2,nullable=True),
     'max_tokens':Field((int,),minimum=1), 'api_retries':Field((int,),minimum=0),
     'api_retry_wait':Field((int,float),minimum=0),

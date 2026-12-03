@@ -2,6 +2,7 @@
 import hashlib
 
 from clients.config import normalize as normalize_llm, model_issues
+from clients.external_agent_cli import executable_path
 from engine.config import ConfigError, Field, Schema
 from engine.identifiers import content_id
 
@@ -9,8 +10,33 @@ ZHOU = 'scenario:zhou'
 START_GOLD = 200
 SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
                  'start_gold': Field((int,), minimum=0, maximum=2**53 - 1),
-                 'max_steps': Field((int,), minimum=1), 'client': Field((str,), choices=('llm',)),
+                 'max_steps': Field((int,), minimum=1), 'client': Field((str,), choices=('llm','external_agent')),
                  'private_persona': Field((str,)), 'persona_since': Field((int,), minimum=0)})
+
+
+EXTERNAL_SCHEMA = Schema({
+    'agent': Field((str,), choices=('codex','agy')),
+    'agent_executable': Field((str,)),
+    'agent_timeout': Field((int,), minimum=1),
+    'reasoning_effort': Field((str,), choices=('low','medium','high','xhigh','max')),
+})
+
+
+def _external_profile(row, defaults, path):
+    inherited = {key: value for key, value in defaults.items()
+                 if key not in ('provider','base_url','api_key','model','opencode_session')}
+    profile = normalize_llm(row, defaults=inherited, path=path)
+    profile.setdefault('agent', 'agy')
+    profile.setdefault('agent_timeout', 300)
+    profile.setdefault('reasoning_effort', 'high')
+    profile.setdefault('model', 'gemini-4-neon-high' if profile['agent']=='agy' else '')
+    profile = EXTERNAL_SCHEMA.normalize(profile, path=path)
+    if not profile['model'].strip():
+        raise ConfigError(f'{path}.model: 须指定外部 Agent 的 CLI 模型名')
+    for key in ('provider','base_url','api_key','opencode_session'):
+        profile.pop(key, None)
+    profile.update(ctx_compact='off',ctx_old_reasoning='full',ctx_trim_tool_chars=0)
+    return profile
 
 
 def normalize(cfg):
@@ -51,6 +77,9 @@ def normalize(cfg):
         row.update(id=ident, name=name)
         row.setdefault('start_gold', START_GOLD)
         row.setdefault('max_steps', 12)
+        if row.get('client') == 'external_agent':
+            result.append(_external_profile(row, cfg, path))
+            continue
         profile = normalize_llm(row, defaults=cfg, path=path)
         profile.pop('opencode_session', None)
         if session := row.get('opencode_session'):
@@ -65,6 +94,12 @@ def normalize(cfg):
 
 def require_ready(cfg):
     for index, row in enumerate(cfg.get('diplomats', [])):
+        if row.get('client') == 'external_agent':
+            try:
+                executable_path(row)
+            except FileNotFoundError as exc:
+                raise ConfigError(f'config.diplomats[{index}]（{row["name"]}）：{exc}') from exc
+            continue
         issues = model_issues({'nations': [{**row, 'client': 'llm'}]})
         if issues:
             missing = '、'.join(issues[0][2])

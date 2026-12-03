@@ -2,7 +2,6 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import shutil
 import socket
@@ -14,7 +13,7 @@ from time import monotonic
 from uuid import UUID, uuid4
 from weakref import finalize
 
-from clients.external_agent_cli import AGENTS, SERVER, prepare, read_result
+from clients.external_agent_cli import AGENTS, SERVER, executable_path, prepare, read_result
 from clients.external_agent_context import context_file, fingerprint, trim_tail
 from engine.config import ConfigError, Field, Schema
 from engine.session import SaveFormatError
@@ -196,19 +195,7 @@ class ExternalAgentClient:
         label = AGENTS[agent]
         if not hasattr(socket, 'AF_UNIX'):
             raise RuntimeError('外部 Agent 席位需要支持本地 Unix 套接字的系统')
-        configured = os.path.expanduser(self.cfg['agent_executable'])
-        executable = None
-        if agent == 'codex' and configured == 'codex':
-            # The local Codex wrapper may supply the account's network route.
-            executable = shutil.which(str(Path.home() / 'bin/codex'))
-        executable = executable or shutil.which(configured)
-        if executable is None and configured == agent:
-            for folder in ('bin', '.local/bin', '.npm-global/bin'):
-                executable = shutil.which(str(Path.home() / folder / agent))
-                if executable:
-                    break
-        if executable is None:
-            raise FileNotFoundError(f'找不到 {label} CLI：{configured}')
+        executable = executable_path(self.cfg)
 
         obs = player.observe()
         events = player.events(self.cursor)

@@ -1,11 +1,31 @@
 """Command line conventions for the external agents supported by game seats."""
 import json
 import os
+from pathlib import Path
+from shutil import which
 import sys
 
 SERVER = 'zhanguo_turn'
 AGENTS = {'agy': 'Antigravity', 'codex': 'Codex', 'claude': 'Claude Code'}
 NAMES = ('actions', 'submit')
+
+
+def executable_path(cfg):
+    agent = cfg['agent']
+    configured = os.path.expanduser(cfg.get('agent_executable') or agent)
+    if agent == configured == 'codex':
+        executable = which(str(Path.home() / 'bin/codex'))
+        if executable:
+            return executable
+    executable = which(configured)
+    if executable:
+        return executable
+    if agent == configured:
+        for folder in ('bin', '.local/bin', '.npm-global/bin'):
+            executable = which(str(Path.home() / folder / agent))
+            if executable:
+                return executable
+    raise FileNotFoundError(f'找不到 {AGENTS[agent]} CLI：{configured}')
 
 
 def prepare(agent, executable, directory, bridge, address, model, timeout, conversation, prompt):

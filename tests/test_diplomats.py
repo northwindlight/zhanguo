@@ -107,6 +107,49 @@ class TestDiplomats(TestCase):
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
 
+    def test_external_diplomats_use_native_cli_without_model_credentials_or_compaction(self):
+        import sys
+        from mods.dlc.diplomats.external import ExternalDiplomatBackend
+
+        cfg = config()
+        for row, agent, model in zip(cfg['diplomats'], ('codex', 'agy'), ('gpt-6.1-sol', 'gemini-4-neon-high')):
+            for key in ('api_key', 'base_url', 'provider'):
+                row.pop(key)
+            row.update(client='external_agent', agent=agent, model=model, agent_executable=sys.executable,
+                       reasoning_effort='high', ctx_compact='llm')
+
+        def court(*_):
+            return reply(call('plan', 'plan', text='保障正常收支'), call('end', 'end_turn', summary='本回合国事完成'))
+
+        host = self.start(cfg, {'zhou': court})
+        require_ready(GameHost.prepare(cfg))
+        observed = []
+
+        def native_response(backend, prompt, timeout):
+            self.assertIn('end_turn', prompt)
+            self.assertEqual(backend.effort, 'high')
+            self.assertEqual(timeout, 300)
+            observed.append((backend.agent, backend.model))
+            return {'content':'','calls':[{'name':'end_turn','arguments_json':'{}'}]}, {}
+
+        with patch.object(ExternalDiplomatBackend, '_request', autospec=True, side_effect=native_response):
+            host.cycle()
+        self.assertCountEqual(observed, [('codex','gpt-6.1-sol'), ('agy','gemini-4-neon-high')])
+        for client in host.diplomat_clients.values():
+            self.assertIsInstance(client._provider(), ExternalDiplomatBackend)
+            self.assertNotIn('api_key', client.cfg)
+            self.assertNotIn('base_url', client.cfg)
+            self.assertEqual(client.cfg['ctx_compact'], 'off')
+            self.assertTrue(client.state.replay)
+            with patch('clients.llm.ctx.slide', side_effect=AssertionError('external history must be kept')):
+                client._compact(None, None, None, None, None)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'external.json'
+            host.save(path)
+            loaded = GameHost.load(path, cfg)
+        self.assertEqual(loaded.diplomat_clients[SU]._provider().model, 'gpt-6.1-sol')
+        self.assertEqual(loaded.diplomat_clients[ZHANG]._provider().model, 'gemini-4-neon-high')
+
     def test_local_gifts_reduce_pending_funding_and_outside_gifts_stay_separate(self):
         cfg = config()
         def court(*_):
