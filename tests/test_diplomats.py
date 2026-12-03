@@ -159,6 +159,7 @@ class TestDiplomats(TestCase):
                         gift = next((row['content'] for row in reversed(messages) if row.get('tool_call_id')=='gift'), None)
                         if gift is None:
                             return reply(call('gift', 'court', action='gift', diplomat=SU, amount=20))
+                        self.assertIn('已将20金赠给苏秦，钱已到账', observer.path.read_text())
                         court_gifts.append(gift)
                         if endpoint_fault:
                             raise EndpointError('模拟议事请求失败', status_code=403)
@@ -174,7 +175,10 @@ class TestDiplomats(TestCase):
                                   'zhang': lambda *_: reply(call('end', 'end_turn'))})
                 host.cycle()
                 self.assertEqual(host.diplomat_call('read', SU)['funds']['amount'], 20)
-                host.cycle()
+                directory = self.enterContext(TemporaryDirectory())
+                observer = Observer(host, Path(directory) / 'journal.md')
+                with patch('mp_run.CONSOLE', Mock(panel_on=True, queue=Queue())):
+                    host.cycle(on_result=observer.result, on_model=observer.model_event)
                 self.assertEqual(len(handoffs), 1)
                 self.assertEqual(len(court_gifts), 1)
                 for text in (handoffs[0], court_gifts[0]):
@@ -404,7 +408,7 @@ class TestDiplomats(TestCase):
             check_counts(messages, su_calls, 9 - su_calls)
             check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
-            self.assertEqual(tools, ['end_audience'])
+            self.assertEqual(tools, ['end_audience', 'review_audience'])
             check_prefix('visitor', messages)
             self.assertIn('能不能打、都城要不要留兵、是否举债', messages[0]['content'])
             self.assertIn('诸邻合纵之前', messages[0]['content'])
@@ -429,6 +433,7 @@ class TestDiplomats(TestCase):
             self.assertIn(f'你个人的钱袋现在有{203 if su_calls > 1 else 200}金', personal)
             if su_calls > 1:
                 self.assertIn('收到周支付的3金', personal)
+                self.assertIn('苏秦 获得本国国库支付的 3 金', observer.path.read_text())
             return speech(text='把预算收拢到一项可查验的改革。')
 
         def zhang(messages, tools):
@@ -456,7 +461,10 @@ class TestDiplomats(TestCase):
                         if entry.args[0].startswith('🗣 【密谈 ')]
             self.assertEqual(len(speeches), 16)
             self.assertIn('🗣 【密谈 8/8】周君主', speeches[-1])
-            self.assertNotIn('把预算收拢', observer.path.read_text())
+            observer.events(period=0)
+            journal = observer.path.read_text()
+            self.assertEqual(journal.count('苏秦 获得本国国库支付的 3 金'), 1)
+            self.assertNotIn('把预算收拢', journal)
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
         self.assertEqual((su_calls, king_audiences, zhang_calls), (8, 8, 1))
         self.assertEqual(trace[:4], ['minister', 'king-policy', 'minister', 'su-audience'])
@@ -1027,7 +1035,7 @@ class TestDiplomats(TestCase):
                     return reply(call('end', 'end_turn', summary='办完本期国事。'))
 
                 def su(messages, tools):
-                    self.assertEqual(tools, ['end_audience'])
+                    self.assertEqual(tools, ['end_audience', 'review_audience'])
                     request = json.loads(messages[-1]['content'])
                     calls.append(request['meeting']['round'])
                     if 'retry' in request:
@@ -1228,7 +1236,7 @@ class TestDiplomats(TestCase):
                 self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
-            self.assertEqual(tools, ['end_audience'])
+            self.assertEqual(tools, ['end_audience', 'review_audience'])
             self.assertFalse(any(GUIDE in m['content'] for m in messages))
             trace.append('su-audience')
             return speech(text='先统一粮仓用度。')
@@ -1289,6 +1297,63 @@ class TestDiplomats(TestCase):
                 self.assertIsNone(person['audience'])
                 self.assertEqual([r['action'] for r in person['history'] if r['period']==2],['accept','audience'])
                 self.assertNotIn(ZHOU,host.to_save()['modules']['native:diplomats'].get('invited_at',{}))
+
+    def test_audience_review_reads_the_shared_panel_without_using_a_speech(self):
+        cfg = {**config(ministers=True), 'diplomat_strategy_book': True, 'model_state_tokens': 1024}
+        visitor_requests = []
+        court_requests = []
+
+        def visitor(messages, tools):
+            if 'end_audience' not in tools:
+                return reply(call('end', 'end_turn'))
+            visitor_requests.append(deepcopy(messages))
+            self.assertIn('review_audience', tools)
+            if messages[-1]['role'] == 'tool':
+                first = visitor_requests[0]
+                self.assertEqual(messages[:len(first)], first)
+                assistant, receipt = messages[-2:]
+                self.assertEqual(assistant['reasoning_content'], '纵横家查阅前的私人判断')
+                self.assertEqual(receipt['tool_call_id'], 'inspect')
+                result = json.loads(receipt['content'])
+                self.assertEqual((result['period'], result['panel']), (0, 'bank'))
+                self.assertIn('【央行】', result['text'])
+                self.assertNotIn('只给朝廷的信', result['text'])
+                return speech(text='请核对军队调度。', done=True)
+            panel = current_panels(messages)
+            self.assertIn('第 0 回合修订，下次第 5 回合到期', panel)
+            self.assertIn('review_audience(panel=bank)', panel)
+            return {**reply(call('inspect', 'review_audience', panel='bank')),
+                    'reasoning_content': '纵横家查阅前的私人判断'}
+
+        def minister(messages, tools):
+            if 'end_audience' in tools:
+                court_requests.append(deepcopy(messages))
+                notice = json.loads(messages[-1]['content'])['meeting']
+                self.assertEqual(notice['round'], 1)
+                self.assertEqual(transcript_entries(messages), [{'speaker':'diplomat','text':'请核对军队调度。'}])
+                self.assertNotIn('纵横家查阅前的私人判断', str(messages))
+                self.assertNotIn('只给朝廷的信', str(messages))
+                return speech(text='可以商议。')
+            if not host.clients[ZHOU].requests:
+                return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
+            if not court_requests:
+                return reply(call('allow', 'court', action='accept', diplomat=SU))
+            return reply(call('end', 'end_turn', summary='本期国事已结束。'))
+
+        host = self.start(cfg, {'zhou':minister, 'su':visitor, 'zhang':lambda *_:reply(call('end', 'end_turn')),
+                                'king':lambda *_:reply(call('policy','plan',**POLICY))})
+        from mods.dlc.diplomats.strategy import QUESTIONS
+        book = {key:'测试策略' for key, *_ in QUESTIONS}
+        for actor in (SU, ZHANG):
+            host.diplomat_call('write_strategy', actor, {**book, 'mode':'lobby'})
+        host.send(ZHOU, '只给朝廷的信')
+        turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertTrue(turn.submit('request_audience', {'role':'minister','text':'查核本期军事'})['ok'])
+        host.cycle()
+        self.assertEqual(len(visitor_requests), 2, [row['message'] for row in host.faults])
+        self.assertEqual(len(court_requests), 1)
+        person = host.diplomat_call('read', SU)
+        self.assertEqual(len(person['history'][-1]['turns']), 2)
 
     def test_audience_retries_reasoning_only_or_truncated_output_with_a_shorter_request(self):
         from mods.dlc.diplomats.session import reply as audience_reply
@@ -1614,10 +1679,13 @@ class TestDiplomats(TestCase):
         with self.assertRaisesRegex(ValueError, '只能是金币'):
             host.subsidize('苏秦', {'native:food': 100})
 
-        receipt = host.subsidize('苏秦', {gold: 100})
-        self.assertEqual(receipt, {'diplomat': SU, 'amount': 100, 'gold': 300})
         self.assertEqual(host.runtime.object_call(host.world, gold, 'balance', ZHOU), treasury)
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, patch('mp_run.CONSOLE', Mock(panel_on=True)) as console:
+            observer = Observer(host, Path(directory) / 'journal.md')
+            self.assertTrue(command(host, '打赏 苏秦 金100', observer))
+            self.assertIn('已向 苏秦 补助', console.write.call_args.args[0])
+            self.assertIn('已向 苏秦 补助', observer.path.read_text())
+            self.assertEqual(host.runtime.object_call(host.world, gold, 'balance', ZHOU), treasury)
             path = Path(directory) / 'session.json'
             host.save(path)
             restored = GameHost.load(path, cfg)

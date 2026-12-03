@@ -73,10 +73,13 @@ def strategy_panel(data, args, actor, ctx, *, in_audience=False):
     text = ctx.text
     lines = [text('diplomat.strategy.head')]
     book = data['book']
-    if data['review_due'] and not in_audience:
-        lines.append(text('diplomat.strategy.due'))
-    elif book is not None and not in_audience:
+    if book is not None and (in_audience or not data['review_due']):
         lines.append(text('diplomat.strategy.dates', written=book['period'], next_review=data['next_review']))
+    if data['review_due']:
+        if in_audience and book is not None:
+            lines.append(text('diplomat.strategy.audience_due'))
+        elif not in_audience:
+            lines.append(text('diplomat.strategy.due'))
     if book is not None:
         lang = int(text.language.split('-')[0].lower() == 'en')
         fields = QUESTIONS[4:6] if in_audience else QUESTIONS

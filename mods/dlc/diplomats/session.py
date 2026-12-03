@@ -48,8 +48,16 @@ def obey(world, actor):
     pass
 
 
+def review_audience(world, actor, panel: str, offset: int = 0):
+    pass
+
+
 AWARD = Tool('award', award, description='从本国国库批准支付给访客 amount 金。金额为正整数。')
 END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密谈。')
+AUDIENCE_REVIEW = Tool(
+    'review_audience', review_audience,
+    description='查阅当前密谈共享面板的一节（例如 army、map、power、plan、logistics、report、diplomacy、market、bank）。'
+                'panel 填面板提示的分节键，offset 按回执的 next_offset 翻页。每次发言前最多查询一次，单独调用，查询后再发言。')
 
 
 def panel_updates(baseline, current):
@@ -69,13 +77,45 @@ class AudienceReplay:
     thought_cursor: int = 0
 
 
-PANEL_REPLAY_GUIDE = ('面板是编号的开场快照。只应用最后一条消息中的 panel_changes：'
+PANEL_REPLAY_GUIDE = ('面板是编号的开场快照。只应用最新一条会谈状态消息中的 panel_changes：'
                       '用 text 替换开场编号从 from 至 to（不含 to）的段落，其余段落沿用开场。'
-                      '倒计时也以最后一条消息为准。发言和酬金按 public_transcript_entry 的顺序阅读。')
+                      '倒计时也以最新会谈状态为准。发言和酬金按 public_transcript_entry 的顺序阅读。'
+                      '库存、部队和现行国策以发言时已经生效的状态为准。实际产出和 GDP 以标明的结算期为准。'
+                      '未送达的信不在个人面板里。旧战略和请见事由须与当回合局势复核。')
+
+
+def _audience_review_exchange(msg, panels, period):
+    calls = msg.get('tool_calls') or ()
+    if not isinstance(calls, (tuple, list)) or not any(
+            isinstance(call, dict) and isinstance(call.get('function'), dict)
+            and call['function'].get('name') == AUDIENCE_REVIEW.name for call in calls):
+        return []
+    call = calls[0]
+    if len(calls) != 1 or not isinstance(call.get('id'), str) or not call['id']:
+        raise InvalidAudienceReply('查阅密谈资料请单独调用一次 review_audience，再发言或打赏')
+    try:
+        arguments = tool_arguments(call['function'].get('arguments'))
+        bound = AUDIENCE_REVIEW.prepare(None, None, arguments)
+        panel, offset = bound.arguments['panel'], bound.arguments.get('offset', 0)
+        if not isinstance(panel, str) or panel not in panels:
+            raise ValueError('该节不在会谈共享面板里。可查：' + '、'.join(panels))
+        if type(offset) is not int or not 0 <= offset <= len(panels[panel]):
+            raise ValueError('offset 须为有效的非负字符偏移')
+        content = panels[panel]
+        end = offset + 6000
+        data = {'period': period, 'panel': panel, 'text': content[offset:end],
+                'next_offset': end if end < len(content) else None}
+    except (TypeError, ValueError) as exc:
+        data = {'error': str(exc)}
+    data['message'] = '本次发言的查询机会已用完。请直接发言。'
+    assistant = {key: deepcopy(msg[key]) for key in ('content', 'reasoning_content', 'tool_calls', REPLAY_KEY)
+                 if key in msg}
+    return [{'role': 'assistant', **assistant},
+            {'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(data, ensure_ascii=False)}]
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
-          on_thought=None, closing=False, replay=None, on_usage=None):
+          on_thought=None, closing=False, replay=None, on_usage=None, review_panels=None):
     allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -104,7 +144,12 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         if notes:
             additions.append({'role': 'user', 'content': notes})
     tools = [tool.schema() for tool in allowed]
+    if review_panels is not None:
+        tools.append(AUDIENCE_REVIEW.schema())
     concise = False
+    review_exchange = []
+    requests = 0
+    phase = f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮'
     for attempt in range(AUDIENCE_RETRIES + 1):
         msg = None
         overrides = {'api_retries': 1, 'anthropic_tail_max': 0}
@@ -129,13 +174,25 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                                {'role': 'user', 'content': packed({'facts': context})}]
                 history = [*history, *additions]
                 private_context = (0, '')
-            messages = [*history, {'role': 'user', 'content': packed(request)}]
-            msg, stats = client._chat_turn(
-                messages, tools, period=context.get('period'),
-                phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
-                private_context=private_context, on_thought=on_thought, request_overrides=overrides)
-            client._usage(stats)
-            if on_usage:on_usage(stats, attempt+1)
+            def send(outbound):
+                nonlocal requests
+                requests += 1
+                answer, usage = client._chat_turn(
+                    outbound, tools, period=context.get('period'), phase=phase, private_context=private_context,
+                    on_thought=on_thought, request_overrides=overrides)
+                client._usage(usage)
+                if on_usage:
+                    on_usage(usage, requests)
+                return answer, usage
+
+            messages = [*history, {'role': 'user', 'content': packed(request)}, *review_exchange]
+            msg, stats = send(messages)
+            if review_panels is not None and not review_exchange:
+                review_exchange = _audience_review_exchange(msg, review_panels, context.get('period'))
+                if review_exchange:
+                    messages = [*messages, *review_exchange]
+                    msg = None
+                    msg, stats = send(messages)
             body = msg.get('content')
             if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
                 concise = True
@@ -733,7 +790,7 @@ class DiplomatSession(NativeSession):
         config.update({key: client_config[key] for key in keys if key in client_config})
         return ModelView(config, presentation=self.presentation, role='minister')
 
-    def _host_panel(self, view, observation, host_name):
+    def _host_panel(self, view, observation, host_name, *, sections=None):
         facts = observation['facts']
         # Share this session's current national brief, keeping correspondence
         # and purchased intelligence in the court's own tools.
@@ -741,7 +798,12 @@ class DiplomatSession(NativeSession):
             facts.pop(key, None)
         if isinstance(facts.get('bank'), dict):
             facts['bank'].pop('purchases', None)
-        board, _ = view.state(observation, [])
+        def omitted_hint(key):
+            if sections is None:
+                return view.text('diplomat.panel.host_omitted')
+            return view.text('diplomat.panel.audience_omitted', panel=key)
+
+        board, _ = view.state(observation, [], panel_sections=sections, omitted_hint=omitted_hint)
         header = view.text('diplomat.panel.shared', host=host_name, period=observation['period'],
                            treasury=view.receipts.money(stocks_of(facts).get(GOLD, 0)))
         return header + '\n\n' + board
@@ -755,11 +817,11 @@ class DiplomatSession(NativeSession):
             host_name = self.roster[host]['name']
         return self._host_panel(self._host_view(host), observation, host_name)
 
-    def _audience_panels(self, view, player, turn, host_name, *, meeting=None):
+    def _audience_panels(self, view, player, turn, host_name, *, meeting=None, sections=None):
         with self.lock:
             observation = player.observe()
             personal = turn.observe()['facts'] if meeting is not None else None
-        board = self._host_panel(view, observation, host_name)
+        board = self._host_panel(view, observation, host_name, sections=sections)
         if meeting is None:
             return [board]
         text = turn.client.ui.text
@@ -826,6 +888,8 @@ class DiplomatSession(NativeSession):
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         visitor_replay = AudienceReplay()
         court_replay = AudienceReplay()
+        visitor_sections = {}
+        court_sections = {}
         transcript = []
         interrupted = False
         dismissed_round = None
@@ -850,7 +914,9 @@ class DiplomatSession(NativeSession):
                 model = turn.client.cfg['model']
                 report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, context, transcript,
-                                 panels=lambda: self._audience_panels(view, player, turn, host_name, meeting=meeting),
+                                 panels=lambda: self._audience_panels(view, player, turn, host_name, meeting=meeting,
+                                                                      sections=visitor_sections),
+                                 review_panels=visitor_sections,
                                  round_number=round_number, court=False, report_retry=report_retry,
                                  on_thought=report_thought('diplomat'), replay=visitor_replay,
                                  on_usage=lambda stats,attempt:report('usage',speaking='diplomat',
@@ -865,7 +931,8 @@ class DiplomatSession(NativeSession):
                 model = court.cfg['model']
                 report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
-                               panels=lambda: self._audience_panels(view, player, turn, host_name),
+                               panels=lambda: self._audience_panels(view, player, turn, host_name, sections=court_sections),
+                               review_panels=court_sections,
                                round_number=round_number, court=True, closing=visiting['done'],
                                report_retry=report_retry, on_thought=report_thought(role),
                                replay=court_replay,
@@ -873,17 +940,23 @@ class DiplomatSession(NativeSession):
                                    **court.request_usage(stats,period=turn.period,phase='audience',
                                                         step=round_number,attempt=attempt)))
                 statement = {'speaker': role, 'text': answer['text']}
+                payment_notice = None
                 if answer['award']:
                     try:
-                        payment = self.diplomat_call('pay', turn.host, turn.actor, answer['award'], text='接见酬金')
+                        payment = self.diplomat_call('pay', turn.host, turn.actor, answer['award'],
+                                                     text='接见酬金', audience=True)
                     except ValueError as exc:
                         statement['payment'] = {'ok': False, 'message': str(exc)}
+                        payment_notice = {'reason': str(exc)}
                     else:
                         statement['payment'] = {'ok': True, 'amount': payment['amount']}
+                        payment_notice = {'event': wire(payment['event'])}
                 if answer['text'] or 'payment' in statement:
                     transcript.append(statement)
                 if answer['text']:
                     report('spoken', speaking=role, round=round_number, text=answer['text'])
+                if payment_notice is not None:
+                    report('payment', speaking=role, round=round_number, **payment_notice)
                 if answer['done'] and not visiting['done']:
                     dismissed_round = round_number
                 if visiting['done'] or answer['done']:

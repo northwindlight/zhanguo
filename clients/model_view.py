@@ -279,13 +279,17 @@ class ModelView:
             rows.append((row['id'],text))
         return rows,major
 
-    def briefing_text(self,observation,events,cues,fit,*,strategic=False,plan_in_replay=False):
+    def briefing_text(self,observation,events,cues,fit,*,strategic=False,plan_in_replay=False,
+                      panel_sections=None,omitted_hint=None):
         """分节战情总纲；越界时从最不紧迫的节开始整节丢弃，并写明去哪查。"""
         items=sections(self.receipts,observation,events,cues,self._key,bool(self.cfg.get('vision',False)),
                        strategic=strategic,plan_in_replay=plan_in_replay)
         information=self.information_guidance()
         if information:
             items.insert(0,('information',self.text('brief.information_head')+'\n'+information))
+        if panel_sections is not None:
+            panel_sections.clear()
+            panel_sections.update(items)
         if strategic:
             # Territory transfers already have their own section.
             events=[row for row in events if not (row.get('kind')=='occupation'
@@ -324,14 +328,15 @@ class ModelView:
         text=assemble()
         if trimmed:text+='\n'+self.text('brief.news_trimmed')
         if dropped:
-            text+='\n\n'+'；'.join(self.text('brief.omitted',tool=FALLBACK.get(key,key)) for key in dropped)
+            hint=omitted_hint or (lambda key:self.text('brief.omitted',tool=FALLBACK.get(key,key)))
+            text+='\n\n'+'；'.join(dict.fromkeys(hint(key) for key in dropped))
         if strategic:
             return text+'\n\n'+self.text('brief.strategic_queries')
         from presentation.tips import random_tip
         text+='\n\n'+self.text('brief.tip',tip=random_tip(f'{observation["actor"]}:{observation["period"]}:{text}',self.text.language))
         return text
 
-    def state(self,observation,events,*,strategic=False,plan_in_replay=False):
+    def state(self,observation,events,*,strategic=False,plan_in_replay=False,panel_sections=None,omitted_hint=None):
         facts=self._remember(observation)
         for site in facts.get('building_sites',{}).get('sites',[]):self.sites[site['id']]=list(site['position'])
         self.period=observation['period']
@@ -341,7 +346,8 @@ class ModelView:
         cues=self.dashboard(observation)
         cap=self.cfg.get('model_state_tokens',12000)
         tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap,
-                                strategic=strategic,plan_in_replay=plan_in_replay)
+                                strategic=strategic,plan_in_replay=plan_in_replay,
+                                panel_sections=panel_sections,omitted_hint=omitted_hint)
         if observation['period']<20 and self.cfg.get('extra_prompt'):
             tail+='\n'+self.text('llm.background',text=self.cfg['extra_prompt'])
         legend,image=self.map_context(observation)

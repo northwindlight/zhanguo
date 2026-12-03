@@ -214,7 +214,7 @@ class DiplomatOffice:
         return person
 
     def _notice(self, category, person, host, message, **details):
-        self.call('native:intelligence', 'emit', f'diplomat-{category}', message,
+        return self.call('native:intelligence', 'emit', f'diplomat-{category}', message,
                   parties=(host,), details={'diplomat': person['name'], **details})
 
     def _history(self, person, action, **data):
@@ -429,7 +429,7 @@ class DiplomatOffice:
         person['funds'] = {**request, 'amount': remaining} if remaining else None
         return {'funding_remaining': remaining}
 
-    def pay(self, actor, ident, amount, *, text=''):
+    def pay(self, actor, ident, amount, *, text='', audience=False):
         self._write()
         self._nation(actor)
         person = self._person(ident, actor)
@@ -443,9 +443,12 @@ class DiplomatOffice:
                                              'kind': 'payment', 'amount': amount})
         funding = self._credit_funding_request(actor, person, amount)
         self._history(person, 'paid', host=actor, amount=amount, text=reason)
-        self._notice('payment', person, actor, f'{person["name"]} 获得本国国库支付的 {amount} 金。',
-                     amount=amount, text=reason)
-        return {'diplomat': ident, 'amount': amount, 'text': reason, **funding}
+        event = self._notice('payment', person, actor,
+                             f'{person["name"]} 获得本国国库支付的 {amount} 金。', amount=amount, text=reason)
+        result = {'diplomat': ident, 'amount': amount, 'text': reason, 'event_id': event.id, **funding}
+        if audience:
+            result['event'] = event
+        return result
 
     def investigate(self, actor, ident):
         self._write()

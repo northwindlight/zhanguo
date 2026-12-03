@@ -155,6 +155,13 @@ class Observer:
         speaker_label=visitor_label if speaker==visitor else speaker
         if stage=='spoken':
             echo_line(f'🗣 【密谈 {fields["round"]}/{fields["limit"]}】{speaker_label} {fields["text"]}')
+        elif stage=='payment':
+            if event := fields.get('event'):
+                self.show_action_event(event)
+            else:
+                self.line(self.ui.text('diplomat.dialogue.live_award_failed',period=fields['period'],
+                                       round=fields['round'],limit=fields['limit'],speaker=speaker,
+                                       reason=fields['reason']))
         elif stage=='thought':
             label=speaker
             if speaker==fields['visitor']:
@@ -305,6 +312,12 @@ class Observer:
         else:self.actor_start(actor)
         role=self.role_marker(actor,receipt.get('period'))
         self.pending.setdefault(actor,[]).append((action,arguments,receipt,role))
+        if (action=='court' and receipt['ok'] and isinstance(arguments,dict)
+                and arguments.get('action') in ('gift','pay')):
+            self.flush(actor)
+            event_id = (receipt.get('data') or {}).get('event_id')
+            if type(event_id) is int:
+                self.action_events_seen.add(event_id)
         automatic_march=receipt.get('automatic')=='march_orders'
         client=self.host.clients.get(actor)
         if getattr(client,'kind',None)=='rule' or automatic_march:
@@ -357,16 +370,19 @@ class Observer:
         self.action_events(actor)
         self.actor_finish(actor,seconds)
 
+    def show_action_event(self,event):
+        if event['id']>self.event and event['id'] not in self.action_events_seen:
+            self.line(self.ui.console.event(event,self.names()))
+            self.action_events_seen.add(event['id'])
+
     def action_events(self,actor=None):
         # Leave the general cursor untouched: an older announcement may still
         # be waiting for the boundary while a newer capture is shown now.
         for event in self.host.records()['events']:
             detail=event.get('details')
-            if (event['id']>self.event and event['id'] not in self.action_events_seen
-                    and isinstance(detail,dict) and detail.get('phase')=='action'
+            if (isinstance(detail,dict) and detail.get('phase')=='action'
                     and (actor is None or detail.get('action_actor',detail.get('owner'))==actor)):
-                self.line(self.ui.console.event(event,self.names()))
-                self.action_events_seen.add(event['id'])
+                self.show_action_event(event)
 
     def events(self,*,period=None):
         records=self.host.records()
@@ -492,12 +508,12 @@ def command(host,line,observer):
             except ValueError:raise ValueError(text_ui('console.rate_usage')) from None
             if not math.isfinite(rate):raise ValueError(text_ui('console.rate_usage'))
         observer.line(text_ui('console.bank',**method(rate)))
-    elif first in ('cheat','作弊','补助'):
+    elif first in ('cheat','作弊','补助','打赏'):
         import re
         parts=body.split();resources={};cavalry=0
         keys={'金':'gold','粮':'food','木':'wood','矿':'ore','油':'oil','装':'equipment','补':'supply','骑':'cavalry'}
         if len(parts)<2:raise ValueError(text_ui('console.cheat_usage'))
-        actor=next((a for a,row in host.roster.items() if parts[0] in (a,row['name'])),None)
+        actor=next((a for a,row in host.roster.items() if parts[0] in (a,row['name'])),parts[0])
         for value in parts[1:]:
             match=re.fullmatch(r'(金|粮|木|矿|油|装|补|骑|gold|food|wood|ore|oil|equipment|supply|cavalry)=?(\d+)',value)
             if not match:raise ValueError(text_ui('console.cheat_usage'))
@@ -507,6 +523,8 @@ def command(host,line,observer):
         method=getattr(host,'subsidize',None)
         if not callable(method):raise ValueError(text_ui('console.unsupported',name='subsidize'))
         result=method(actor,resources,cavalry)
+        if isinstance(result,dict):
+            actor=result.get('diplomat',actor)
         observer.line(text_ui('console.subsidy',actor=observer.names().get(actor,actor),details=json.dumps(observer.ui.console.value(result,observer.names()),ensure_ascii=False)))
     else:raise ValueError(text_ui('console.commands'))
     return True
