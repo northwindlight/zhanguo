@@ -233,6 +233,55 @@ class TestDiplomats(TestCase):
         self.assertEqual(observed[-1][2], conversations['codex'])
         self.assertEqual(observed[-1][1]['latest_speech'], [transcript[1]])
 
+    def test_legacy_host_plan_is_not_replayed_or_exposed_via_personal_memory(self):
+        from mods.dlc.diplomats.client import DiplomatClient
+
+        host = self.start(config(), {'zhou': idle_court, 'su': idle_diplomat, 'zhang': idle_diplomat})
+        client = host.diplomat_clients[SU]
+        leaked = '【周首辅面板】\n\n【国策规划】\n未公开的粮运改道。'
+        client.state.replay.extend([
+            {'turn': 0, 'messages': [{'role': 'user', 'content': leaked}]},
+            {'turn': 1, 'messages': [{'role': 'user', 'content': '个人回执清点钱袋。'}]},
+        ])
+        client.state.history.extend([
+            {'period': 0, 'text': leaked},
+            {'period': 1, 'text': '个人回执清点钱袋。'},
+        ])
+        restored = DiplomatClient(client.cfg, client.to_save(), ui=host.ui)
+        turn = DiplomatTurn(host.session, restored, SU, ZHOU)
+        self.assertEqual([row['turn'] for row in restored.state.replay], [1])
+        self.assertEqual(turn.query('memory'), [{'period': 1, 'context': '个人回执清点钱袋。'}])
+        self.assertEqual(turn.query('memory', {'query': '粮运改道'}), [])
+        self.assertEqual(restored.state.history[0]['text'], leaked)
+
+    def test_legacy_external_diplomat_checkpoint_is_not_resumed_after_visibility_change(self):
+        from hashlib import sha256
+        import sys
+        from uuid import uuid4
+
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+
+        cfg = {'name': '苏秦', 'agent': 'codex', 'model': 'gpt-6.1-sol', 'agent_executable': sys.executable}
+        agent = ExternalDiplomatAgent(cfg)
+        legacy_settings = {key: agent.cfg.get(key) for key in
+                           ('agent', 'model', 'agent_executable', 'reasoning_effort', 'max_steps', 'private_persona')}
+        legacy_key = sha256(json.dumps(legacy_settings, sort_keys=True).encode()).hexdigest()
+        past = {'checkpoint': {'config': legacy_key, 'workspace': str(uuid4()), 'transcript': {'size': 1}},
+                'period': 12, 'generation': 0, 'conversation_id': str(uuid4())}
+        record = agent.to_save()
+        record['state']['history'].append(past)
+        restored = ExternalDiplomatAgent(cfg, record=record)
+
+        def exchange(*args, **kwargs):
+            self.assertIsNone(restored._conversation)
+            self.assertEqual(restored.history, [past])
+            return {'conversation_id': str(uuid4()), 'response': '新会话'}
+
+        with patch.object(restored, '_exchange', side_effect=exchange):
+            reply_text, _ = restored.request(13, '处理个人行动', {}, [], Mock())
+        self.assertEqual(reply_text, '新会话')
+        self.assertEqual(restored.history[0], past)
+
     def test_local_gifts_reduce_pending_funding_and_outside_gifts_stay_separate(self):
         cfg = config()
         def court(*_):

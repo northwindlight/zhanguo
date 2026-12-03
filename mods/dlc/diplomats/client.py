@@ -1,5 +1,6 @@
 """The diplomat has its own provider, replay and narrowly scoped game handle."""
 from pathlib import Path
+import re
 from threading import RLock
 
 from clients import memory
@@ -24,6 +25,7 @@ GUIDE_MESSAGES = (
 )
 GUIDE_TOKENS = tuple(est_tokens(message) if message else 0 for message in GUIDE_MESSAGES)
 GUIDE_REVISION = len(GUIDE_MESSAGES) - 1
+LEGACY_PLAN_PANEL = re.compile(r"^(?:【国策规划】|\[Plan\])\s*$", re.MULTILINE)
 
 
 def query(turn, actor, panel: str = 'state', arguments: dict | None = None):
@@ -142,6 +144,12 @@ class DiplomatClient(LLMClient):
             self.external_agent = ExternalDiplomatAgent(cfg, record=external_record)
             cfg = {**cfg, 'provider': cfg['agent']+'-cli'}
         super().__init__(cfg, record=state, ui=ui, role='diplomat')
+        if self.external_agent is None:
+            # Court dialogue is kept as dialogue, never as a regular activity's board.
+            self.state.replay = [turn for turn in self.state.replay if not any(
+                isinstance(content := message.get('content'), str) and LEGACY_PLAN_PANEL.search(content)
+                for message in turn['messages']
+            )]
 
     def to_save(self):
         saved = super().to_save()
@@ -287,8 +295,15 @@ class DiplomatClient(LLMClient):
     def _schemas(self, player):
         return [tool.schema() for tool in player.tools.values()]
 
+    def _visible_memory(self):
+        # Older activity archives mixed receipts into one unstructured entry per period.
+        return [row for row in self.state.history if not LEGACY_PLAN_PANEL.search(row['text'])]
+
+    def search_memory(self, query, limit=3):
+        return memory.search(self._visible_memory(), query, limit=limit, render=self._memory_render)
+
     def recent_memory(self, limit=3):
-        return memory.recent(self.state.history, limit=limit, render=self._memory_render)
+        return memory.recent(self._visible_memory(), limit=limit, render=self._memory_render)
 
     def _arguments(self, arguments):
         return arguments

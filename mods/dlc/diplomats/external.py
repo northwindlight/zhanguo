@@ -14,6 +14,8 @@ class ExternalDiplomatAgent(ExternalAgentClient):
         super().__init__(cfg, record=record)
         settings = {key: self.cfg.get(key) for key in
                     ('agent', 'model', 'agent_executable', 'reasoning_effort', 'max_steps', 'private_persona')}
+        # Older provider transcripts may contain national plans from regular activity.
+        settings['court_policy_visibility'] = 1
         self.settings_key = sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
     def request(self, period, instruction, context, actions, submit):
