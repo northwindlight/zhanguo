@@ -117,12 +117,14 @@ class DiplomatClient(LLMClient):
         self._request_lock = RLock()
         self.library_enabled = library_enabled
         self.guide_revision = 0
+        external_record = None
         if isinstance(state, dict) and state.get('version') in ('1', '2', self.version):
             version = state['version']
             saved = state.get('state')
             if not isinstance(saved, dict):
                 raise SaveFormatError('Invalid diplomat model state')
             saved = dict(saved)
+            external_record = saved.pop('external_conversation', None)
             if version == '2':
                 seen = saved.pop('guide_seen', None)
                 if type(seen) is not bool:
@@ -134,31 +136,85 @@ class DiplomatClient(LLMClient):
                     raise SaveFormatError('Invalid diplomat guide revision')
                 self.guide_revision = revision
             state = {**state, 'version': self.version, 'state': saved}
-        backend = None
+        self.external_agent = None
         if cfg.get('client') == 'external_agent':
-            from .external import ExternalDiplomatBackend
-            backend = ExternalDiplomatBackend(cfg)
+            from .external import ExternalDiplomatAgent
+            self.external_agent = ExternalDiplomatAgent(cfg, record=external_record)
             cfg = {**cfg, 'provider': cfg['agent']+'-cli'}
-        super().__init__(cfg, record=state, ui=ui, role='diplomat', backend=backend)
-
-    def _compact(self, player, messages, plan, tools, emit):
-        if self.cfg.get('client') != 'external_agent':
-            super()._compact(player, messages, plan, tools, emit)
+        super().__init__(cfg, record=state, ui=ui, role='diplomat')
 
     def to_save(self):
         saved = super().to_save()
         saved['state']['guide_revision'] = self.guide_revision
+        if self.external_agent is not None:
+            saved['state']['external_conversation'] = self.external_agent.to_save()
         return saved
+
+    def agent_request(self, period, instruction, context, tools, submit):
+        with self._request_lock:
+            reply, stats = self.external_agent.request(period, instruction, context, tools, submit)
+            self._usage(stats)
+        return reply, stats
+
+    def play(self, player, *, max_steps=None, emit=None, head=None, on_call=None, on_result=None, on_stream=None):
+        if self.external_agent is None:
+            return super().play(player, max_steps=max_steps, emit=emit, head=head, on_call=on_call,
+                                on_result=on_result, on_stream=on_stream)
+        obs = player.observe()
+        if not obs['can_act']:
+            return []
+        from clients.external_agent import TurnInputError
+        from clients.provider import EndpointError
+
+        limit = self.cfg['max_steps'] if max_steps is None else max_steps
+        actions = self._schemas(player)
+        allowed = {tool['function']['name'] for tool in actions}
+        receipts = []
+
+        def submit(action, arguments):
+            if player.ended:
+                raise TurnInputError('本期个人活动已经结束')
+            if not isinstance(action, str) or action not in allowed or not isinstance(arguments, dict):
+                raise TurnInputError('动作未向本次个人活动开放，或参数格式不正确')
+            if len(receipts) >= limit and action != 'end_turn':
+                raise TurnInputError('本期动作额度已用完，请调用 end_turn')
+            receipt = self._submit(player, action, arguments)
+            receipts.append(receipt)
+            if on_result:
+                on_result(action, arguments, receipt)
+            if on_call:
+                on_call(len(receipts)-1, receipts)
+            if receipt['ok']:
+                memory.record(self.state.history, player.period, self.ui.receipt(receipt, arguments))
+            return receipt
+
+        self.ui.receipts._names = obs['facts']['names']
+        context = {'period': player.period, 'personal_panel': personal_panel(self.ui.receipts, obs['facts'])}
+        if not self.library_enabled and (guide := GUIDE_MESSAGES[self.guide_revision]):
+            context['guide'] = guide
+        instruction = (self._system(player) + self.cfg.get('private_persona','') +
+                       f'你负责完整的个人回合。用战国 MCP 的 actions 查动作，submit 提交并立即读回执。'
+                       f'本回合动作额度 {limit}，结束时调用 end_turn；出行会直接结束活动。')
+        _, stats = self.agent_request(player.period, instruction, context, actions, submit)
+        self.guide_revision = GUIDE_REVISION
+        player.report_model('usage', **self.request_usage(stats, period=player.period, phase='external_activity', step=1))
+        if not player.ended:
+            raise EndpointError('外部纵横家未完成 end_turn 或出行')
+        return receipts
 
     def _usage(self, stats):
         with self._request_lock:
             super()._usage(stats)
 
     def _thought_context(self, **kwargs):
+        if self.external_agent is not None:
+            return ''
         with self._request_lock:
             return super()._thought_context(**kwargs)
 
     def _chat_turn(self, messages, tools, **kwargs):
+        if self.external_agent is not None:
+            raise RuntimeError('外部纵横家必须通过 MCP 接线')
         # A peer invitation can arrive while the recipient has a personal slot.
         with self._request_lock:
             return self._diplomat_request(messages, tools, **kwargs)

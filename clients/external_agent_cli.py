@@ -28,7 +28,7 @@ def executable_path(cfg):
     raise FileNotFoundError(f'找不到 {AGENTS[agent]} CLI：{configured}')
 
 
-def prepare(agent, executable, directory, bridge, address, model, timeout, conversation, prompt):
+def prepare(agent, executable, directory, bridge, address, model, timeout, conversation, prompt, *, effort=None):
     server = {'command': sys.executable, 'args': [str(bridge), address]}
     env = os.environ.copy()
     if agent == 'agy':
@@ -57,6 +57,8 @@ def prepare(agent, executable, directory, bridge, address, model, timeout, conve
             '--disable-slash-commands', '--model', model, '--print-timeout', f'{timeout}s',
             '--settings', json.dumps(settings), '--log-file', str(directory / 'agy.log'),
         ]
+        if effort:
+            command += ['--effort', effort]
         if conversation:
             command += ['--conversation', conversation]
         return command, env, json.dumps(
@@ -81,6 +83,8 @@ def prepare(agent, executable, directory, bridge, address, model, timeout, conve
             f'mcp_servers.{SERVER}.enabled_tools': json.dumps(NAMES),
             f'mcp_servers.{SERVER}.required': 'true',
         }
+        if effort:
+            values['model_reasoning_effort'] = json.dumps(effort)
         for name in NAMES:
             values[f'mcp_servers.{SERVER}.tools.{name}.approval_mode'] = '"approve"'
         for key, value in values.items():

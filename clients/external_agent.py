@@ -151,13 +151,16 @@ class ExternalAgentClient:
         self._workspace = folder
         self._remove_workspace = finalize(self, shutil.rmtree, folder, ignore_errors=True)
 
-    def _resume_checkpoint(self, turn):
+    def _resume_checkpoint(self, turn, *, allow_gap=False):
         saved, self._saved_turn = self._saved_turn, None
         if not isinstance(saved, dict):
             return
         state = saved.get('checkpoint')
-        if (not isinstance(state, dict) or state.get('config') != turn[2]
-                or saved.get('period') != turn[0] - 1 or saved.get('generation') != turn[1]):
+        previous_period = saved.get('period')
+        if type(previous_period) is not int or saved.get('generation') != turn[1]:
+            return
+        in_order = previous_period <= turn[0] if allow_gap else previous_period == turn[0] - 1
+        if not in_order or not isinstance(state, dict) or state.get('config') != turn[2]:
             return
         try:
             token = UUID(state['workspace'])
@@ -229,45 +232,10 @@ class ExternalAgentClient:
                 on_call(len(receipts) - 1, receipts)
             return public
 
-        def dispatch(method, params):
-            if not isinstance(params, dict):
-                raise TurnInputError('MCP 参数必须是对象')
-            if method == 'initialize':
-                version = params.get('protocolVersion')
-                supported = ('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
-                return {
-                    'protocolVersion': version if version in supported else '2025-06-18',
-                    'capabilities': {'tools': {}},
-                    'serverInfo': {'name': SERVER, 'version': '1.0'},
-                }
-            if method == 'ping':
-                return {}
-            if method == 'tools/list':
-                return {'tools': TOOLS}
-            if method != 'tools/call':
-                raise TurnInputError('仅支持战国 MCP 工具')
-            args = params.get('arguments', {})
-            if not isinstance(args, dict):
-                raise TurnInputError('工具参数必须是对象')
-            try:
-                if params.get('name') == 'actions':
-                    if not player.action_state()['can_act']:
-                        raise TurnInputError('此角色的行动已结束或控制权已变更')
-                    name = args.get('name', '')
-                    if not isinstance(name, str):
-                        raise TurnInputError('动作名必须是字符串')
-                    result = [item['function'] for item in player.actions()
-                              if name in item['function']['name']]
-                elif params.get('name') == 'submit':
-                    result = submit(args.get('action'), args.get('arguments', {}))
-                else:
-                    raise TurnInputError('未知战国工具')
-            except TurnInputError as exc:
-                reply = {'content': [{'type': 'text', 'text': str(exc)}], 'isError': True}
-            else:
-                reply = {'content': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}]}
-            exchanges.append({'tool': params.get('name'), 'arguments': args, 'reply': reply})
-            return reply
+        def actions():
+            if not player.action_state()['can_act']:
+                raise TurnInputError('此角色的行动已结束或控制权已变更')
+            return player.actions()
 
         context = {
             '角色': self.cfg['name'],
@@ -295,29 +263,14 @@ class ExternalAgentClient:
         if emit:
             status = '续用会话' if continuing else '新会话'
             emit(f'【{self.cfg["name"]}】{label} · {self.cfg.get("model") or "CLI 默认模型"} · 第 {obs["period"]} 回合 · {status}')
-        directory = self._workspace
-        address = directory / 'turn.sock'
-        try:
-            with TurnSocket(str(address), dispatch) as server:
-                result = self._run(executable, directory, str(address), server, prompt)
-        finally:
-            address.unlink(missing_ok=True)
-            (directory / 'agy.log').unlink(missing_ok=True)
+        result = self._exchange(executable, prompt, actions, submit, exchanges=exchanges)
         if not any(row['action'] == 'end_turn' and row['ok'] for row in receipts):
             status = player.action_state()
             if status['active'] and status['can_act']:
                 raise RuntimeError(f'{label} 未成功调用 end_turn，本周期无法结算')
         usage = result.get('usage')
         usage = usage if isinstance(usage, dict) else {}
-        conversation = result.get('conversation_id')
-        try:
-            conversation = str(UUID(conversation))
-        except (TypeError, ValueError, AttributeError):
-            conversation = None
-        checkpoint = None
-        if conversation and (transcript := fingerprint(context_file(agent, conversation))):
-            checkpoint = {'config': settings_key, 'workspace': directory.name.removeprefix('zg-agent-'),
-                          'transcript': transcript}
+        conversation, checkpoint = self._checkpoint(result, settings_key)
         self.history.append({
             'checkpoint': checkpoint,
             'period': obs['period'], 'generation': player.generation,
@@ -333,12 +286,71 @@ class ExternalAgentClient:
             emit(f'【{self.cfg["name"]}】{label} 缓存读取 {cached:,} token，输入计数 {total:,} token')
         return receipts
 
+    def _exchange(self, executable, prompt, actions, submit, *, exchanges=None):
+        def dispatch(method, params):
+            if not isinstance(params, dict):
+                raise TurnInputError('MCP 参数必须是对象')
+            if method == 'initialize':
+                version = params.get('protocolVersion')
+                supported = ('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
+                return {
+                    'protocolVersion': version if version in supported else '2025-06-18',
+                    'capabilities': {'tools': {}},
+                    'serverInfo': {'name': SERVER, 'version': '1.0'},
+                }
+            if method == 'ping':
+                return {}
+            if method == 'tools/list':
+                return {'tools': TOOLS}
+            if method != 'tools/call':
+                raise TurnInputError('仅支持战国 MCP 工具')
+            args = params.get('arguments', {})
+            if not isinstance(args, dict):
+                raise TurnInputError('工具参数必须是对象')
+            try:
+                if params.get('name') == 'actions':
+                    name = args.get('name', '')
+                    if not isinstance(name, str):
+                        raise TurnInputError('动作名必须是字符串')
+                    result = [item['function'] for item in actions() if name in item['function']['name']]
+                elif params.get('name') == 'submit':
+                    result = submit(args.get('action'), args.get('arguments', {}))
+                else:
+                    raise TurnInputError('未知战国工具')
+            except TurnInputError as exc:
+                reply = {'content': [{'type': 'text', 'text': str(exc)}], 'isError': True}
+            else:
+                reply = {'content': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}]}
+            if exchanges is not None:
+                exchanges.append({'tool': params.get('name'), 'arguments': args, 'reply': reply})
+            return reply
+
+        directory = self._workspace
+        address = directory / 'turn.sock'
+        try:
+            with TurnSocket(str(address), dispatch) as server:
+                return self._run(executable, directory, str(address), server, prompt)
+        finally:
+            address.unlink(missing_ok=True)
+            (directory / 'agy.log').unlink(missing_ok=True)
+
+    def _checkpoint(self, result, settings_key):
+        try:
+            conversation = str(UUID(result.get('conversation_id')))
+        except (TypeError, ValueError, AttributeError):
+            return None, None
+        transcript = fingerprint(context_file(self.cfg['agent'], conversation))
+        if transcript is None:
+            return conversation, None
+        return conversation, {'config': settings_key, 'workspace': self._workspace.name.removeprefix('zg-agent-'),
+                              'transcript': transcript}
+
     def _run(self, executable, directory, address, server, prompt):
         agent, timeout = self.cfg['agent'], self.cfg['agent_timeout']
         label = AGENTS[agent]
         command, env, packet = prepare(agent, str(Path(executable).absolute()), directory,
                                         BRIDGE, address, self.cfg.get('model'), timeout,
-                                        self._conversation, prompt)
+                                        self._conversation, prompt, effort=self.cfg.get('reasoning_effort'))
         with TemporaryFile() as incoming, TemporaryFile() as output, TemporaryFile() as errors:
             incoming.write((packet + '\n').encode('utf-8'))
             incoming.seek(0)

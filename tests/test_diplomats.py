@@ -107,48 +107,85 @@ class TestDiplomats(TestCase):
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
 
-    def test_external_diplomats_use_native_cli_without_model_credentials_or_compaction(self):
+    def test_external_diplomats_use_national_mcp_session_without_sending_old_history(self):
         import sys
-        from mods.dlc.diplomats.external import ExternalDiplomatBackend
+        from uuid import uuid4
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+        from mods.dlc.diplomats.session import AudienceReplay, reply as audience_reply
 
         cfg = config()
         for row, agent, model in zip(cfg['diplomats'], ('codex', 'agy'), ('gpt-6.1-sol', 'gemini-4-neon-high')):
             for key in ('api_key', 'base_url', 'provider'):
                 row.pop(key)
             row.update(client='external_agent', agent=agent, model=model, agent_executable=sys.executable,
-                       reasoning_effort='high', ctx_compact='llm')
+                       reasoning_effort='high', agent_trim_uncommitted=True)
 
         def court(*_):
             return reply(call('plan', 'plan', text='保障正常收支'), call('end', 'end_turn', summary='本回合国事完成'))
 
         host = self.start(cfg, {'zhou': court})
         require_ready(GameHost.prepare(cfg))
+        conversations = {agent:str(uuid4()) for agent in ('codex','agy')}
         observed = []
+        su = host.diplomat_clients[SU]
+        su.state.replay.append({'turn':0,'messages':[{'role':'user','content':'早期隐藏回放'}]})
+        su._remember_thought(0, '密谈', '早期隐藏推理')
 
-        def native_response(backend, prompt, timeout):
-            self.assertIn('end_turn', prompt)
-            self.assertEqual(backend.effort, 'high')
-            self.assertEqual(timeout, 300)
-            observed.append((backend.agent, backend.model))
-            return {'content':'','calls':[{'name':'end_turn','arguments_json':'{}'}]}, {}
+        def run(agent, executable, directory, address, server, prompt):
+            self.assertNotIn('早期隐藏', prompt)
+            payload = json.loads(prompt.split('\n\n')[-1])
+            name = agent.cfg['agent']
+            observed.append((name, payload, agent._conversation))
 
-        with patch.object(ExternalDiplomatBackend, '_request', autospec=True, side_effect=native_response):
+            def submit(action, arguments):
+                receipt = server.dispatch('tools/call', {'name':'submit','arguments':{'action':action,'arguments':arguments}})
+                self.assertFalse(receipt.get('isError'), receipt)
+                return json.loads(receipt['content'][0]['text'])
+
+            response = ''
+            if 'personal_panel' in payload and 'invitation' not in payload:
+                self.assertTrue(submit('query', {'panel':'state'})['ok'])
+                self.assertTrue(submit('end_turn', {})['ok'])
+            elif 'invitation' in payload:
+                self.assertIn('remaining', submit('review_invitation', {'panel':'history'}))
+                self.assertTrue(submit('decide_invitation', {'accept':True})['accept'])
+            else:
+                self.assertTrue(submit('end_audience', {})['done'])
+                response = '请核查今期税收。'
+            return {'conversation_id':conversations[name],'response':response}
+
+        transcript = [{'speaker':'monarch','text':'早期隐藏发言'},{'speaker':'monarch','text':'今日请核查税收'}]
+        history = AudienceReplay(transcript_cursor=1)
+        with patch.object(ExternalDiplomatAgent, '_run', autospec=True, side_effect=run), patch(
+                'clients.external_agent.fingerprint', return_value={'sha256':'opaque','size':1}):
             host.cycle()
-        self.assertCountEqual(observed, [('codex','gpt-6.1-sol'), ('agy','gemini-4-neon-high')])
-        for client in host.diplomat_clients.values():
-            self.assertIsInstance(client._provider(), ExternalDiplomatBackend)
-            self.assertNotIn('api_key', client.cfg)
-            self.assertNotIn('base_url', client.cfg)
-            self.assertEqual(client.cfg['ctx_compact'], 'off')
-            self.assertTrue(client.state.replay)
-            with patch('clients.llm.ctx.slide', side_effect=AssertionError('external history must be kept')):
-                client._compact(None, None, None, None, None)
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / 'external.json'
-            host.save(path)
-            loaded = GameHost.load(path, cfg)
-        self.assertEqual(loaded.diplomat_clients[SU]._provider().model, 'gpt-6.1-sol')
-        self.assertEqual(loaded.diplomat_clients[ZHANG]._provider().model, 'gemini-4-neon-high')
+            self.assertTrue(all(len(c.external_agent.history) == 1 for c in host.diplomat_clients.values()))
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / 'external.json'
+                host.save(path)
+                for c in host.diplomat_clients.values():
+                    c.external_agent._reset_conversation()
+                loaded = GameHost.load(path, cfg)
+                visitor = DiplomatTurn(loaded.session, loaded.diplomat_clients[SU], SU, ZHOU)
+                transcript_path = Path(directory) / 'agent.jsonl'
+                checkpoint = {'sha256':'opaque','size':1}
+                with (patch('clients.external_agent.context_file', return_value=transcript_path),
+                      patch('clients.external_agent.fingerprint',
+                            side_effect=[{'sha256':'extended','size':2}, checkpoint]),
+                      patch('clients.external_agent.trim_tail', return_value=True) as trim):
+                    self.assertTrue(loaded.session._invite_consent(
+                        visitor, {'role':'monarch','text':'请来议税'}, lambda *a,**kw:None))
+                    trim.assert_called_once_with(transcript_path, checkpoint)
+                result = audience_reply(visitor.client, '你是纵横家', {'period':visitor.period,'role':'monarch'},
+                                        transcript, panels=lambda:['本轮面板'], round_number=2, court=False,
+                                        report_retry=lambda exc,_: self.fail(str(exc)), replay=history)
+                self.assertTrue(result['done'])
+        first = [item for item in observed if 'invitation' not in item[1] and 'latest_speech' not in item[1]]
+        self.assertCountEqual([name for name, payload, prior in first], ['codex','agy'])
+        self.assertTrue(all(prior is None for name, payload, prior in first))
+        self.assertEqual(observed[-2][2], conversations['codex'])
+        self.assertEqual(observed[-1][2], conversations['codex'])
+        self.assertEqual(observed[-1][1]['latest_speech'], [transcript[1]])
 
     def test_local_gifts_reduce_pending_funding_and_outside_gifts_stay_separate(self):
         cfg = config()
