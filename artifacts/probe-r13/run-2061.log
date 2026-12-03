@@ -1,0 +1,97 @@
+{"seed": 2061, "size": 20, "mode": "sample"}
+{"seed": 2061, "mode": "sample", "turn": 10, "seconds": 51.5}
+{"seed": 2061, "mode": "sample", "turn": 20, "seconds": 105.5}
+{"seed": 2061, "mode": "sample", "turn": 30, "seconds": 184.8}
+{"seed": 2061, "mode": "sample", "turn": 40, "seconds": 288.9}
+{"seed": 2061, "mode": "sample", "turn": 50, "seconds": 451.4}
+{"seed": 2061, "mode": "sample", "turn": 60, "seconds": 638.4}
+{"seed": 2061, "mode": "sample", "turn": 70, "seconds": 841.3}
+{"seed": 2061, "mode": "sample", "turn": 80, "seconds": 1051.7}
+{"seed": 2061, "mode": "sample", "turn": 90, "seconds": 1291.6}
+{"seed": 2061, "mode": "sample", "turn": 100, "seconds": 1587.3}
+{"seed": 2061, "mode": "sample", "turn": 110, "seconds": 1839.7}
+{"seed": 2061, "mode": "sample", "turn": 120, "seconds": 2051.7}
+{"done": 2061, "S": 20487.316, "rule": 25192.596, "ratio": 0.813}
+{
+ "checkpoint": null,
+ "sample": {
+  "worlds": 1,
+  "model_S": 20487.316,
+  "rule_S": 25192.596,
+  "ratio": 0.8132,
+  "win_worlds": 0,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "greedy": {
+  "worlds": 4,
+  "model_S": 25953.982,
+  "rule_S": 29353.717,
+  "ratio": 0.8842,
+  "win_worlds": 0,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 2061,
+   "mode": "sample",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2053.0,
+   "path": "artifacts\\probe-r13\\world-2061.json",
+   "model_S": 20487.316,
+   "rule_S": 25192.596,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2073,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1761.4,
+   "path": "artifacts\\probe-r13\\world-2073.json",
+   "model_S": 25127.668,
+   "rule_S": 29882.632,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2763,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1904.0,
+   "path": "artifacts\\probe-r13\\world-2763.json",
+   "model_S": 25648.597,
+   "rule_S": 29129.766,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3123,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2043.9,
+   "path": "artifacts\\probe-r13\\world-3123.json",
+   "model_S": 28376.717,
+   "rule_S": 28907.393,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 7602,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1811.4,
+   "path": "artifacts\\probe-r13\\world-7602.json",
+   "model_S": 24662.946,
+   "rule_S": 29495.075,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

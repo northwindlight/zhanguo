@@ -1,0 +1,3682 @@
+{
+ "seed": 8888,
+ "mode": "greedy",
+ "size": 28,
+ "turns": 2,
+ "seconds": 24.7,
+ "checkpoints": {
+  "r10.pt": "b3e0b223bd0344ba4d2f6e199373a7e2015ed13179489467b1bfb49a1bbbd4e5",
+  "round13.pt": "ba8b1ef118cf0e08185004ef483fe8d24daf1995ab4eb15e491bb47d80d5c059"
+ },
+ "model_config": {
+  "width": 160,
+  "depth": 2,
+  "heads": 4,
+  "action_mode": "projects",
+  "critic": true,
+  "exec_prior_weight": 0.5,
+  "legal_mask": false,
+  "family_aux": true,
+  "family_weight": 1.0,
+  "family_loss_weight": 0.5
+ },
+ "plan": {
+  "1": "r10.pt",
+  "3": "r10.pt",
+  "5": "r10.pt",
+  "7": "r10.pt",
+  "0": "round13.pt",
+  "2": "round13.pt",
+  "4": "round13.pt",
+  "6": "round13.pt"
+ },
+ "feature_contract": "e9b6ddd750baf13ae2d03db02add0a0a195608cfd7d4742a888a535b16d6c27b",
+ "teacher_contract": "01dbcce1d19909a253db380b0012938a842c89db7fdd2e339c51207ca3b87cdf",
+ "implementation": "92a4e3dce348dd5d7d72e5d0fee1756d1e2c302f87366f050445a9e840e034b7",
+ "source": "92a4e3dce348dd5d7d72e5d0fee1756d1e2c302f87366f050445a9e840e034b7",
+ "config": {
+  "map_size": 28,
+  "seed": 8888,
+  "nations": [
+   {
+    "id": "scenario:n0",
+    "name": "国0",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "balanced",
+    "rule_seed": 8888
+   },
+   {
+    "id": "scenario:n1",
+    "name": "国1",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "buffer",
+    "rule_seed": 8889
+   },
+   {
+    "id": "scenario:n2",
+    "name": "国2",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "integrated",
+    "rule_seed": 8890
+   },
+   {
+    "id": "scenario:n3",
+    "name": "国3",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "merchant",
+    "rule_seed": 8891
+   },
+   {
+    "id": "scenario:n4",
+    "name": "国4",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "liquid",
+    "rule_seed": 8892
+   },
+   {
+    "id": "scenario:n5",
+    "name": "国5",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "balanced",
+    "rule_seed": 8893
+   },
+   {
+    "id": "scenario:n6",
+    "name": "国6",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "buffer",
+    "rule_seed": 8894
+   },
+   {
+    "id": "scenario:n7",
+    "name": "国7",
+    "client": "rule",
+    "rule_ai": "v13plus",
+    "rule_strategy": "integrated",
+    "rule_seed": 8895
+   }
+  ]
+ },
+ "seats": {
+  "scenario:n0": {
+   "role": "model",
+   "model": "round13.pt",
+   "version": "economy-project-probe",
+   "profile": "balanced",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "balanced",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "balanced",
+    "gold": 1258,
+    "land": 5,
+    "buildings": 11,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 705.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 10
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 10
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 10,
+    "sell": 4,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n0/land-15-6",
+     "ok": true,
+     "prob": 0.55858
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "ok": true,
+     "prob": 0.533666
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "ok": true,
+     "prob": 0.712746
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n0/land-15-5",
+     "ok": true,
+     "prob": 0.482152
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "ok": true,
+     "prob": 0.973727
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-6",
+     "ok": true,
+     "prob": 0.541729
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "ok": true,
+     "prob": 0.42023
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "ok": true,
+     "prob": 0.465898
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "ok": true,
+     "prob": 0.655931
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-5",
+     "ok": true,
+     "prob": 0.973774
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n0/land-15-6",
+     "prob": 0.55858,
+     "entropy": 0.838809,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "prob": 0.533666,
+     "entropy": 1.147096,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "prob": 0.712746,
+     "entropy": 0.895578,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-15-5",
+     "prob": 0.482152,
+     "entropy": 0.907451,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "prob": 0.973727,
+     "entropy": 0.129556,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-6",
+     "prob": 0.541729,
+     "entropy": 1.529983,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "prob": 0.42023,
+     "entropy": 1.457562,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "prob": 0.465898,
+     "entropy": 1.271766,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "prob": 0.655931,
+     "entropy": 0.935304,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-5",
+     "prob": 0.973774,
+     "entropy": 0.145823,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n0/land-15-6",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-15-5",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-6",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-16-6",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n0/land-14-6",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n0/land-15-7",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n0/land-15-5",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1382,
+     "land": 5,
+     "assets": 2430.7114
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 7.8296,
+     "military": 0,
+     "administration": 0,
+     "cash": 1258,
+     "land": 5,
+     "assets": 2418.541
+    }
+   ]
+  },
+  "scenario:n1": {
+   "role": "model",
+   "model": "r10.pt",
+   "version": "economy-project-probe",
+   "profile": "buffer",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "buffer",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "buffer",
+    "gold": 991,
+    "land": 5,
+    "buildings": 11,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 935.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 10
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 10
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 10,
+    "sell": 6,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n1/land-20-8",
+     "ok": true,
+     "prob": 0.532126
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "ok": true,
+     "prob": 0.749162
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n1/land-20-7",
+     "ok": true,
+     "prob": 0.901895
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n1/land-21-8",
+     "ok": true,
+     "prob": 0.551341
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "ok": true,
+     "prob": 0.976628
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "ok": true,
+     "prob": 0.952254
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n1/land-20-7",
+     "ok": true,
+     "prob": 0.275211
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n1/land-20-8",
+     "ok": true,
+     "prob": 0.3919
+    },
+    {
+     "kind": "native:supply-factory",
+     "site": "scenario:n1/land-21-8",
+     "ok": true,
+     "prob": 0.646924
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "ok": true,
+     "prob": 0.887725
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n1/land-20-8",
+     "prob": 0.532126,
+     "entropy": 0.838724,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "prob": 0.749162,
+     "entropy": 0.746293,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-20-7",
+     "prob": 0.901895,
+     "entropy": 0.384346,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n1/land-21-8",
+     "prob": 0.551341,
+     "entropy": 0.863362,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "prob": 0.976628,
+     "entropy": 0.112298,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 0.999999,
+     "entropy": 1.2e-05,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "prob": 0.952254,
+     "entropy": 0.279747,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n1/land-20-7",
+     "prob": 0.275211,
+     "entropy": 1.741669,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n1/land-20-8",
+     "prob": 0.3919,
+     "entropy": 1.550439,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n1/land-21-8",
+     "prob": 0.646924,
+     "entropy": 1.021167,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "prob": 0.887725,
+     "entropy": 0.422032,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n1/land-20-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-20-7",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n1/land-21-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n1/land-20-9",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n1/land-20-7",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n1/land-20-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n1/land-21-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n1/land-19-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1217,
+     "land": 5,
+     "assets": 2410.878
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 12.0668,
+     "military": 0,
+     "administration": 0,
+     "cash": 991,
+     "land": 5,
+     "assets": 2378.828
+    }
+   ]
+  },
+  "scenario:n2": {
+   "role": "model",
+   "model": "round13.pt",
+   "version": "economy-project-probe",
+   "profile": "integrated",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "integrated",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "integrated",
+    "gold": 932,
+    "land": 5,
+    "buildings": 10,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 1032.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 9
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 9
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 3,
+    "build": 9,
+    "sell": 6,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n2/land-23-14",
+     "ok": true,
+     "prob": 0.99231
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-13",
+     "ok": true,
+     "prob": 0.262076
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-24-14",
+     "ok": true,
+     "prob": 0.350936
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-22-14",
+     "ok": true,
+     "prob": 0.51138
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-15",
+     "ok": true,
+     "prob": 0.999768
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-14",
+     "ok": true,
+     "prob": 0.84123
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n2/land-24-14",
+     "ok": true,
+     "prob": 0.655881
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-15",
+     "ok": true,
+     "prob": 0.972919
+    },
+    {
+     "kind": "native:supply-factory",
+     "site": "scenario:n2/land-23-13",
+     "ok": true,
+     "prob": 0.34992
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n2/land-23-14",
+     "prob": 0.99231,
+     "entropy": 0.056096,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-13",
+     "prob": 0.262076,
+     "entropy": 1.40632,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-24-14",
+     "prob": 0.350936,
+     "entropy": 1.114949,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-22-14",
+     "prob": 0.51138,
+     "entropy": 0.693734,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-15",
+     "prob": 0.999768,
+     "entropy": 0.002171,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-14",
+     "prob": 0.84123,
+     "entropy": 0.653005,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n2/land-24-14",
+     "prob": 0.655881,
+     "entropy": 0.714534,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-15",
+     "prob": 0.972919,
+     "entropy": 0.173283,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n2/land-23-13",
+     "prob": 0.34992,
+     "entropy": 1.438644,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 0.427938,
+     "entropy": 1.065541,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n2/land-23-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-13",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-24-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-22-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n2/land-23-15",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-14",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n2/land-24-14",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n2/land-23-15",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n2/land-23-13",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1125,
+     "land": 5,
+     "assets": 2359.4214
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 24.7114,
+     "military": 0,
+     "administration": 0,
+     "cash": 932,
+     "land": 5,
+     "assets": 2326.0621
+    }
+   ]
+  },
+  "scenario:n3": {
+   "role": "model",
+   "model": "r10.pt",
+   "version": "economy-project-probe",
+   "profile": "merchant",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "merchant",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "merchant",
+    "gold": 1074,
+    "land": 5,
+    "buildings": 10,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 915.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 9
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 9
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 9,
+    "sell": 4,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n3/land-20-20",
+     "ok": true,
+     "prob": 0.538283
+    },
+    {
+     "kind": "native:gold-mine",
+     "site": "scenario:n3/land-20-21",
+     "ok": true,
+     "prob": 0.801175
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n3/land-21-20",
+     "ok": true,
+     "prob": 0.950721
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-19",
+     "ok": true,
+     "prob": 0.946909
+    },
+    {
+     "kind": "native:supply-factory",
+     "site": "scenario:n3/land-19-20",
+     "ok": true,
+     "prob": 0.613903
+    },
+    {
+     "kind": "native:oil-well",
+     "site": "scenario:n3/land-20-21",
+     "ok": true,
+     "prob": 0.434756
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-20",
+     "ok": true,
+     "prob": 0.451747
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-21-20",
+     "ok": true,
+     "prob": 0.815894
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n3/land-20-19",
+     "ok": true,
+     "prob": 0.791247
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n3/land-20-20",
+     "prob": 0.538283,
+     "entropy": 0.843038,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:gold-mine",
+     "site": "scenario:n3/land-20-21",
+     "prob": 0.801175,
+     "entropy": 0.686208,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n3/land-21-20",
+     "prob": 0.950721,
+     "entropy": 0.22206,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-19",
+     "prob": 0.946909,
+     "entropy": 0.226896,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n3/land-19-20",
+     "prob": 0.613903,
+     "entropy": 0.790013,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 4e-06,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n3/land-20-21",
+     "prob": 0.434756,
+     "entropy": 1.318176,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-20",
+     "prob": 0.451747,
+     "entropy": 1.301958,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-21-20",
+     "prob": 0.815894,
+     "entropy": 0.66757,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n3/land-20-19",
+     "prob": 0.791247,
+     "entropy": 0.76827,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 0.794798,
+     "entropy": 0.63089,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n3/land-20-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:gold-mine",
+     "site": "scenario:n3/land-20-21",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n3/land-21-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-19",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:supply-factory",
+     "site": "scenario:n3/land-19-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:oil-well",
+     "site": "scenario:n3/land-20-21",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-20-20",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n3/land-21-20",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n3/land-20-19",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1205,
+     "land": 5,
+     "assets": 2382.7286
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 19.8837,
+     "military": 0,
+     "administration": 0,
+     "cash": 1074,
+     "land": 5,
+     "assets": 2375.5591
+    }
+   ]
+  },
+  "scenario:n4": {
+   "role": "model",
+   "model": "round13.pt",
+   "version": "economy-project-probe",
+   "profile": "liquid",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "liquid",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "liquid",
+    "gold": 1252,
+    "land": 5,
+    "buildings": 10,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 688.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 9
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 9
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 9,
+    "sell": 4,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n4/land-14-23",
+     "ok": true,
+     "prob": 0.962815
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "ok": true,
+     "prob": 0.466364
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "ok": true,
+     "prob": 0.965677
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-24",
+     "ok": true,
+     "prob": 0.814053
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n4/land-13-23",
+     "ok": true,
+     "prob": 0.956355
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-23",
+     "ok": true,
+     "prob": 0.54718
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "ok": true,
+     "prob": 0.371191
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "ok": true,
+     "prob": 0.80814
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-24",
+     "ok": true,
+     "prob": 0.473989
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n4/land-14-23",
+     "prob": 0.962815,
+     "entropy": 0.202301,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "prob": 0.466364,
+     "entropy": 0.958639,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "prob": 0.965677,
+     "entropy": 0.175119,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-24",
+     "prob": 0.814053,
+     "entropy": 0.636556,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n4/land-13-23",
+     "prob": 0.956355,
+     "entropy": 0.204136,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-23",
+     "prob": 0.54718,
+     "entropy": 1.479871,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "prob": 0.371191,
+     "entropy": 1.403865,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "prob": 0.80814,
+     "entropy": 0.807283,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-24",
+     "prob": 0.473989,
+     "entropy": 1.40353,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 0.478409,
+     "entropy": 1.084726,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n4/land-14-23",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-24",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n4/land-13-23",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-23",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-14-22",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n4/land-15-23",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n4/land-14-24",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1370,
+     "land": 5,
+     "assets": 2422.4742
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 8.174,
+     "military": 0,
+     "administration": 0,
+     "cash": 1252,
+     "land": 5,
+     "assets": 2406.6482
+    }
+   ]
+  },
+  "scenario:n5": {
+   "role": "model",
+   "model": "r10.pt",
+   "version": "economy-project-probe",
+   "profile": "balanced",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "balanced",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "balanced",
+    "gold": 1310,
+    "land": 5,
+    "buildings": 11,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 653.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 10
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 10
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 10,
+    "sell": 4,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n5/land-8-20",
+     "ok": true,
+     "prob": 0.36986
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n5/land-9-20",
+     "ok": true,
+     "prob": 0.323986
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-21",
+     "ok": true,
+     "prob": 0.442019
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "ok": true,
+     "prob": 0.823956
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "ok": true,
+     "prob": 0.945217
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-20",
+     "ok": true,
+     "prob": 0.404806
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "ok": true,
+     "prob": 0.666402
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "ok": true,
+     "prob": 0.377618
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-9-20",
+     "ok": true,
+     "prob": 0.550177
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n5/land-8-21",
+     "ok": true,
+     "prob": 0.894414
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n5/land-8-20",
+     "prob": 0.36986,
+     "entropy": 1.291772,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n5/land-9-20",
+     "prob": 0.323986,
+     "entropy": 1.495648,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-21",
+     "prob": 0.442019,
+     "entropy": 1.117964,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "prob": 0.823956,
+     "entropy": 0.604421,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "prob": 0.945217,
+     "entropy": 0.230513,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-20",
+     "prob": 0.404806,
+     "entropy": 1.609727,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "prob": 0.666402,
+     "entropy": 1.164956,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "prob": 0.377618,
+     "entropy": 1.353941,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-9-20",
+     "prob": 0.550177,
+     "entropy": 1.064026,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n5/land-8-21",
+     "prob": 0.894414,
+     "entropy": 0.377542,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n5/land-8-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n5/land-9-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-21",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-20",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-7-20",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-8-19",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n5/land-9-20",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n5/land-8-21",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1410,
+     "land": 5,
+     "assets": 2448.7114
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 8.1072,
+     "military": 0,
+     "administration": 0,
+     "cash": 1310,
+     "land": 5,
+     "assets": 2450.8186
+    }
+   ]
+  },
+  "scenario:n6": {
+   "role": "model",
+   "model": "round13.pt",
+   "version": "economy-project-probe",
+   "profile": "buffer",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "buffer",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "buffer",
+    "gold": 1148,
+    "land": 5,
+    "buildings": 11,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 782.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 10
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 10
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 10,
+    "sell": 8,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n6/land-5-14",
+     "ok": true,
+     "prob": 0.297689
+    },
+    {
+     "kind": "native:gold-mine",
+     "site": "scenario:n6/land-6-14",
+     "ok": true,
+     "prob": 0.896974
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "ok": true,
+     "prob": 0.334456
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-15",
+     "ok": true,
+     "prob": 0.476886
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-4-14",
+     "ok": true,
+     "prob": 0.952614
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-14",
+     "ok": true,
+     "prob": 0.519072
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "ok": true,
+     "prob": 0.934186
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n6/land-4-14",
+     "ok": true,
+     "prob": 0.419361
+    },
+    {
+     "kind": "native:farm",
+     "site": "scenario:n6/land-5-15",
+     "ok": true,
+     "prob": 0.68469
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n6/land-6-14",
+     "ok": true,
+     "prob": 0.977996
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n6/land-5-14",
+     "prob": 0.297689,
+     "entropy": 1.381315,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:gold-mine",
+     "site": "scenario:n6/land-6-14",
+     "prob": 0.896974,
+     "entropy": 0.458569,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "prob": 0.334456,
+     "entropy": 1.236118,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-15",
+     "prob": 0.476886,
+     "entropy": 0.891455,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-4-14",
+     "prob": 0.952614,
+     "entropy": 0.201056,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-14",
+     "prob": 0.519072,
+     "entropy": 0.979845,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "prob": 0.934186,
+     "entropy": 0.344098,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n6/land-4-14",
+     "prob": 0.419361,
+     "entropy": 1.233942,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n6/land-5-15",
+     "prob": 0.68469,
+     "entropy": 0.84578,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n6/land-6-14",
+     "prob": 0.977996,
+     "entropy": 0.120926,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n6/land-5-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:gold-mine",
+     "site": "scenario:n6/land-6-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-15",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-4-14",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-14",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n6/land-5-13",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n6/land-4-14",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:farm",
+     "site": "scenario:n6/land-5-15",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n6/land-6-14",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1213,
+     "land": 5,
+     "assets": 2411.878
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 15.7629,
+     "military": 0,
+     "administration": 0,
+     "cash": 1148,
+     "land": 5,
+     "assets": 2410.6005
+    }
+   ]
+  },
+  "scenario:n7": {
+   "role": "model",
+   "model": "r10.pt",
+   "version": "economy-project-probe",
+   "profile": "integrated",
+   "S": 0,
+   "tail_dS": 0.0,
+   "initial": {
+    "version": "economy-project-probe",
+    "profile": "integrated",
+    "gold": 1500,
+    "land": 5,
+    "buildings": 1,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {}
+   },
+   "final": {
+    "version": "economy-project-probe",
+    "profile": "integrated",
+    "gold": 1304,
+    "land": 5,
+    "buildings": 10,
+    "army": 0,
+    "report": {},
+    "consumption": 0,
+    "investment": 619.0,
+    "failures": {},
+    "truncated": 0,
+    "project_failures": 0,
+    "economic_actions": {
+     "build": 9
+    }
+   },
+   "milestones": {},
+   "failures": {},
+   "project_failures": 0,
+   "truncated": 0,
+   "economic_actions": {
+    "build": 9
+   },
+   "actions": {
+    "plan": 2,
+    "buy": 1,
+    "build": 9,
+    "sell": 8,
+    "end_turn": 2
+   },
+   "choices": [
+    {
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n7/land-8-8",
+     "ok": true,
+     "prob": 0.802392
+    },
+    {
+     "kind": "native:mine",
+     "site": "scenario:n7/land-9-8",
+     "ok": true,
+     "prob": 0.60371
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "ok": true,
+     "prob": 0.503987
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "ok": true,
+     "prob": 0.953934
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-9",
+     "ok": true,
+     "prob": 0.861117
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-8",
+     "ok": true,
+     "prob": 0.71128
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "ok": true,
+     "prob": 0.340887
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "ok": true,
+     "prob": 0.501699
+    },
+    {
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-9-8",
+     "ok": true,
+     "prob": 0.988922
+    }
+   ],
+   "decisions": [
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n7/land-8-8",
+     "prob": 0.802392,
+     "entropy": 0.719022,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n7/land-9-8",
+     "prob": 0.60371,
+     "entropy": 1.152082,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "prob": 0.503987,
+     "entropy": 0.833534,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "prob": 0.953934,
+     "entropy": 0.226128,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-9",
+     "prob": 0.861117,
+     "entropy": 0.414417,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 1,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 1.0,
+     "entropy": 0.0,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-8",
+     "prob": 0.71128,
+     "entropy": 0.989028,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "prob": 0.340887,
+     "entropy": 1.155221,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "prob": 0.501699,
+     "entropy": 0.750048,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-9-8",
+     "prob": 0.988922,
+     "entropy": 0.066439,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    },
+    {
+     "turn": 2,
+     "action": "finish",
+     "kind": null,
+     "site": null,
+     "prob": 0.574345,
+     "entropy": 0.852589,
+     "candidates": 96,
+     "ok": true,
+     "executed": true
+    }
+   ],
+   "events": [
+    {
+     "turn": 1,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "buy",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:oil-power-plant",
+     "site": "scenario:n7/land-8-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:mine",
+     "site": "scenario:n7/land-9-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-9",
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 1,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "plan",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-8-7",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-7-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "build",
+     "kind": "native:lumber-camp",
+     "site": "scenario:n7/land-9-8",
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "sell",
+     "kind": null,
+     "site": null,
+     "ok": true
+    },
+    {
+     "turn": 2,
+     "action": "end_turn",
+     "kind": null,
+     "site": null,
+     "ok": true
+    }
+   ],
+   "trace": [
+    {
+     "turn": 1,
+     "dS": 0,
+     "S": 0,
+     "gdp": 0,
+     "military": 0,
+     "administration": 0,
+     "cash": 1351,
+     "land": 5,
+     "assets": 2435.4214
+    },
+    {
+     "turn": 2,
+     "dS": 0,
+     "S": 0,
+     "gdp": 8.1072,
+     "military": 0,
+     "administration": 0,
+     "cash": 1304,
+     "land": 5,
+     "assets": 2432.4338
+    }
+   ]
+  }
+ },
+ "groups": {
+  "round13.pt": 0.0,
+  "r10.pt": 0.0
+ },
+ "history": [
+  {
+   "turn": 2,
+   "countries": {
+    "scenario:n0": {
+     "version": "economy-project-probe",
+     "profile": "balanced",
+     "gold": 1258,
+     "land": 5,
+     "buildings": 11,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 705.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 10
+     }
+    },
+    "scenario:n1": {
+     "version": "economy-project-probe",
+     "profile": "buffer",
+     "gold": 991,
+     "land": 5,
+     "buildings": 11,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 935.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 10
+     }
+    },
+    "scenario:n2": {
+     "version": "economy-project-probe",
+     "profile": "integrated",
+     "gold": 932,
+     "land": 5,
+     "buildings": 10,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 1032.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 9
+     }
+    },
+    "scenario:n3": {
+     "version": "economy-project-probe",
+     "profile": "merchant",
+     "gold": 1074,
+     "land": 5,
+     "buildings": 10,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 915.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 9
+     }
+    },
+    "scenario:n4": {
+     "version": "economy-project-probe",
+     "profile": "liquid",
+     "gold": 1252,
+     "land": 5,
+     "buildings": 10,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 688.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 9
+     }
+    },
+    "scenario:n5": {
+     "version": "economy-project-probe",
+     "profile": "balanced",
+     "gold": 1310,
+     "land": 5,
+     "buildings": 11,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 653.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 10
+     }
+    },
+    "scenario:n6": {
+     "version": "economy-project-probe",
+     "profile": "buffer",
+     "gold": 1148,
+     "land": 5,
+     "buildings": 11,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 782.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 10
+     }
+    },
+    "scenario:n7": {
+     "version": "economy-project-probe",
+     "profile": "integrated",
+     "gold": 1304,
+     "land": 5,
+     "buildings": 10,
+     "army": 0,
+     "report": {},
+     "consumption": 0,
+     "investment": 619.0,
+     "failures": {},
+     "truncated": 0,
+     "project_failures": 0,
+     "economic_actions": {
+      "build": 9
+     }
+    }
+   }
+  }
+ ],
+ "production": {
+  "scenario:n0": {
+   "energy-shortage": 1,
+   "under-construction": 10,
+   "running": 6
+  },
+  "scenario:n1": {
+   "energy-shortage": 1,
+   "under-construction": 10,
+   "running": 6
+  },
+  "scenario:n2": {
+   "energy-shortage": 1,
+   "under-construction": 9,
+   "running": 6
+  },
+  "scenario:n3": {
+   "energy-shortage": 1,
+   "under-construction": 9,
+   "running": 6
+  },
+  "scenario:n4": {
+   "energy-shortage": 1,
+   "under-construction": 9,
+   "running": 6
+  },
+  "scenario:n5": {
+   "energy-shortage": 1,
+   "under-construction": 10,
+   "running": 6
+  },
+  "scenario:n6": {
+   "energy-shortage": 1,
+   "under-construction": 10,
+   "running": 6
+  },
+  "scenario:n7": {
+   "energy-shortage": 1,
+   "under-construction": 9,
+   "running": 6
+  }
+ },
+ "supply_shortfalls": {
+  "scenario:n0": 0,
+  "scenario:n1": 0,
+  "scenario:n2": 0,
+  "scenario:n3": 0,
+  "scenario:n4": 0,
+  "scenario:n5": 0,
+  "scenario:n6": 0,
+  "scenario:n7": 0
+ },
+ "net_production_at_initial_prices": {
+  "scenario:n0": 8.5,
+  "scenario:n1": 12.5,
+  "scenario:n2": 24.0,
+  "scenario:n3": 21.0,
+  "scenario:n4": 9.0,
+  "scenario:n5": 8.5,
+  "scenario:n6": 16.0,
+  "scenario:n7": 8.5
+ },
+ "late": {
+  "scenario:n0": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 3.9148,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1320.0,
+   "land_gained": 0,
+   "asset_change": 2418.541
+  },
+  "scenario:n1": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 6.0334,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1104.0,
+   "land_gained": 0,
+   "asset_change": 2378.828
+  },
+  "scenario:n2": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 12.3557,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1028.5,
+   "land_gained": 0,
+   "asset_change": 2326.0621
+  },
+  "scenario:n3": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 9.9419,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1139.5,
+   "land_gained": 0,
+   "asset_change": 2375.5591
+  },
+  "scenario:n4": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 4.087,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1311.0,
+   "land_gained": 0,
+   "asset_change": 2406.6482
+  },
+  "scenario:n5": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 4.0536,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1360.0,
+   "land_gained": 0,
+   "asset_change": 2450.8186
+  },
+  "scenario:n6": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 7.8815,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1180.5,
+   "land_gained": 0,
+   "asset_change": 2410.6005
+  },
+  "scenario:n7": {
+   "window": 2,
+   "mean_dS": 0.0,
+   "S": 0,
+   "mean_gdp": 4.0536,
+   "military": 0,
+   "administration": 0,
+   "mean_cash": 1327.5,
+   "land_gained": 0,
+   "asset_change": 2432.4338
+  }
+ }
+}

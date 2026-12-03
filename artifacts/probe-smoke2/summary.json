@@ -1,0 +1,83 @@
+{
+ "labels": [
+  "r10.pt",
+  "round13.pt"
+ ],
+ "learners": [
+  "r10.pt",
+  "round13.pt"
+ ],
+ "sample": {},
+ "greedy": {
+  "worlds": 1,
+  "mean_S": {
+   "r10.pt": 0.0,
+   "round13.pt": 0.0
+  },
+  "share": {
+   "r10.pt": 0.0,
+   "round13.pt": 0.0
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "paired": {
+   "first": "r10.pt",
+   "second": "round13.pt",
+   "first_wins": 0,
+   "second_wins": 0,
+   "ties": 1,
+   "mean_ratio": 0.0,
+   "per_world": [
+    {
+     "seed": 8888,
+     "first": 0.0,
+     "second": 0.0
+    }
+   ]
+  }
+ },
+ "all": {
+  "worlds": 1,
+  "mean_S": {
+   "r10.pt": 0.0,
+   "round13.pt": 0.0
+  },
+  "share": {
+   "r10.pt": 0.0,
+   "round13.pt": 0.0
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "paired": {
+   "first": "r10.pt",
+   "second": "round13.pt",
+   "first_wins": 0,
+   "second_wins": 0,
+   "ties": 1,
+   "mean_ratio": 0.0,
+   "per_world": [
+    {
+     "seed": 8888,
+     "first": 0.0,
+     "second": 0.0
+    }
+   ]
+  }
+ },
+ "worlds": [
+  {
+   "seed": 8888,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 2,
+   "seconds": 24.7,
+   "path": "artifacts\\probe-smoke2\\world-8888.json",
+   "groups": {
+    "round13.pt": 0.0,
+    "r10.pt": 0.0
+   },
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

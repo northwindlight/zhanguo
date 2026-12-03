@@ -1,0 +1,41 @@
+{"seed": 7602, "size": 20, "mode": "greedy"}
+{"seed": 7602, "mode": "greedy", "turn": 10, "seconds": 19.7}
+{"seed": 7602, "mode": "greedy", "turn": 20, "seconds": 42.8}
+{"seed": 7602, "mode": "greedy", "turn": 30, "seconds": 75.0}
+{"seed": 7602, "mode": "greedy", "turn": 40, "seconds": 115.5}
+{"seed": 7602, "mode": "greedy", "turn": 50, "seconds": 167.9}
+{"seed": 7602, "mode": "greedy", "turn": 60, "seconds": 282.5}
+{"seed": 7602, "mode": "greedy", "turn": 70, "seconds": 472.7}
+{"seed": 7602, "mode": "greedy", "turn": 80, "seconds": 744.0}
+{"seed": 7602, "mode": "greedy", "turn": 90, "seconds": 999.9}
+{"seed": 7602, "mode": "greedy", "turn": 100, "seconds": 1271.9}
+{"seed": 7602, "mode": "greedy", "turn": 110, "seconds": 1528.4}
+{"seed": 7602, "mode": "greedy", "turn": 120, "seconds": 1809.4}
+{"done": 7602, "S": 24662.946, "rule": 29495.075, "ratio": 0.836}
+{
+ "checkpoint": null,
+ "sample": {},
+ "greedy": {
+  "worlds": 1,
+  "model_S": 24662.946,
+  "rule_S": 29495.075,
+  "ratio": 0.8362,
+  "win_worlds": 0,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 7602,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1811.4,
+   "path": "artifacts\\probe-r13\\world-7602.json",
+   "model_S": 24662.946,
+   "rule_S": 29495.075,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

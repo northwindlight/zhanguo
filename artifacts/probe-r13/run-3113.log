@@ -1,0 +1,157 @@
+{"seed": 3113, "size": 28, "mode": "greedy"}
+{"seed": 3113, "mode": "greedy", "turn": 10, "seconds": 51.6}
+{"seed": 3113, "mode": "greedy", "turn": 20, "seconds": 106.3}
+{"seed": 3113, "mode": "greedy", "turn": 30, "seconds": 188.5}
+{"seed": 3113, "mode": "greedy", "turn": 40, "seconds": 299.5}
+{"seed": 3113, "mode": "greedy", "turn": 50, "seconds": 471.8}
+{"seed": 3113, "mode": "greedy", "turn": 60, "seconds": 664.5}
+{"seed": 3113, "mode": "greedy", "turn": 70, "seconds": 910.5}
+{"seed": 3113, "mode": "greedy", "turn": 80, "seconds": 1230.4}
+{"seed": 3113, "mode": "greedy", "turn": 90, "seconds": 1696.2}
+{"seed": 3113, "mode": "greedy", "turn": 100, "seconds": 2122.5}
+{"seed": 3113, "mode": "greedy", "turn": 110, "seconds": 2532.5}
+{"seed": 3113, "mode": "greedy", "turn": 120, "seconds": 3021.9}
+{"done": 3113, "S": 27220.879, "rule": 37523.367, "ratio": 0.725}
+{
+ "checkpoint": null,
+ "sample": {
+  "worlds": 4,
+  "model_S": 25146.566,
+  "rule_S": 25803.202,
+  "ratio": 0.9746,
+  "win_worlds": 2,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "greedy": {
+  "worlds": 6,
+  "model_S": 27036.575,
+  "rule_S": 30063.777,
+  "ratio": 0.8993,
+  "win_worlds": 1,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 1493,
+   "mode": "sample",
+   "size": 28,
+   "turns": 120,
+   "seconds": 2603.9,
+   "path": "artifacts\\probe-r13\\world-1493.json",
+   "model_S": 18613.746,
+   "rule_S": 28246.699,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 1957,
+   "mode": "sample",
+   "size": 24,
+   "turns": 120,
+   "seconds": 2636.9,
+   "path": "artifacts\\probe-r13\\world-1957.json",
+   "model_S": 29514.977,
+   "rule_S": 24069.007,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2061,
+   "mode": "sample",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2053.0,
+   "path": "artifacts\\probe-r13\\world-2061.json",
+   "model_S": 20487.316,
+   "rule_S": 25192.596,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2073,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1761.4,
+   "path": "artifacts\\probe-r13\\world-2073.json",
+   "model_S": 25127.668,
+   "rule_S": 29882.632,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2763,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1904.0,
+   "path": "artifacts\\probe-r13\\world-2763.json",
+   "model_S": 25648.597,
+   "rule_S": 29129.766,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3113,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 120,
+   "seconds": 3025.0,
+   "path": "artifacts\\probe-r13\\world-3113.json",
+   "model_S": 27220.879,
+   "rule_S": 37523.367,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3123,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2043.9,
+   "path": "artifacts\\probe-r13\\world-3123.json",
+   "model_S": 28376.717,
+   "rule_S": 28907.393,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 4109,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 120,
+   "seconds": 2716.7,
+   "path": "artifacts\\probe-r13\\world-4109.json",
+   "model_S": 31182.641,
+   "rule_S": 25444.43,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 499,
+   "mode": "sample",
+   "size": 24,
+   "turns": 120,
+   "seconds": 2668.0,
+   "path": "artifacts\\probe-r13\\world-499.json",
+   "model_S": 31970.224,
+   "rule_S": 25704.506,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 7602,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1811.4,
+   "path": "artifacts\\probe-r13\\world-7602.json",
+   "model_S": 24662.946,
+   "rule_S": 29495.075,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

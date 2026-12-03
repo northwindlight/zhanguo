@@ -1,0 +1,77 @@
+{"seed": 3123, "size": 20, "mode": "greedy"}
+{"seed": 3123, "mode": "greedy", "turn": 10, "seconds": 52.5}
+{"seed": 3123, "mode": "greedy", "turn": 20, "seconds": 111.1}
+{"seed": 3123, "mode": "greedy", "turn": 30, "seconds": 196.6}
+{"seed": 3123, "mode": "greedy", "turn": 40, "seconds": 314.4}
+{"seed": 3123, "mode": "greedy", "turn": 50, "seconds": 508.6}
+{"seed": 3123, "mode": "greedy", "turn": 60, "seconds": 728.0}
+{"seed": 3123, "mode": "greedy", "turn": 70, "seconds": 944.1}
+{"seed": 3123, "mode": "greedy", "turn": 80, "seconds": 1162.9}
+{"seed": 3123, "mode": "greedy", "turn": 90, "seconds": 1423.1}
+{"seed": 3123, "mode": "greedy", "turn": 100, "seconds": 1685.2}
+{"seed": 3123, "mode": "greedy", "turn": 110, "seconds": 1896.4}
+{"seed": 3123, "mode": "greedy", "turn": 120, "seconds": 2042.6}
+{"done": 3123, "S": 28376.717, "rule": 28907.393, "ratio": 0.982}
+{
+ "checkpoint": null,
+ "sample": {},
+ "greedy": {
+  "worlds": 4,
+  "model_S": 25953.982,
+  "rule_S": 29353.717,
+  "ratio": 0.8842,
+  "win_worlds": 0,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 2073,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1761.4,
+   "path": "artifacts\\probe-r13\\world-2073.json",
+   "model_S": 25127.668,
+   "rule_S": 29882.632,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2763,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1904.0,
+   "path": "artifacts\\probe-r13\\world-2763.json",
+   "model_S": 25648.597,
+   "rule_S": 29129.766,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3123,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2043.9,
+   "path": "artifacts\\probe-r13\\world-3123.json",
+   "model_S": 28376.717,
+   "rule_S": 28907.393,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 7602,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1811.4,
+   "path": "artifacts\\probe-r13\\world-7602.json",
+   "model_S": 24662.946,
+   "rule_S": 29495.075,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "checkpoint": null,
+ "sample": {},
+ "greedy": {
+  "worlds": 1,
+  "model_S": 0.0,
+  "rule_S": 0.0,
+  "ratio": 0.0,
+  "win_worlds": 0,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 7601,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 3,
+   "seconds": 7.8,
+   "path": "artifacts\\probe-smoke\\world-7601.json",
+   "model_S": 0,
+   "rule_S": 0,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

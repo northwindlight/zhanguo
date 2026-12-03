@@ -1,0 +1,45 @@
+{
+ "warmup_turns": 60,
+ "timed_turns": 10,
+ "size": 24,
+ "warmup_cpu_seconds": 456.72,
+ "timed_cpu_seconds": 183.31,
+ "timed_cpu_per_turn": 18.331,
+ "phases": {
+  "encode": {
+   "n": 85,
+   "mean_ms": 748.16,
+   "p50_ms": 734.38,
+   "p90_ms": 937.5,
+   "max_ms": 1031.25
+  },
+  "forward": {
+   "n": 85,
+   "mean_ms": 40.07,
+   "p50_ms": 46.88,
+   "p90_ms": 62.5,
+   "max_ms": 78.12
+  },
+  "execute": {
+   "n": 45,
+   "mean_ms": 74.65,
+   "p50_ms": 78.12,
+   "p90_ms": 156.25,
+   "max_ms": 187.5
+  }
+ },
+ "candidates": {
+  "n": 85,
+  "mean_ms": 647447.06,
+  "p50_ms": 704000.0,
+  "p90_ms": 799000.0,
+  "max_ms": 818000.0
+ },
+ "context": {
+  "n": 85,
+  "mean_ms": 90329.41,
+  "p50_ms": 91000.0,
+  "p90_ms": 98000.0,
+  "max_ms": 100000.0
+ }
+}

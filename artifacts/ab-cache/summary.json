@@ -1,0 +1,54 @@
+{
+ "labels": [
+  "round13.pt",
+  "v13plus"
+ ],
+ "learners": [
+  "round13.pt"
+ ],
+ "sample": {},
+ "greedy": {
+  "worlds": 1,
+  "mean_S": {
+   "round13.pt": 9548.387,
+   "v13plus": 7816.803
+  },
+  "share": {
+   "round13.pt": 0.5499,
+   "v13plus": 0.4501
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "ratio_vs_rule": 1.2215
+ },
+ "all": {
+  "worlds": 1,
+  "mean_S": {
+   "round13.pt": 9548.387,
+   "v13plus": 7816.803
+  },
+  "share": {
+   "round13.pt": 0.5499,
+   "v13plus": 0.4501
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "ratio_vs_rule": 1.2215
+ },
+ "worlds": [
+  {
+   "seed": 4242,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 60,
+   "seconds": 324.3,
+   "path": "artifacts\\ab-cache\\world-4242.json",
+   "groups": {
+    "v13plus": 7816.8029,
+    "round13.pt": 9548.387
+   },
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

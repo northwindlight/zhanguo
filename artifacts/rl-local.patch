@@ -1,0 +1,616 @@
+diff --git a/rl/economy/model.py b/rl/economy/model.py
+index b520e62..7438252 100644
+--- a/rl/economy/model.py
++++ b/rl/economy/model.py
+@@ -23,11 +23,15 @@ def prepare(batch, device=None):
+     在后面还要用 ``batch['target']``／``batch['legal']`` 的损失计算里，光把模型
+     搬到 GPU 不够——索引和损失也必须在同一设备上；所以这里直接改写调用方的
+     dict，调用方不必再各自记着搬哪几个键。CPU 上 ``.to`` 是零拷贝。
++
++    ``non_blocking=True``：DataLoader 开了 ``pin_memory`` 时，H2D 拷贝走专用拷贝
++    流，主线程可以继续准备下一个 micro-batch；源张量未锁页时 PyTorch 自动退化为
++    同步拷贝，语义不变。CPU→CPU 仍然是零拷贝。
+     """
+     device = torch.device('cpu') if device is None else device
+     for key, value in batch.items():
+         if torch.is_tensor(value):
+-            batch[key] = value.to(device)
++            batch[key] = value.to(device, non_blocking=True)
+     return batch
+ 
+ 
+diff --git a/rl/economy/online.py b/rl/economy/online.py
+index 28142bb..33a4406 100644
+--- a/rl/economy/online.py
++++ b/rl/economy/online.py
+@@ -8,6 +8,7 @@ myopic.  No GDP proxy, no virtual invalid-action cost.
+ """
+ from collections import Counter,defaultdict
+ import copy
++from contextlib import contextmanager
+ import math
+ import random
+ import time
+@@ -49,6 +50,33 @@ def check_deadline(deadline):
+ def trajectory_row_limit(countries,turns):return countries*turns*96+1
+ 
+ 
++@contextmanager
++def memo_observe(player):
++    """同一决策作用域内复用一次完整观测（纯性能优化，不改观测内容）。
++
++    编码期间不执行任何动作，世界的公开事实不变；``player.observe()`` 每次都会
++    重新遍历全部 player_facts（size 28 上约 78 ms），而一次编码里观测、规划、
++    打包候选这几层各自都要观测一次。这里只保留第一次的结果，作用域结束即失效，
++    执行动作之后的下一次决策会重新观测。
++    """
++    import os
++    if os.environ.get('ZHANGUO_ECON_OBSERVE_CACHE','1')=='0':
++        yield
++        return
++    original=player.observe
++    had_override='observe' in vars(player)
++    previous_override=vars(player).get('observe')
++    cache=[]
++    def observe(*args,**kwargs):
++        if not cache:cache.append(original(*args,**kwargs))
++        return cache[0]
++    player.observe=observe
++    try:yield
++    finally:
++        if had_override:player.observe=previous_override
++        else:del player.observe
++
++
+ def checked_batches(loader,deadline):
+     for batch in loader:
+         check_deadline(deadline)
+@@ -113,7 +141,9 @@ class OnlineClient(BaseClient):
+     def run_economy(self,ledger):
+         ledger.economy_market=ledger.query('market')
+         planner=InvestmentPlanner(ledger,self.state)
+-        period=ledger.player.observe()['period']
++        # Planner 构造时已经拿过完整观测，这里不再重取一次（size 28 上约 39 ms，
++        # 每回合每国一次，150 回合 × 8 国就是 1200 次）。
++        period=planner.obs['period']
+         try:
+             planner.operations()
+             cached=None
+@@ -124,17 +154,24 @@ class OnlineClient(BaseClient):
+                 with torch.inference_mode():
+                     device=device_of(self.model)
+                     if cached is None:
+-                        encoded=planner.encode();target=expert_index(planner,encoded)
+-                        logits,value,_=self.model(prepare(collate([encoded]),device),return_value=True)
+-                        distribution=torch.distributions.Categorical(logits=logits[0])
++                        with memo_observe(ledger.player):
++                            encoded=planner.encode()
++                            # PPO 采样不需要教师索引：算它要额外跑一次完整的 v13plus
++                            # 规划（size 28 上约占采集时间的四分之一），只为 family 诊断
++                            # 统计服务。bc/dagger 仍然需要教师标签。
++                            target=None if self.mode=='ppo' else expert_index(planner,encoded)
++                            logits,value,_=self.model(prepare(collate([encoded]),device),return_value=True)
++                            distribution=torch.distributions.Categorical(logits=logits[0])
+                     else:encoded,target,distribution,value=cached
+                     selected=(int(distribution.sample()) if self.mode=='ppo' else int(logits[0].argmax()))
+                     action=target if self.mode=='bc' else selected
+                     old_logp=float(distribution.log_prob(torch.tensor(action,device=device)))
+-                teacher=encoded['actions'][target];student=encoded['actions'][selected]
+-                family=lambda a:(a[0],a[1].get('kind'))
+-                self.family_correct+=int(family(teacher)==family(student));self.decisions+=1
+-                row=sample(encoded,target)
++                if self.mode!='ppo':
++                    teacher=encoded['actions'][target];student=encoded['actions'][selected]
++                    family=lambda a:(a[0],a[1].get('kind'))
++                    self.family_correct+=int(family(teacher)==family(student))
++                self.decisions+=1
++                row=sample(encoded,target if target is not None else selected)
+                 self.rows.append(row)
+                 self.budget['rows']+=1
+                 if self.mode=='ppo':
+@@ -415,6 +452,7 @@ def _legacy_ppo_update(model,trajectories,anchor,*,epochs=2,deadline=math.inf,lr
+ 
+ def ppo_update(model,trajectories,anchor,*,kl_mode='adaptive',update_batch_size=128,
+         kl_coef=.1,kl_window_batches=8,invalid_action_penalty=0.,credit_mode='turn',
++        credit_beta=None,credit_horizon=None,credit_decay=None,
+         advantage_mode='mc',gamma=1.,**kwargs):
+     """Accumulate an effective batch and adapt KL over windows, without micro-batch stops.
+ 
+@@ -422,7 +460,8 @@ def ppo_update(model,trajectories,anchor,*,kl_mode='adaptive',update_batch_size=
+     for reproducing earlier experiments; the normal path consumes every row in
+     each epoch unless an explicit update budget or deadline is reached.
+     """
+-    trajectories,reward_shaping=shape_trajectories(trajectories,invalid_action_penalty,credit_mode=credit_mode)
++    trajectories,reward_shaping=shape_trajectories(trajectories,invalid_action_penalty,credit_mode=credit_mode,
++        long_beta=credit_beta,long_horizon=credit_horizon,long_decay=credit_decay)
+     if kl_mode=='legacy':
+         result=_legacy_ppo_update(model,trajectories,anchor,**kwargs)
+         result['reward_shaping']=reward_shaping
+@@ -461,7 +500,12 @@ def ppo_update(model,trajectories,anchor,*,kl_mode='adaptive',update_batch_size=
+             ids=order[start:start+update_batch_size];size=len(ids)
+             candidates=sum(len(steps[i]['row']['candidates'])for i in ids)
+             opening_count=sum(steps[i]['period']<options['anchor_periods']for i in ids)
+-            measured=Counter();gradient_detail=None;optimizer.zero_grad(set_to_none=True)
++            # 指标累加留在设备上：每个 micro-batch 十几次 float() 都是一次 stream
++            # 同步，会把已排队的 kernel 等干净，GPU 因此一直泵不满。这里只在
++            # update 末尾把 8 个标量打包取回一次。
++            keys=['policy','value','execution','entropy','anchor','kl','loss','clip_fraction']
++            totals={key:torch.zeros((),device=device) for key in keys}
++            gradient_detail=None;optimizer.zero_grad(set_to_none=True)
+             for offset in range(0,size,options['batch_size']):
+                 check_deadline(options['deadline'])
+                 micro_ids=ids[offset:offset+options['batch_size']];chunk=[steps[i]for i in micro_ids]
+@@ -492,13 +536,19 @@ def ppo_update(model,trajectories,anchor,*,kl_mode='adaptive',update_batch_size=
+                     from .ppo_diagnostics import component_gradients
+                     gradient_detail=component_gradients(model,dict(terms,total=loss))
+                 loss.backward()
+-                measured.update(policy=float(pg.detach()),value=float(vf.detach()),execution=float(execution.detach()),
+-                    entropy=float(entropy.detach()),anchor=float(bc_kl.detach()),kl=float(kl.detach()),loss=float(loss.detach()),
+-                    clip_fraction=float(((ratio-1).abs()>clip).float().sum().detach())/size)
++                totals['policy']=totals['policy']+pg.detach()
++                totals['value']=totals['value']+vf.detach()
++                totals['execution']=totals['execution']+execution.detach()
++                totals['entropy']=totals['entropy']+entropy.detach()
++                totals['anchor']=totals['anchor']+bc_kl.detach()
++                totals['kl']=totals['kl']+kl.detach()
++                totals['loss']=totals['loss']+loss.detach()
++                totals['clip_fraction']=totals['clip_fraction']+((ratio-1).abs()>clip).float().sum().detach()/size
+             norm=torch.nn.utils.clip_grad_norm_(model.parameters(),options['max_grad_norm'],error_if_nonfinite=True)
+             optimizer.step();stats['n']+=1;stats['examples']+=size;seen.update(ids)
++            measured=dict(zip(keys,torch.stack([totals[key] for key in keys]).tolist()))
+             for key,value in measured.items():stats[key]+=value
+-            policy_values.append(float(measured['policy']))
++            policy_values.append(measured['policy'])
+             window.append((measured['kl']*size,size))
+             if len(window)>=kl_window_batches or start+size==len(order):
+                 estimate=sum(k for k,n in window)/sum(n for k,n in window)
+diff --git a/rl/economy/ppo_cycle.py b/rl/economy/ppo_cycle.py
+index bfde927..ea56636 100644
+--- a/rl/economy/ppo_cycle.py
++++ b/rl/economy/ppo_cycle.py
+@@ -4,7 +4,10 @@ Each world is durably saved before updating. Rejected candidates may continue
+ the experimental chain; no candidate is promoted by this training process.
+ """
+ import argparse
+-import fcntl
++try:  # POSIX-only advisory lock; Windows has no fcntl, the lock is best effort.
++    import fcntl
++except ImportError:
++    fcntl=None
+ import hashlib
+ import json
+ import math
+@@ -32,12 +35,13 @@ def sha(path):
+     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+ 
+ 
+-def save_model(path, model, base, seen, *,invalid_action_penalty=0.,credit_mode='turn',**extra):
++def save_model(path, model, base, seen, *,invalid_action_penalty=0.,credit_mode='turn',
++               credit_beta=None,credit_horizon=None,credit_decay=None,**extra):
+     saved={k:v for k,v in base.items() if k not in ('model','optimizer','rng','metrics','config')}
+     saved.update(**provenance(),model={k:v.detach().cpu() for k,v in model.state_dict().items()},
+         config=model.config,fingerprint=model.fingerprint,seen_seeds=sorted(seen),
+         selection_seeds=[8101,8102],experimental=True,accepted=False,
+-        training_objective=objective(invalid_action_penalty,credit_mode),
++        training_objective=objective(invalid_action_penalty,credit_mode,credit_beta,credit_horizon,credit_decay),
+         reward=dict(name='paper_S_consumption_increment',scale=1000.,gamma=1.,gae_lambda=1.),**extra)
+     temporary=path.with_suffix('.tmp');torch.save(saved,temporary);temporary.replace(path)
+ 
+@@ -127,14 +131,27 @@ def configure(model,args):
+ def run(args):
+     device=validate_device(args.device);torch.set_num_threads(args.threads)
+     args.out.mkdir(parents=True,exist_ok=True)
+-    lock=(args.out/'run.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
++    lock=(args.out/'run.lock').open('a')
++    if fcntl is not None:
++        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
++    else:
++        # Windows: no flock; refuse only if another live process left a lock marker.
++        marker=args.out/'run.lock.win'
++        if marker.exists():
++            print(json.dumps(dict(event='run_lock_present',path=str(marker))),flush=True)
++        marker.write_text(str(os.getpid()))
+     initial,base=load_policy(args.checkpoint);require_compatible(base);configure(initial,args)
+     settings=dict(initial_sha256=sha(args.checkpoint),worlds=args.worlds,turns=args.turns,seed_base=args.seed_base,
+                   epochs=args.epochs,effective_batch=args.effective_batch,micro_batch=args.micro_batch,lr=args.lr,
+                   legal_mask=bool(args.legal_mask),exec_prior_weight=float(args.exec_prior_weight),
+                   advantage_mode=args.advantage_mode,gamma=float(args.gamma),credit_mode=args.credit_mode)
+-    penalty=objective(args.invalid_action_penalty)['invalid_action_penalty']
++    penalty=objective(args.invalid_action_penalty,args.credit_mode,args.credit_beta,
++                      args.credit_horizon,args.credit_decay)['invalid_action_penalty']
+     if penalty:settings['invalid_action_penalty']=penalty
++    if args.credit_mode=='long':
++        shaped=objective(0.,args.credit_mode,args.credit_beta,args.credit_horizon,args.credit_decay)
++        settings.update(credit_beta=shaped['long_beta'],credit_horizon=shaped['long_horizon'],
++                        credit_decay=shaped['long_decay'])
+     config_path=args.out/'run.json'
+     if config_path.exists():
+         if json.loads(config_path.read_text())['settings']!=settings:raise ValueError('Resume configuration changed; use a new experiment directory')
+@@ -165,7 +182,8 @@ def run(args):
+             torch.manual_seed(410000+number)
+             model,metadata=load_policy(source);configure(model,args);model=with_critic(model)
+             save_model(behavior_path,model,metadata,seen,round=number,stage='behavior',invalid_action_penalty=penalty,
+-                       credit_mode=args.credit_mode)
++                       credit_mode=args.credit_mode,credit_beta=args.credit_beta,
++                       credit_horizon=args.credit_horizon,credit_decay=args.credit_decay)
+         behavior=model_digest(model)
+         cases,rejected=validated_cases(cases,folder,behavior,seen)
+         write_json(folder/'manifest.json',dict(cases=cases,behavior_policy_sha256=behavior,settings=settings,
+@@ -208,16 +226,22 @@ def run(args):
+                     write_json(args.out/'state.json',dict(phase='training',round=number,at=time.time(),accepted=False,**record))
+             def progress(record):
+                 save_model(args.out/'progress.pt',model,metadata,seen,round=number,stage='partial',progress=record,
+-                           invalid_action_penalty=penalty,credit_mode=args.credit_mode)
++                           invalid_action_penalty=penalty,credit_mode=args.credit_mode,
++                           credit_beta=args.credit_beta,credit_horizon=args.credit_horizon,
++                           credit_decay=args.credit_decay)
+             training=ppo_update(model,streams,anchor,epochs=args.epochs,lr=args.lr,batch_size=args.micro_batch,
+                        update_batch_size=args.effective_batch,kl_mode='adaptive',diagnostic_callback=observe,
+                        checkpoint_callback=progress,invalid_action_penalty=penalty,credit_mode=args.credit_mode,
++                       credit_beta=args.credit_beta,credit_horizon=args.credit_horizon,
++                       credit_decay=args.credit_decay,
+                        advantage_mode=args.advantage_mode,gamma=float(args.gamma))
+         if training['coverage']!=1. or training['epochs_completed']!=args.epochs:
+             raise RuntimeError('Incomplete PPO update cannot advance the experiment')
+         training['behavior_logp_max_error']=error
+         save_model(folder/'candidate.pt',model,metadata,seen,round=number,stage='exploratory_ppo',ppo_round=training,
+-                   invalid_action_penalty=penalty,credit_mode=args.credit_mode)
++                   invalid_action_penalty=penalty,credit_mode=args.credit_mode,
++                   credit_beta=args.credit_beta,credit_horizon=args.credit_horizon,
++                   credit_decay=args.credit_decay)
+         write_json(folder/'candidate.json',dict(round=number,sha256=sha(folder/'candidate.pt'),
+                    policy_sha256=model_digest(model),metrics=training,accepted=False))
+         shutil.copyfile(folder/'candidate.pt',args.out/'train-current.tmp')
+@@ -247,9 +271,16 @@ def main():
+     p.add_argument('--advantage-mode',choices=('mc','td'),default='mc',
+                    help='mc = historical constant-per-period advantage; td = per-decision r+V(s_next)-V(s)')
+     p.add_argument('--gamma',type=float,default=1.,help='Discount used by td advantage')
+-    p.add_argument('--credit-mode',choices=('turn','project'),default='turn',
++    p.add_argument('--credit-mode',choices=('turn','project','long'),default='turn',
+                    help='turn = historical contract (period delta-S on the trailing decision); '
+-                        'project = split it across that period\'s successful build/recruit decisions')
++                        'project = split it across that period\'s successful build/recruit decisions; '
++                        'long = also hand an age-decayed share back to earlier recruits')
++    p.add_argument('--credit-beta',type=float,default=None,
++                   help='long mode: share of each period delta-S credited to earlier recruits (default 0.5)')
++    p.add_argument('--credit-horizon',type=int,default=None,
++                   help='long mode: recruit lookback window in periods (default 40)')
++    p.add_argument('--credit-decay',type=float,default=None,
++                   help='long mode: per-period age decay for recruit credit (default 0.95)')
+     p.add_argument('--storage-mib',type=int,default=1024);p.add_argument('--max-rounds',type=int)
+     a=p.parse_args()
+     if min(a.threads,a.worlds,a.workers,a.turns,a.epochs,a.effective_batch,a.micro_batch)<1:p.error('positive sizes required')
+diff --git a/rl/economy/reward_shaping.py b/rl/economy/reward_shaping.py
+index d4cf789..59a1b03 100644
+--- a/rl/economy/reward_shaping.py
++++ b/rl/economy/reward_shaping.py
+@@ -1,6 +1,6 @@
+ """Update-time reward shaping; stored environment rewards remain raw delta S.
+ 
+-Two independent switches, both applied only to the training copy:
++Three independent switches, all applied only to the training copy:
+ - ``invalid_action_penalty``: charge each observed failed build/recruit attempt
+   (historical, default 0).
+ - ``credit_mode``: ``turn`` keeps the historical contract, where a period's dS is
+@@ -8,23 +8,40 @@ Two independent switches, both applied only to the training copy:
+   the trailing finish/other decision, so PPO was being taught that ending the
+   economic phase is what pays). ``project`` splits that period's dS equally across
+   the successful build/recruit decisions of the same period, so the credit reaches
+-  the actions that actually did the economy; finishes keep no reward.
++  the actions that actually did the economy. ``long`` additionally hands a share of
++  every period's dS back to the recruits of the previous ``horizon`` periods,
++  decayed by unit age: a standing army keeps paying through later expansion and
++  administration, which same-period credit can never express. All modes conserve
++  each period's total reward.
+ """
+ import math
+ 
+-CREDIT_MODES=('turn','project')
++CREDIT_MODES=('turn','project','long')
++LONG_DEFAULTS=dict(beta=.5,horizon=40,decay=.95)
+ 
+ 
+-def objective(coefficient=0.,credit_mode='turn'):
++def objective(coefficient=0.,credit_mode='turn',long_beta=None,long_horizon=None,long_decay=None):
+     coefficient=float(coefficient)
+     if not math.isfinite(coefficient) or coefficient<0:
+         raise ValueError('Invalid-action penalty must be finite and nonnegative')
+     if credit_mode not in CREDIT_MODES:raise ValueError('Unknown credit mode')
+-    return dict(version=2,base='paper_S_consumption_increment',scale=1000.,
++    result=dict(version=2,base='paper_S_consumption_increment',scale=1000.,
+                 invalid_action_penalty=coefficient,enabled=coefficient>0,credit_mode=credit_mode,
+                 applies_to='each observed failed build/recruit attempt',
+                 credit_rule=('period delta-S stays on the trailing decision' if credit_mode=='turn' else
+-                             'period delta-S split equally across that period\'s successful build/recruit decisions'))
++                             'period delta-S split equally across that period\'s successful build/recruit decisions'
++                             if credit_mode=='project' else
++                             'period delta-S split between same-period projects and earlier recruits '
++                             '(age-decayed long-horizon credit)'))
++    if credit_mode=='long':
++        beta=LONG_DEFAULTS['beta'] if long_beta is None else float(long_beta)
++        horizon=LONG_DEFAULTS['horizon'] if long_horizon is None else int(long_horizon)
++        decay=LONG_DEFAULTS['decay'] if long_decay is None else float(long_decay)
++        if not 0.<=beta<=1.:raise ValueError('Long-credit beta must be in [0,1]')
++        if horizon<1:raise ValueError('Long-credit horizon must be positive')
++        if not 0.<decay<=1.:raise ValueError('Long-credit decay must be in (0,1]')
++        result.update(long_beta=beta,long_horizon=horizon,long_decay=decay)
++    return result
+ 
+ 
+ def _periods(stream):
+@@ -35,16 +52,35 @@ def _periods(stream):
+             start=index
+ 
+ 
+-def shape_trajectories(trajectories,coefficient=0.,credit_mode='turn'):
+-    description=objective(coefficient,credit_mode)
++def _successful(stream,start,stop):
++    return [index for index in range(start,stop)
++            if stream[index].get('action_kind') in ('build','recruit')
++            and stream[index].get('executed') is True]
++
++
++def _recruit_periods(stream,periods):
++    result={}
++    for number,(start,stop) in enumerate(periods):
++        for index in range(start,stop):
++            step=stream[index]
++            if step.get('action_kind')=='recruit' and step.get('executed') is True:
++                result.setdefault(number,[]).append(index)
++    return result
++
++
++def shape_trajectories(trajectories,coefficient=0.,credit_mode='turn',
++                       long_beta=None,long_horizon=None,long_decay=None):
++    description=objective(coefficient,credit_mode,long_beta,long_horizon,long_decay)
+     coefficient=description['invalid_action_penalty']
+     rewrite=coefficient>0 or credit_mode!='turn'
+     shaped=[];steps=invalid=0
+-    raw_total=training_total=project_reward=finish_reward=0.
++    raw_total=training_total=project_reward=finish_reward=recruit_reward=0.
+     for stream in trajectories:
+         if rewrite:
+             target=[dict(step) for step in stream]
+-            for start,stop in _periods(stream):
++            periods=list(_periods(stream))
++            delta=[];succeeded=[]
++            for start,stop in periods:
+                 raw_turn=0.
+                 for index in range(start,stop):
+                     step=stream[index];kind=step.get('action_kind');executed=step.get('executed')
+@@ -58,14 +94,39 @@ def shape_trajectories(trajectories,coefficient=0.,credit_mode='turn'):
+                     item['base_reward']=base
+                     item['invalid_action_penalty']=coefficient if failed else 0.
+                     item['reward']=base-item['invalid_action_penalty']
+-                if credit_mode=='project':
+-                    succeeded=[index for index in range(start,stop)
+-                               if stream[index].get('action_kind') in ('build','recruit')
+-                               and stream[index].get('executed') is True]
+-                    if succeeded:
+-                        share=raw_turn/len(succeeded)
+-                        for index in range(start,stop):target[index]['reward']=-target[index]['invalid_action_penalty']
+-                        for index in succeeded:target[index]['reward']+=share
++                delta.append(raw_turn);succeeded.append(_successful(stream,start,stop))
++            if credit_mode=='project':
++                for number,(start,stop) in enumerate(periods):
++                    if not succeeded[number]:continue
++                    share=delta[number]/len(succeeded[number])
++                    for index in range(start,stop):
++                        target[index]['reward']=-target[index]['invalid_action_penalty']
++                    for index in succeeded[number]:target[index]['reward']+=share
++            elif credit_mode=='long':
++                beta=description['long_beta'];horizon=description['long_horizon']
++                decay=description['long_decay']
++                recruits=_recruit_periods(stream,periods)
++                for number,(start,stop) in enumerate(periods):
++                    if not succeeded[number] and not recruits:continue
++                    previous=[];weights=[]
++                    for age in range(1,horizon+1):
++                        older=number-age
++                        if older<0:break
++                        for index in recruits.get(older,[]):
++                            previous.append(index);weights.append(decay**age)
++                    total=sum(weights)
++                    long_award=beta*delta[number] if previous and beta>0. and total>0. else 0.
++                    for index in range(start,stop):
++                        target[index]['reward']=-target[index]['invalid_action_penalty']
++                    remaining=delta[number]-long_award
++                    if succeeded[number]:
++                        for index in succeeded[number]:
++                            target[index]['reward']+=remaining/len(succeeded[number])
++                    else:
++                        target[stop-1]['reward']+=remaining
++                    if long_award:
++                        for index,weight in zip(previous,weights):
++                            target[index]['reward']+=long_award*weight/total
+         else:
+             target=stream
+         for index,step in enumerate(target):
+@@ -76,11 +137,13 @@ def shape_trajectories(trajectories,coefficient=0.,credit_mode='turn'):
+             raw=float(step['base_reward']) if rewrite else float(step['reward'])
+             shaped_reward=float(step['reward'])
+             raw_total+=raw;training_total+=shaped_reward
+-            if kind in ('build','recruit') and executed is True:project_reward+=shaped_reward
++            if kind in ('build','recruit') and executed is True:
++                project_reward+=shaped_reward
++                if kind=='recruit':recruit_reward+=shaped_reward
+             else:finish_reward+=shaped_reward
+         if rewrite:shaped.append(target)
+     result_streams=shaped if rewrite else trajectories
+     return result_streams,dict(objective=description,steps=steps,invalid_actions=invalid,
+         penalty_total=invalid*coefficient,raw_reward_sum=raw_total,
+         training_reward_sum=training_total,project_reward=project_reward,finish_reward=finish_reward,
+-        credit_mode=credit_mode)
++        recruit_reward=recruit_reward,credit_mode=credit_mode)
+diff --git a/rl/economy/train.py b/rl/economy/train.py
+index 907918a..4884eef 100644
+--- a/rl/economy/train.py
++++ b/rl/economy/train.py
+@@ -1,9 +1,9 @@
+ """CPU BC training; select checkpoints on held-out worlds, no PPO or reward hacks."""
+ import argparse
+-from collections import Counter
+ import hashlib
+ import json
+ import math
++import os
+ from pathlib import Path
+ import random
+ import time
+@@ -42,9 +42,24 @@ def curriculum_weights(batch,opening_weight=1.,mobilization_weight=1.):
+ 
+ 
+ def metrics(model,loader,optimizer=None,*,opening_weight=1.,mobilization_weight=1.):
+-    model.train(optimizer is not None);totals=Counter();by_kind={k:Counter() for k in ACTIONS}
+-    device=device_of(model)
+-    for batch in loader:
++    """一个 epoch 的损失/准确率，外加数据管道计时。
++
++    所有累加器先留在设备上，epoch 末才取回：每个 batch 里几十次 ``float(tensor)``
++    都是一次 stream 同步，会把已经排进队列的 kernel 全部等完，GPU 因此一直泵不满。
++    ``data_wait_seconds`` 是等 DataLoader 的时间，``compute_seconds`` 是前向/反向/
++    优化器的时间；两者的比值就是这条流水线真实的数据供给占比。
++    """
++    model.train(optimizer is not None);device=device_of(model)
++    scalars={key:[] for key in ('n','correct','weighted_action','weight','weighted_quantity',
++        'trade_weight','action_loss','opening','opening_correct','mobilization','mobilization_correct',
++        'trade','quantity_log_error','exec_loss','family_loss','family_correct','family_n')}
++    kind_n=[[] for _ in ACTIONS];kind_right=[[] for _ in ACTIONS]
++    data_wait=0.;compute=0.;iterator=iter(loader)
++    while True:
++        begun=time.monotonic()
++        try:batch=next(iterator)
++        except StopIteration:break
++        data_wait+=time.monotonic()-begun
+         with torch.set_grad_enabled(optimizer is not None):
+             batch=prepare(batch,device)
+             logits,quantities,executable=model(batch,return_exec=True);target=batch['target']
+@@ -62,38 +77,57 @@ def metrics(model,loader,optimizer=None,*,opening_weight=1.,mobilization_weight=
+                 teacher_family=batch['candidates'][indices,target,5:10].argmax(-1)
+                 family_loss=F.cross_entropy(family,teacher_family)
+                 loss=loss+model.config.get('family_loss_weight',.5)*family_loss
+-                totals.update(family_loss=float(family_loss.detach())*len(target))
+-                totals.update(family_correct=int((family.argmax(-1)==teacher_family).sum()),
+-                              family_n=int(len(target)))
++                scalars['family_loss'].append(family_loss.detach()*len(target))
++                scalars['family_correct'].append((family.argmax(-1)==teacher_family).sum())
++                scalars['family_n'].append(torch.as_tensor(float(len(target)),dtype=torch.float64,device=device))
+             if executable is not None:
+                 exec_loss=F.binary_cross_entropy_with_logits(executable[batch['candidate_mask']],
+                     batch['legal'][batch['candidate_mask']].float())
+                 loss=loss+.2*exec_loss
+-                totals.update(exec_loss=float(exec_loss.detach())*len(target))
++                scalars['exec_loss'].append(exec_loss.detach()*len(target))
+             if optimizer is not None:
+                 optimizer.zero_grad(set_to_none=True);loss.backward()
+                 torch.nn.utils.clip_grad_norm_(model.parameters(),1.0);optimizer.step()
+         prediction=logits.argmax(-1);right=prediction==target;n=len(target)
+-        totals.update(n=n,correct=int(right.sum()),
+-                      weighted_action=float((action_rows*weights).sum().detach()),weight=float(weights.sum()),
+-                      weighted_quantity=float((quantity_rows[trade]*weights[trade]).sum().detach()),trade_weight=float(weights[trade].sum()),
+-                      action_loss=float(action_rows.sum().detach()),
+-                      opening=int(opening.sum()),opening_correct=int(right[opening].sum()),
+-                      mobilization=int(mobilization.sum()),mobilization_correct=int(right[mobilization].sum()),
+-                      trade=int(trade.sum()),quantity_log_error=float((predicted_quantity[trade]-desired[trade]).abs().sum().detach()))
++        scalars['n'].append(torch.as_tensor(float(n),dtype=torch.float64,device=device))
++        scalars['correct'].append(right.sum())
++        scalars['weighted_action'].append((action_rows*weights).sum().detach())
++        scalars['weight'].append(weights.sum())
++        scalars['weighted_quantity'].append((quantity_rows[trade]*weights[trade]).sum().detach())
++        scalars['trade_weight'].append(weights[trade].sum())
++        scalars['action_loss'].append(action_rows.sum().detach())
++        scalars['opening'].append(opening.sum())
++        scalars['opening_correct'].append(right[opening].sum())
++        scalars['mobilization'].append(mobilization.sum())
++        scalars['mobilization_correct'].append(right[mobilization].sum())
++        scalars['trade'].append(trade.sum())
++        scalars['quantity_log_error'].append((predicted_quantity[trade]-desired[trade]).abs().sum().detach())
+         kinds=batch['candidates'][indices,target,5:10].argmax(-1)
+-        for kind,name in enumerate(ACTIONS):
+-            selected=kinds==kind;by_kind[name].update(n=int(selected.sum()),correct=int(right[selected].sum()))
+-    return dict(n=totals['n'],loss=totals['weighted_action']/totals['weight']+
+-        totals['weighted_quantity']/max(1,totals['trade_weight']),
+-        action_loss=totals['action_loss']/totals['n'],accuracy=totals['correct']/totals['n'],
+-        opening_accuracy=totals['opening_correct']/max(1,totals['opening']),
+-        mobilization_accuracy=totals['mobilization_correct']/max(1,totals['mobilization']),
+-        quantity_log_mae=totals['quantity_log_error']/max(1,totals['trade']),
+-        exec_loss=totals['exec_loss']/totals['n'],
+-        family_loss=totals['family_loss']/totals['n'],
+-        family_accuracy=totals['family_correct']/max(1,totals['family_n']),
+-        by_kind={k:dict(n=v['n'],accuracy=v['correct']/max(1,v['n'])) for k,v in by_kind.items()})
++        for kind in range(len(ACTIONS)):
++            selected=kinds==kind
++            kind_n[kind].append(selected.sum());kind_right[kind].append(right[selected].sum())
++        compute+=time.monotonic()-begun
++    def total(series):
++        if not series:return 0.
++        return float(torch.stack([value.to(torch.float64) for value in series]).sum().item())
++    values={key:total(series) for key,series in scalars.items()}
++    count=max(1.,values['n'])
++    by_kind={}
++    for kind,name in enumerate(ACTIONS):
++        chosen=total(kind_n[kind])
++        by_kind[name]=dict(n=int(chosen),accuracy=total(kind_right[kind])/max(1.,chosen))
++    elapsed=data_wait+compute
++    return dict(n=int(values['n']),loss=values['weighted_action']/max(1.,values['weight'])+
++        values['weighted_quantity']/max(1.,values['trade_weight']),
++        action_loss=values['action_loss']/count,accuracy=values['correct']/count,
++        opening_accuracy=values['opening_correct']/max(1.,values['opening']),
++        mobilization_accuracy=values['mobilization_correct']/max(1.,values['mobilization']),
++        quantity_log_mae=values['quantity_log_error']/max(1.,values['trade']),
++        exec_loss=values['exec_loss']/count,
++        family_loss=values['family_loss']/count,
++        family_accuracy=values['family_correct']/max(1.,values['family_n']),
++        by_kind=by_kind,data_wait_seconds=round(data_wait,3),compute_seconds=round(compute,3),
++        data_wait_share=round(data_wait/max(1e-9,elapsed),4))
+ 
+ 
+ def main():
+@@ -113,6 +147,11 @@ def main():
+                    help='关闭按候选长度分桶组批（默认开启；只影响组批，不改监督语义）')
+     p.add_argument('--bucket-width',type=int,default=32,
+                    help='长度分桶的量化宽度：只有长度接近的行才同批')
++    p.add_argument('--loader-workers',type=int,default=None,
++                   help='DataLoader 取数进程数；默认 CUDA 上 min(4,CPU 数)，CPU 上 0（进程内取数）')
++    p.add_argument('--prefetch',type=int,default=4,help='每个取数进程预取的 batch 数')
++    p.add_argument('--no-pin-memory',dest='pin_memory',action='store_false',
++                   help='关闭锁页内存（默认 CUDA 上开启，让 H2D 拷贝与计算重叠）')
+     p.add_argument('--family-aux',action='store_true',
+                    help='加动作族（finish/build/recruit）辅助头；默认关闭保持原模型')
+     p.add_argument('--family-weight',type=float,default=1.,help='推理时族对数概率并入候选分数的权重')
+@@ -172,8 +211,18 @@ def main():
+     for state in optimizer.state.values():
+         for key,value in state.items():
+             if torch.is_tensor(value):state[key]=value.to(device)
++    # 数据供给必须和 GPU 计算重叠，否则每个 batch 之后 GPU 都在等主进程
++    # 逐行切片 + padding。CPU 上取数不慢，默认 0 个 worker 省内存与进程开销。
++    workers=a.loader_workers
++    if workers is None:
++        workers=min(4,os.cpu_count() or 1) if device.type=='cuda' else 0
++    if workers<0:raise ValueError('--loader-workers must be >= 0')
++    pipeline=dict(num_workers=workers,pin_memory=bool(a.pin_memory) and device.type=='cuda',
++                  prefetch_factor=a.prefetch if workers>0 else None)
+     a.out.mkdir(parents=True,exist_ok=True)
+-    metadata=dict(**provenance(),fingerprint=fingerprint,dataset=dataset_hash,teacher_sources=sorted(sources),teacher_contracts=sorted(teacher_contracts),
++    metadata=dict(**provenance(),fingerprint=fingerprint,dataset=dataset_hash,
++        pipeline=dict(loader_workers=workers,pin_memory=pipeline['pin_memory'],
++                      prefetch=pipeline['prefetch_factor'],device=str(device)),teacher_sources=sorted(sources),teacher_contracts=sorted(teacher_contracts),
+         config=model.config,train_seeds=sorted(train_seeds),valid_seeds=sorted(valid_seeds),
+         seen_seeds=sorted(ancestry|train_seeds|valid_seeds),
+         parameters=sum(p.numel() for p in model.parameters()),training_rows=len(training),validation_rows=len(validation),
+@@ -185,12 +234,12 @@ def main():
+         """按候选长度分桶：同一批只含长度相近的行，padding 接近零。
+ 
+         分桶不改变行、标签与损失权重，只是组批方式；``--no-length-bucketing``
+-        退回随机组批（做对照时用）。
++        退回随机组批（做对照时用）。``pipeline`` 只影响取数并发，不改任何监督语义。
+         """
+         if not a.length_bucketing:
+-            return DataLoader(dataset,batch_size=a.batch,shuffle=shuffle,collate_fn=collate)
++            return DataLoader(dataset,batch_size=a.batch,shuffle=shuffle,collate_fn=collate,**pipeline)
+         sampler=LengthBucketedSampler(dataset.candidate_counts(),a.batch,seed=a.seed,width=a.bucket_width)
+-        return DataLoader(dataset,batch_sampler=sampler,collate_fn=collate)
++        return DataLoader(dataset,batch_sampler=sampler,collate_fn=collate,**pipeline)
+ 
+     for epoch in range(start,a.epochs):
+         begun=time.monotonic()

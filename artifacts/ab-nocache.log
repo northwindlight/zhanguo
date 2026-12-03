@@ -1,0 +1,62 @@
+{"seed": 4242, "size": 20, "mode": "greedy", "plan": {"1": "round13.pt", "3": "round13.pt", "5": "round13.pt", "7": "round13.pt"}}
+{"seed": 4242, "mode": "greedy", "turn": 10, "seconds": 29.0}
+{"seed": 4242, "mode": "greedy", "turn": 20, "seconds": 61.1}
+{"seed": 4242, "mode": "greedy", "turn": 30, "seconds": 100.9}
+{"seed": 4242, "mode": "greedy", "turn": 40, "seconds": 151.7}
+{"seed": 4242, "mode": "greedy", "turn": 50, "seconds": 217.2}
+{"seed": 4242, "mode": "greedy", "turn": 60, "seconds": 322.0}
+{"done": 4242, "groups": {"v13plus": 7816.8029, "round13.pt": 9548.387}}
+{
+ "labels": [
+  "round13.pt",
+  "v13plus"
+ ],
+ "learners": [
+  "round13.pt"
+ ],
+ "sample": {},
+ "greedy": {
+  "worlds": 1,
+  "mean_S": {
+   "round13.pt": 9548.387,
+   "v13plus": 7816.803
+  },
+  "share": {
+   "round13.pt": 0.5499,
+   "v13plus": 0.4501
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "ratio_vs_rule": 1.2215
+ },
+ "all": {
+  "worlds": 1,
+  "mean_S": {
+   "round13.pt": 9548.387,
+   "v13plus": 7816.803
+  },
+  "share": {
+   "round13.pt": 0.5499,
+   "v13plus": 0.4501
+  },
+  "truncated": 0,
+  "project_failures": 0,
+  "ratio_vs_rule": 1.2215
+ },
+ "worlds": [
+  {
+   "seed": 4242,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 60,
+   "seconds": 324.4,
+   "path": "artifacts\\ab-nocache\\world-4242.json",
+   "groups": {
+    "v13plus": 7816.8029,
+    "round13.pt": 9548.387
+   },
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

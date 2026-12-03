@@ -1,0 +1,142 @@
+{
+  "round": 13,
+  "sha256": "ba8b1ef118cf0e08185004ef483fe8d24daf1995ab4eb15e491bb47d80d5c059",
+  "policy_sha256": "47c93351a712608517e37a3a66bd0d56a9f72569acfdbac7c91b6f4e2663c2ba",
+  "metrics": {
+    "policy": 0.009130268053223308,
+    "value": 0.5525983482217177,
+    "execution": 0.0004617900657392919,
+    "entropy": 0.816338334328089,
+    "anchor": 0.09812468751214254,
+    "kl": 0.036289116964699365,
+    "loss": 0.2907436917989682,
+    "clip_fraction": 0.0954586162399023,
+    "updates": 78,
+    "examples_used": 9907,
+    "unique_examples_used": 9907,
+    "coverage": 1.0,
+    "epochs_completed": 1,
+    "kl_stopped": false,
+    "update_limit_reached": false,
+    "kl_mode": "adaptive",
+    "effective_batch_size": 128,
+    "micro_batch_size": 8,
+    "kl_beta": 0.05,
+    "kl_windows": [
+      {
+        "examples": 1024,
+        "kl": 0.005091551458463073,
+        "beta_before": 0.1,
+        "beta_after": 0.05
+      },
+      {
+        "examples": 1024,
+        "kl": 0.005813416617456824,
+        "beta_before": 0.05,
+        "beta_after": 0.025
+      },
+      {
+        "examples": 1024,
+        "kl": 0.004252626793459058,
+        "beta_before": 0.025,
+        "beta_after": 0.0125
+      },
+      {
+        "examples": 1024,
+        "kl": 0.07789917208719999,
+        "beta_before": 0.0125,
+        "beta_after": 0.025
+      },
+      {
+        "examples": 1024,
+        "kl": 0.07112246798351407,
+        "beta_before": 0.025,
+        "beta_after": 0.05
+      },
+      {
+        "examples": 1024,
+        "kl": 0.022572876827325672,
+        "beta_before": 0.05,
+        "beta_after": 0.05
+      },
+      {
+        "examples": 1024,
+        "kl": 0.015083389123901725,
+        "beta_before": 0.05,
+        "beta_after": 0.025
+      },
+      {
+        "examples": 1024,
+        "kl": 0.088188047404401,
+        "beta_before": 0.025,
+        "beta_after": 0.05
+      },
+      {
+        "examples": 1024,
+        "kl": 0.05275542172603309,
+        "beta_before": 0.05,
+        "beta_after": 0.1
+      },
+      {
+        "examples": 691,
+        "kl": 0.015183676685194462,
+        "beta_before": 0.1,
+        "beta_after": 0.05
+      }
+    ],
+    "return_mean": 7.157678127288818,
+    "return_std": 6.102726936340332,
+    "steps": 9907,
+    "advantage_mode": "mc",
+    "gamma": 1.0,
+    "signal": {
+      "steps": 9907,
+      "streams": 32,
+      "periods": 4800,
+      "mean": 0.5389695844809583,
+      "std": 4.870685198892493,
+      "between_period_share": 0.9736161153602874,
+      "between_stream_share": 0.7473798361572171,
+      "success_steps": 4642,
+      "failed_steps": 468,
+      "success_mean": 1.1472435956214944,
+      "failed_mean": -1.6308410098919501,
+      "success_minus_failed": 2.7780846055134445,
+      "success_correlation": 0.0011781253446375675,
+      "sampled_legal_rate": 0.9527606742707176,
+      "executed_rate": 0.46855758554557386,
+      "nonzero_reward_share": 0.4510951852225699,
+      "reward_total": 341.1427675347892,
+      "reward_on_project_share": 0.0,
+      "reward_on_finish_share": 1.0,
+      "next_period_reward_correlation": 0.23187914587589298
+    },
+    "policy_update_mean": 0.009130268053223308,
+    "policy_update_std": 0.0898781024751931,
+    "policy_negative_share": 0.44871794871794873,
+    "policy_update_snr": 0.897174527174704,
+    "reward_shaping": {
+      "objective": {
+        "version": 2,
+        "base": "paper_S_consumption_increment",
+        "scale": 1000.0,
+        "invalid_action_penalty": 0.0,
+        "enabled": false,
+        "credit_mode": "turn",
+        "applies_to": "each observed failed build/recruit attempt",
+        "credit_rule": "period delta-S stays on the trailing decision"
+      },
+      "steps": 9907,
+      "invalid_actions": 468,
+      "penalty_total": 0.0,
+      "raw_reward_sum": 341.1427675347896,
+      "training_reward_sum": 341.1427675347896,
+      "project_reward": 0.0,
+      "finish_reward": 341.1427675347896,
+      "recruit_reward": 0.0,
+      "credit_mode": "turn"
+    },
+    "behavior_logp_max_error": 6.556510925292969e-06
+  },
+  "accepted": false
+}

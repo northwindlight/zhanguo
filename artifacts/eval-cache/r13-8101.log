@@ -1,0 +1,16 @@
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 10, "seconds": 24.1}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 20, "seconds": 46.9}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 30, "seconds": 71.2}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 40, "seconds": 97.8}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 50, "seconds": 128.7}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 60, "seconds": 166.8}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 70, "seconds": 216.0}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 80, "seconds": 287.1}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 90, "seconds": 350.5}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 100, "seconds": 452.9}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 110, "seconds": 546.9}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 120, "seconds": 654.2}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 130, "seconds": 741.1}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 140, "seconds": 823.1}
+{"seed": 8101, "swap": false, "candidate": "bc", "turn": 150, "seconds": 903.2}
+{"key": "8101-24-150-0", "total_ratio": 1.4243, "worst_ratio": 1.2358, "worst_tail": 1.5168, "near": true, "surpass": false, "seats": {"buffer": [1.606, 2.129], "integrated": [1.356, 1.9], "liquid": [1.236, 1.517], "balanced": [1.595, 2.825]}}

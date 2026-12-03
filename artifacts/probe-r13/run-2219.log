@@ -1,0 +1,169 @@
+{"seed": 2219, "size": 28, "mode": "sample"}
+{"seed": 2219, "mode": "sample", "turn": 10, "seconds": 49.2}
+{"seed": 2219, "mode": "sample", "turn": 20, "seconds": 104.5}
+{"seed": 2219, "mode": "sample", "turn": 30, "seconds": 189.3}
+{"seed": 2219, "mode": "sample", "turn": 40, "seconds": 302.3}
+{"seed": 2219, "mode": "sample", "turn": 50, "seconds": 485.9}
+{"seed": 2219, "mode": "sample", "turn": 60, "seconds": 698.0}
+{"seed": 2219, "mode": "sample", "turn": 70, "seconds": 980.5}
+{"seed": 2219, "mode": "sample", "turn": 80, "seconds": 1365.6}
+{"seed": 2219, "mode": "sample", "turn": 90, "seconds": 1850.4}
+{"seed": 2219, "mode": "sample", "turn": 100, "seconds": 2249.3}
+{"seed": 2219, "mode": "sample", "turn": 110, "seconds": 2652.3}
+{"seed": 2219, "mode": "sample", "turn": 120, "seconds": 3168.7}
+{"done": 2219, "S": 36544.147, "rule": 33481.341, "ratio": 1.091}
+{
+ "checkpoint": null,
+ "sample": {
+  "worlds": 5,
+  "model_S": 27426.082,
+  "rule_S": 27338.83,
+  "ratio": 1.0032,
+  "win_worlds": 3,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "greedy": {
+  "worlds": 6,
+  "model_S": 27036.575,
+  "rule_S": 30063.777,
+  "ratio": 0.8993,
+  "win_worlds": 1,
+  "truncated": 0,
+  "project_failures": 0
+ },
+ "worlds": [
+  {
+   "seed": 1493,
+   "mode": "sample",
+   "size": 28,
+   "turns": 120,
+   "seconds": 2603.9,
+   "path": "artifacts\\probe-r13\\world-1493.json",
+   "model_S": 18613.746,
+   "rule_S": 28246.699,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 1957,
+   "mode": "sample",
+   "size": 24,
+   "turns": 120,
+   "seconds": 2636.9,
+   "path": "artifacts\\probe-r13\\world-1957.json",
+   "model_S": 29514.977,
+   "rule_S": 24069.007,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2061,
+   "mode": "sample",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2053.0,
+   "path": "artifacts\\probe-r13\\world-2061.json",
+   "model_S": 20487.316,
+   "rule_S": 25192.596,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2073,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1761.4,
+   "path": "artifacts\\probe-r13\\world-2073.json",
+   "model_S": 25127.668,
+   "rule_S": 29882.632,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2219,
+   "mode": "sample",
+   "size": 28,
+   "turns": 120,
+   "seconds": 3171.2,
+   "path": "artifacts\\probe-r13\\world-2219.json",
+   "model_S": 36544.147,
+   "rule_S": 33481.341,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 2763,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1904.0,
+   "path": "artifacts\\probe-r13\\world-2763.json",
+   "model_S": 25648.597,
+   "rule_S": 29129.766,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3113,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 120,
+   "seconds": 3025.0,
+   "path": "artifacts\\probe-r13\\world-3113.json",
+   "model_S": 27220.879,
+   "rule_S": 37523.367,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 3123,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2043.9,
+   "path": "artifacts\\probe-r13\\world-3123.json",
+   "model_S": 28376.717,
+   "rule_S": 28907.393,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 4109,
+   "mode": "greedy",
+   "size": 28,
+   "turns": 120,
+   "seconds": 2716.7,
+   "path": "artifacts\\probe-r13\\world-4109.json",
+   "model_S": 31182.641,
+   "rule_S": 25444.43,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 499,
+   "mode": "sample",
+   "size": 24,
+   "turns": 120,
+   "seconds": 2668.0,
+   "path": "artifacts\\probe-r13\\world-499.json",
+   "model_S": 31970.224,
+   "rule_S": 25704.506,
+   "truncated": 0,
+   "project_failures": 0
+  },
+  {
+   "seed": 7602,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 1811.4,
+   "path": "artifacts\\probe-r13\\world-7602.json",
+   "model_S": 24662.946,
+   "rule_S": 29495.075,
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}

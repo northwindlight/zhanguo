@@ -1,0 +1,121 @@
+{"seed": 3432, "size": 20, "mode": "greedy", "plan": {"1": "r10.pt", "3": "r10.pt", "5": "r10.pt", "7": "r10.pt", "0": "round13.pt", "2": "round13.pt", "4": "round13.pt", "6": "round13.pt"}}
+{"seed": 3432, "mode": "greedy", "turn": 10, "seconds": 81.9}
+{"seed": 3432, "mode": "greedy", "turn": 20, "seconds": 172.2}
+{"seed": 3432, "mode": "greedy", "turn": 30, "seconds": 297.3}
+{"seed": 3432, "mode": "greedy", "turn": 40, "seconds": 430.2}
+{"seed": 3432, "mode": "greedy", "turn": 50, "seconds": 604.7}
+{"seed": 3432, "mode": "greedy", "turn": 60, "seconds": 811.4}
+{"seed": 3432, "mode": "greedy", "turn": 70, "seconds": 1040.9}
+{"seed": 3432, "mode": "greedy", "turn": 80, "seconds": 1267.2}
+{"seed": 3432, "mode": "greedy", "turn": 90, "seconds": 1497.1}
+{"seed": 3432, "mode": "greedy", "turn": 100, "seconds": 1724.2}
+{"seed": 3432, "mode": "greedy", "turn": 110, "seconds": 1911.8}
+{"seed": 3432, "mode": "greedy", "turn": 120, "seconds": 2080.6}
+{"done": 3432, "groups": {"round13.pt": 34814.9923, "r10.pt": 33014.7232}}
+{
+ "labels": [
+  "r10.pt",
+  "round13.pt"
+ ],
+ "learners": [
+  "r10.pt",
+  "round13.pt"
+ ],
+ "sample": {},
+ "greedy": {
+  "worlds": 2,
+  "mean_S": {
+   "r10.pt": 35402.975,
+   "round13.pt": 35905.985
+  },
+  "share": {
+   "r10.pt": 0.4965,
+   "round13.pt": 0.5035
+  },
+  "truncated": 12,
+  "project_failures": 1152,
+  "paired": {
+   "first": "r10.pt",
+   "second": "round13.pt",
+   "first_wins": 1,
+   "second_wins": 1,
+   "ties": 0,
+   "mean_ratio": 0.9849,
+   "per_world": [
+    {
+     "seed": 3432,
+     "first": 33014.72,
+     "second": 34814.99
+    },
+    {
+     "seed": 4362,
+     "first": 37791.23,
+     "second": 36996.98
+    }
+   ]
+  }
+ },
+ "all": {
+  "worlds": 2,
+  "mean_S": {
+   "r10.pt": 35402.975,
+   "round13.pt": 35905.985
+  },
+  "share": {
+   "r10.pt": 0.4965,
+   "round13.pt": 0.5035
+  },
+  "truncated": 12,
+  "project_failures": 1152,
+  "paired": {
+   "first": "r10.pt",
+   "second": "round13.pt",
+   "first_wins": 1,
+   "second_wins": 1,
+   "ties": 0,
+   "mean_ratio": 0.9849,
+   "per_world": [
+    {
+     "seed": 3432,
+     "first": 33014.72,
+     "second": 34814.99
+    },
+    {
+     "seed": 4362,
+     "first": 37791.23,
+     "second": 36996.98
+    }
+   ]
+  }
+ },
+ "worlds": [
+  {
+   "seed": 3432,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2082.2,
+   "path": "artifacts\\probe-r10-vs-r13\\world-3432.json",
+   "groups": {
+    "round13.pt": 34814.9923,
+    "r10.pt": 33014.7232
+   },
+   "truncated": 12,
+   "project_failures": 1152
+  },
+  {
+   "seed": 4362,
+   "mode": "greedy",
+   "size": 20,
+   "turns": 120,
+   "seconds": 2012.0,
+   "path": "artifacts\\probe-r10-vs-r13\\world-4362.json",
+   "groups": {
+    "round13.pt": 36996.9787,
+    "r10.pt": 37791.2267
+   },
+   "truncated": 0,
+   "project_failures": 0
+  }
+ ]
+}
