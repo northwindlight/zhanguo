@@ -1,0 +1,94 @@
+{
+  "planning_workers": 1,
+  "map_size": 24,
+  "seed": 20260921,
+  "rule_ai": "v13",
+  "save": "mp_save.agy.json",
+  "journal": "mp_journal.agy.md",
+  "scenario": "eight_nations",
+  "nations": [
+    {
+      "client": "agy",
+      "id": "scenario:qin",
+      "name": "秦",
+      "position": [
+        3,
+        11
+      ],
+      "appearance": "initial",
+      "model": "gemini-4-neon-medium",
+      "agy_timeout": 300
+    },
+    {
+      "client": "rule",
+      "id": "scenario:wei",
+      "name": "魏",
+      "position": [
+        8,
+        9
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:han",
+      "name": "韩",
+      "position": [
+        12,
+        13
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:zhao",
+      "name": "赵",
+      "position": [
+        11,
+        4
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:yan",
+      "name": "燕",
+      "position": [
+        17,
+        3
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:qi",
+      "name": "齐",
+      "position": [
+        20,
+        9
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:chu",
+      "name": "楚",
+      "position": [
+        11,
+        19
+      ],
+      "appearance": "initial"
+    },
+    {
+      "client": "rule",
+      "id": "scenario:zhou",
+      "name": "周",
+      "position": [
+        15,
+        10
+      ],
+      "appearance": "initial"
+    }
+  ],
+  "max_turns": 200
+}

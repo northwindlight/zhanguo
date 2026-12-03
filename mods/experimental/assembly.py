@@ -23,6 +23,14 @@ def selection(cfg, features=FEATURES):
 
 def assemble_native(distribution,cfg):
     distribution['Features']=selection(cfg,QUEUE_FEATURES)
+    nations=cfg.get('nations')
+    if isinstance(nations,list) and any(isinstance(item,dict) and item.get('client')=='agy'
+                                        for item in nations):
+        # Keep the dependency manifest of games without an Antigravity seat.
+        distribution['ClientFactories']['agy']={
+            'Entry':'clients.agy_seat:AgyClient',
+            'Configuration':'clients.agy_seat:normalize',
+        }
     install(distribution,cfg)
     return distribution
 
