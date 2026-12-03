@@ -75,6 +75,8 @@ def assert_paired(messages):
 
 class LLMClient:
     kind='llm';version='2'
+    persist_opening_notes=False
+    trace_cache_prefix=False
     def __init__(self,cfg,state=None,backend=None,ui=None,record=None,services=None,role='player'):
         """接受宿主的客户端工厂契约（cfg / record / services）。
 
@@ -103,6 +105,10 @@ class LLMClient:
         self.presentation=ui
         self.ui=ModelView(self.cfg,presentation=ui,role=role)
         self._allowed_actions=None
+        self._opening_thought_cursor=0
+        if self.trace_cache_prefix:
+            from .cache_trace import CacheTrace
+            self._cache_trace=CacheTrace()
 
     def _provider(self):
         if self._backend is None:self._backend=make_backend(self.cfg)
@@ -122,7 +128,7 @@ class LLMClient:
     def _thought_context(self, *, include_actions=False, start=0):
         # Earlier raw replay is still available in saves from before the reasoning archive.
         history=[]
-        if include_actions and not any(row['phase']=='行动' and row['generation']==self.state.generation
+        if include_actions and start == 0 and not any(row['phase']=='行动' and row['generation']==self.state.generation
                                        for row in self.state.thoughts):
             for record in self.state.replay[-2:]:
                 history.extend({'period':record['turn'],'phase':'行动','text':m['reasoning_content'],
@@ -151,6 +157,16 @@ class LLMClient:
         return ('【你自己的近期推理】仅供延续思路，推断须按当前事实复核。\n'
                 +'\n\n'.join(reversed(selected)))
 
+    def _opening_notes(self):
+        if not self.persist_opening_notes:
+            return self._thought_context()
+        previous=self.state.replay[-1] if self.state.replay else {}
+        start=previous.get('thought_cursor',0)
+        self._opening_thought_cursor=len(self.state.thoughts)
+        if type(start) is not int or not 0 <= start <= self._opening_thought_cursor:
+            start=0
+        return self._thought_context(start=start)
+
     @staticmethod
     def _with_private_notes(messages, private_context):
         if not private_context or not private_context[1]:return messages
@@ -174,6 +190,20 @@ class LLMClient:
         if sent_messages is not None:
             sent_messages[:] = messages
         fragments=[]
+        prefix=None
+        if self.trace_cache_prefix:
+            mode='audience' if phase.startswith('密谈 · ') else self.ui.role
+
+            def trace_request(body, message_key):
+                nonlocal prefix
+                if prefix is None:
+                    try:
+                        prefix=self._cache_trace.observe(mode,config,body,message_key)
+                    except (TypeError, ValueError):
+                        # A provider-specific SDK value may not have a stable representation.
+                        pass
+
+            config['_trace_request_body']=trace_request
 
         def record(text, *, interrupted=False, discarded=False):
             if self._remember_thought(period,phase,text,interrupted=interrupted) and on_thought:
@@ -201,6 +231,8 @@ class LLMClient:
                 record(streamed.removeprefix(text),interrupted=True,discarded=True)
         elif streamed:
             record(streamed,interrupted=interrupted,discarded=True)
+        if prefix is not None:
+            stats={**stats,'cache_prefix':prefix}
         return msg,stats
 
     @staticmethod
@@ -224,11 +256,14 @@ class LLMClient:
             endpoint = urlsplit(self.cfg.get('base_url') or '').hostname
         except ValueError:
             endpoint = None
-        return {'period':period,'phase':phase,'step':step,'attempt':attempt,'role':self.ui.role,
+        usage={'period':period,'phase':phase,'step':step,'attempt':attempt,'role':self.ui.role,
                 'model':self.cfg.get('model') or '','protocol':self.cfg.get('provider') or 'openai',
                 'endpoint':endpoint,'hit':hit if reported else None,
                 'miss':miss if reported else None,'output':stats.get('out_tokens'),
                 'stop':stats.get('stop_reason'),'estimated':bool(stats.get('estimated'))}
+        if 'cache_prefix' in stats:
+            usage['cache_prefix']=stats['cache_prefix']
+        return usage
 
     def _prepare(self,player):
         if hasattr(player,'action_state'):
@@ -294,7 +329,12 @@ class LLMClient:
 
     def _tail(self,obs,batch,tool_tokens):return self.ui.state(obs,batch['items'])
 
-    def _replay_record(self,period,messages,notes):return {'turn':period,'messages':messages}
+    def _replay_record(self,period,messages,notes):
+        record={'turn':period,'messages':messages}
+        if self.persist_opening_notes:
+            record['messages']=self._with_private_notes(messages,(0,notes))
+            record['thought_cursor']=self._opening_thought_cursor
+        return record
 
     def _completion_action(self):return 'end_turn'
 
@@ -393,7 +433,7 @@ class LLMClient:
         tools=self.ui.actions(self._schemas(player));batch=player.events(self.state.event_cursor)
         self._allowed_actions={tool['function']['name'] for tool in tools}
         self._observed_period=obs['period']
-        notes=self._thought_context()
+        notes=self._opening_notes()
         messages,plan=self._context(player,obs,batch,tools,extra_input_tokens=ctx.est_tokens(notes))
         private_context=(len(messages)-1,notes)
         self._dialogue(player,self._opening_dialogue(messages))
@@ -508,7 +548,7 @@ class LLMClient:
             if not current_observation['can_act']:ended=True
             if self._after_batch(player,messages,emit):
                 obs=player.observe();batch=player.events(self.state.event_cursor)
-                notes=self._thought_context()
+                notes=self._opening_notes()
                 messages,plan=self._context(player,obs,batch,tools,extra_input_tokens=ctx.est_tokens(notes))
                 private_context=(len(messages)-1,notes)
                 start=len(messages)-1;ended=False

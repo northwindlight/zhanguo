@@ -104,6 +104,7 @@ STRATEGY_TOOL = Tool('revise_strategy', revise_strategy, description=(
 class DiplomatClient(LLMClient):
     kind = 'diplomat'
     version = '3'
+    persist_opening_notes = True
 
     def __init__(self, cfg, state=None, *, ui, library_enabled=False):
         self.library_enabled = library_enabled
@@ -141,6 +142,9 @@ class DiplomatClient(LLMClient):
         opening = GUIDE_MESSAGES[self.guide_revision]
         if opening:
             messages = [messages[0], {'role': 'user', 'content': opening}, *messages[1:]]
+            if private := kwargs.get('private_context'):
+                index, notes = private
+                kwargs['private_context'] = (index + (index >= 1), notes)
         result = super()._chat_turn(messages, tools, **kwargs)
         self.guide_revision = GUIDE_REVISION
         return result

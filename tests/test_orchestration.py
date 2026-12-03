@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from clients import context as ctx
 from clients.llm import assert_paired
-from clients.provider import EndpointError
+from clients.provider import EndpointError, _openai_chat_body
 from engine.config import ConfigError, require_ready
 from engine.runtime import Runtime
 from engine.session import SaveFormatError
@@ -354,6 +354,41 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('会谈产生的私有推理', str(self.minister.requests))
         self.assertIn('下次也保留的推理', str(following))
         self.assertIn('复核进度', following[-1]['content'])
+
+    def test_monarch_cache_trace_compares_outbound_messages_within_each_mode(self):
+        host = GameHost.new(cfg())
+        monarch = host.clients[QIN].monarch
+        opening = [{'role':'system','content':'私有指示'}, {'role':'user','content':'私有议题'}]
+        followup = [*opening, {'role':'user','content':'第二个私有议题'}]
+
+        def respond(messages, tools, config):
+            body = _openai_chat_body(messages, tools, config, stream=True)
+            config['_trace_request_body'](body, 'messages')
+            return reply(content='已读'), {'hit':512,'miss':128}
+
+        def trace(messages, phase='行动', **overrides):
+            _, stats = monarch._chat_turn(messages, [], period=0, phase=phase, request_overrides=overrides)
+            usage = monarch.request_usage(stats, period=0, phase='followup', step=2)
+            self.assertEqual(usage['hit'], 512)
+            self.assertNotIn('私有', json.dumps(usage, ensure_ascii=False))
+            return usage['cache_prefix']
+
+        with patch.object(self.monarch, 'chat_turn', side_effect=respond):
+            first = trace(opening)
+            self.assertIsNone(first['common_messages'])
+            self.assertIsNone(trace(opening, phase='密谈 · 苏秦 · 第 1 轮')['previous_messages'])
+            monarch.ui.role = 'governing_monarch'
+            self.assertIsNone(trace(opening)['previous_messages'])
+            monarch.ui.role = 'monarch'
+            second = trace(followup)
+            self.assertTrue(second['same_header'])
+            self.assertEqual(second['common_messages'], second['previous_messages'])
+            self.assertEqual(second['messages'], 3)
+            self.assertGreaterEqual(second['seconds_since_previous'], 0)
+            self.assertNotEqual(first['fingerprint'], second['fingerprint'])
+            changed = trace(followup, reasoning_effort='high')
+            self.assertFalse(changed['same_header'])
+            self.assertEqual(changed['common_messages'], 0)
 
     def test_monarch_keeps_tool_prefix_when_control_request_is_unavailable(self):
         host = GameHost.new(cfg())

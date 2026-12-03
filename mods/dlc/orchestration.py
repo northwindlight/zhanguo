@@ -124,12 +124,14 @@ def clean_legacy_replay(state, *, national_log=False):
 
 
 class MonarchClient(LLMClient):
+    persist_opening_notes = True
+    trace_cache_prefix = True
+
     def __init__(self, cfg, state, ui, actions, publish, backend):
         cfg = {**cfg, 'ctx_old_reasoning':'full', 'ctx_trim_tool_chars':0, 'ctx_compact':'off'}
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='monarch')
         self.action_log = actions
         self._legacy_replay = state is not None
-        self._opening_thought_cursor = 0
         self.publish = publish
         self.term = None
         self._private_meeting = ''
@@ -275,24 +277,11 @@ class MonarchClient(LLMClient):
         return '\n\n' + '\n'.join([self.ui.text('orchestration.log_snapshot'),
                                 *(self.ui.receipts.action_record(row) for row in rows)])
 
-    def _thought_context(self, *, include_actions=False):
-        if include_actions:
-            return super()._thought_context(include_actions=True)
-        previous = self.state.replay[-1] if self.state.replay else {}
-        start = previous.get('thought_cursor', 0)
-        self._opening_thought_cursor = len(self.state.thoughts)
-        if type(start) is not int or not 0 <= start <= self._opening_thought_cursor:
-            start = 0
-        return super()._thought_context(start=start)
-
     def _replay_record(self, period, messages, notes):
-        # Keep the opening byte-for-byte as the provider received it for the next request's prefix.
-        if notes:
-            first = messages[0]
-            messages = [{**first,'content':first['content']+'\n\n'+notes}, *messages[1:]]
+        record = super()._replay_record(period, messages, notes)
         # The ruler's own actions during this consultation are already in its replay.
-        return {'turn':period,'messages':messages,'thought_cursor':self._opening_thought_cursor,
-                'action_cursor':len(self.action_log)}
+        record['action_cursor'] = len(self.action_log)
+        return record
 
     def _policy_text(self, arguments):
         required = {*POLICY_SECTIONS,'gdp_growth_pct'}

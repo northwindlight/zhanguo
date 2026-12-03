@@ -1,6 +1,7 @@
 """Court audiences during national turns and independent diplomat actions before settlement."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import cached_property
 import json
@@ -52,7 +53,7 @@ END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密�
 
 
 def panel_updates(baseline, current):
-    """Replace only changed paragraphs of the original court board."""
+    """Replace only changed paragraphs of the opening panels."""
     old = baseline.split('\n\n')
     new = current.split('\n\n')
     return [{'from':i,'to':j,'text':new[k:l]}
@@ -60,9 +61,21 @@ def panel_updates(baseline, current):
             if kind!='equal']
 
 
+@dataclass
+class AudienceReplay:
+    baseline: str | None = None
+    messages: list = field(default_factory=list)
+    transcript_cursor: int = 0
+    thought_cursor: int = 0
+
+
+PANEL_REPLAY_GUIDE = ('面板是编号的开场快照。只应用最后一条消息中的 panel_changes：'
+                      '用 text 替换开场编号从 from 至 to（不含 to）的段落，其余段落沿用开场。'
+                      '倒计时也以最后一条消息为准。发言和酬金按 public_transcript_entry 的顺序阅读。')
+
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
-          on_thought=None, closing=False, append_history=False, on_usage=None, board_start=None):
+          on_thought=None, closing=False, replay=None, on_usage=None):
     allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court else 1)
@@ -80,13 +93,16 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     def packed(data):
         return json.dumps(data, ensure_ascii=False, separators=(',', ':'))
 
-    if append_history:
-        history = [{'role': 'user', 'content': packed({'facts':context})}]
-        history.extend({'role': 'user', 'content': packed({'public_transcript_entry':row})} for row in transcript)
-        request = {'meeting':status}
-    else:
-        history = []
+    if replay is None:
         request = {'facts':context,'public_transcript':transcript,'meeting':status}
+    else:
+        request = {'meeting':status}
+        additions = [{'role': 'user', 'content': packed({'public_transcript_entry': row})}
+                     for row in transcript[replay.transcript_cursor:]]
+        notes = client._thought_context(include_actions=True, start=replay.thought_cursor)
+        thought_cursor = len(client.state.thoughts)
+        if notes:
+            additions.append({'role': 'user', 'content': notes})
     tools = [tool.schema() for tool in allowed]
     concise = False
     for attempt in range(AUDIENCE_RETRIES + 1):
@@ -96,24 +112,28 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
             overrides['reasoning_effort'] = 'low'
         try:
             shows = panels()
-            if board_start is not None:
-                current, = shows
-                if not board_start:
-                    board_start.append(current)
-                changes = panel_updates(board_start[0], current) if current!=board_start[0] else []
-                if changes:
-                    request['panel_changes'] = changes
-                else:
-                    request.pop('panel_changes', None)
-                shows = ['\n\n'.join(f'[{n}] {text}' for n,text in enumerate(board_start[0].split('\n\n')))]
+            private_context = None
+            if replay is None:
+                history = [{'role': 'system', 'content': system},
+                           *({'role': 'user', 'content': panel} for panel in shows)]
+            else:
+                current = '\n\n'.join(shows)
+                if replay.baseline is None:
+                    replay.baseline = current
+                request['panel_changes'] = panel_updates(replay.baseline, current)
+                history = replay.messages
+                if not history:
+                    numbered = '\n\n'.join(f'[{n}] {text}' for n, text in enumerate(replay.baseline.split('\n\n')))
+                    history = [{'role': 'system', 'content': system + PANEL_REPLAY_GUIDE},
+                               {'role': 'user', 'content': numbered},
+                               {'role': 'user', 'content': packed({'facts': context})}]
+                history = [*history, *additions]
+                private_context = (0, '')
+            messages = [*history, {'role': 'user', 'content': packed(request)}]
             msg, stats = client._chat_turn(
-                [{'role': 'system', 'content': system},
-                 *({'role': 'user', 'content': panel} for panel in shows),
-                 *history,
-                 {'role': 'user', 'content': packed(request)}],
-                tools, period=context.get('period'),
+                messages, tools, period=context.get('period'),
                 phase=f'密谈 · {context.get("diplomat" if court else "host", "")} · 第 {round_number} 轮',
-                on_thought=on_thought, request_overrides=overrides)
+                private_context=private_context, on_thought=on_thought, request_overrides=overrides)
             client._usage(stats)
             if on_usage:on_usage(stats, attempt+1)
             body = msg.get('content')
@@ -122,7 +142,12 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 if stats.get('stop_reason') in ('length', 'max_tokens'):
                     raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
             speaker = context.get('role') if court else 'diplomat'
-            return _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
+            result = _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
+            if replay is not None:
+                replay.messages = messages
+                replay.transcript_cursor = len(transcript)
+                replay.thought_cursor = thought_cursor
+            return result
         except Exception as exc:
             if msg is None:
                 exc.add_note('未取得完整模型响应，正文、推理和工具调用未知')
@@ -543,6 +568,9 @@ class DiplomatSession(NativeSession):
         messages = [{'role': 'system', 'content': system},
                     {'role': 'user', 'content': personal_panel(turn.client.ui.receipts, personal, in_audience=True)},
                     {'role': 'user', 'content': json.dumps(invitation, ensure_ascii=False)}]
+        notes = turn.client._thought_context(include_actions=True)
+        if notes:
+            messages.append({'role': 'user', 'content': notes})
         schemas = [INVITATION_REVIEW.schema(), INVITATION_REPLY.schema()]
         stage = f'{host}{role} · {turn.client.cfg["model"]}'
         for number in range(1, INVITATION_LIMIT + 1):
@@ -559,7 +587,7 @@ class DiplomatSession(NativeSession):
             try:
                 msg, stats = turn.client._chat_turn(
                     messages, schemas, period=turn.period, phase=f'召见答复 · {host}{role} · 第 {number} 轮',
-                    on_thought=log_thought, on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc, stage=stage))
+                    private_context=(0, ''), on_thought=log_thought, on_continuation_error=lambda exc: turn.report_fault('召见答复续写', exc, stage=stage))
                 turn.client._usage(stats)
                 report('usage', speaking='diplomat',**turn.client.request_usage(
                     stats,period=turn.period,phase='invitation',step=number))
@@ -589,7 +617,7 @@ class DiplomatSession(NativeSession):
                 continue
 
             if calls or msg.get('content'):
-                assistant = {key: deepcopy(msg[key]) for key in ('content', 'tool_calls', REPLAY_KEY) if key in msg}
+                assistant = {key: deepcopy(msg[key]) for key in ('content', 'reasoning_content', 'tool_calls', REPLAY_KEY) if key in msg}
                 messages.append({**assistant, 'role': 'assistant'})
             for call in calls:
                 fn = call.get('function') or {}
@@ -796,10 +824,8 @@ class DiplomatSession(NativeSession):
                         '你可询问、拒绝，或用 award 以国库支付有价值的建议。'
                         '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
-        if dual_monarch:
-            court_system += ('面板是开场快照。末尾 panel_changes 给当前变更：用 text 替换开场编号从 from 至 to（不含 to）的段落。'
-                             '先应用变更，再按会谈记录答复。')
-        board_start = [] if dual_monarch else None
+        visitor_replay = AudienceReplay()
+        court_replay = AudienceReplay()
         transcript = []
         interrupted = False
         dismissed_round = None
@@ -826,7 +852,7 @@ class DiplomatSession(NativeSession):
                 visiting = reply(turn.client, visitor_system, context, transcript,
                                  panels=lambda: self._audience_panels(view, player, turn, host_name, meeting=meeting),
                                  round_number=round_number, court=False, report_retry=report_retry,
-                                 on_thought=report_thought('diplomat'),
+                                 on_thought=report_thought('diplomat'), replay=visitor_replay,
                                  on_usage=lambda stats,attempt:report('usage',speaking='diplomat',
                                      **turn.client.request_usage(stats,period=turn.period,phase='audience',
                                                                  step=round_number,attempt=attempt)))
@@ -842,7 +868,7 @@ class DiplomatSession(NativeSession):
                                panels=lambda: self._audience_panels(view, player, turn, host_name),
                                round_number=round_number, court=True, closing=visiting['done'],
                                report_retry=report_retry, on_thought=report_thought(role),
-                               append_history=dual_monarch, board_start=board_start,
+                               replay=court_replay,
                                on_usage=lambda stats,attempt:report('usage',speaking=role,
                                    **court.request_usage(stats,period=turn.period,phase='audience',
                                                         step=round_number,attempt=attempt)))

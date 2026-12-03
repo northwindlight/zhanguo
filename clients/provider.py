@@ -683,6 +683,11 @@ def _tailing_continue(stream_once, messages, tools, cfg, msg, stats, on_delta=No
     return msg, stats
 
 
+def _trace_request_body(cfg, body, message_key):
+    if trace := cfg.get('_trace_request_body'):
+        trace(body, message_key)
+
+
 def _openai_chat_body(messages, tools, cfg, *, stream):
     """Serialize the same OpenAI-compatible prompt for play and compaction."""
     body = {
@@ -729,6 +734,7 @@ class OpenAICompat:
         SDK 客户端的 `timeout=ttft` 是给**没有 SIGALRM 的平台**（Windows）的兜底
         ——它管连接、响应头与每一次读（流内停滞宽到 ttft 才判死，已知差异）。"""
         body = _openai_chat_body(messages, tools or [], cfg, stream=True)
+        _trace_request_body(cfg, body, 'messages')
         # 首字 180s（3 分钟）/ 流内 60s：**都是"等待"，不是总时长**（用户 2026-09-20）。
         ttft = float(cfg.get("api_ttft_timeout", 180))
         gap = float(cfg.get("api_chunk_timeout", 60))
@@ -1069,6 +1075,7 @@ class ResponsesCompat:
         聚合按"到达顺序"拍平成 content+reasoning_content 两个字符串（与 Anthropic 路
         同一个简化：多 message 块本就分不回去了）。"""
         body = _responses_body(messages, tools, cfg, stream=True)
+        _trace_request_body(cfg, body, 'input')
         ttft = float(cfg.get("api_ttft_timeout", 180))
         gap = float(cfg.get("api_chunk_timeout", 60))
         usage: dict = {}
@@ -1557,6 +1564,7 @@ class AnthropicCompat:
         （那边 `first_t` 的判定把超时消息补成"首字/流内"，不然状态区看不出卡在哪）。
         """
         body = _anthropic_body(messages, tools, cfg, stream=True)
+        _trace_request_body(cfg, body, 'messages')
         ttft = float(cfg.get("api_ttft_timeout", 180))
         gap = float(cfg.get("api_chunk_timeout", 60))
         usage: dict = {}

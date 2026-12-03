@@ -58,6 +58,18 @@ def speech(text='', *, award=0, done=False):
     return reply(*calls, content=text)
 
 
+def transcript_entries(messages):
+    return [json.loads(row['content'])['public_transcript_entry'] for row in messages
+            if row['content'].startswith('{"public_transcript_entry":')]
+
+
+def current_panels(messages):
+    pieces = [part.split('] ', 1)[1] for part in messages[1]['content'].split('\n\n')]
+    for change in reversed(json.loads(messages[-1]['content'])['panel_changes']):
+        pieces[change['from']:change['to']] = change['text']
+    return '\n\n'.join(pieces)
+
+
 class Backend:
     def __init__(self, handler):
         self.handler = handler
@@ -341,6 +353,12 @@ class TestDiplomats(TestCase):
 
         monarch_transcripts = []
         court_boards = []
+        audience_requests = {"court": [], "visitor": []}
+
+        def check_prefix(role, messages):
+            previous = audience_requests[role]
+            self.assertEqual(previous, messages[:len(previous)])
+            audience_requests[role] = deepcopy(messages)
 
         def king(messages, tools):
             nonlocal policy_written, king_audiences
@@ -357,7 +375,8 @@ class TestDiplomats(TestCase):
             last = console.write.call_args.args[0]
             self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
-            entries = [json.loads(row['content'])['public_transcript_entry'] for row in messages[3:-1]]
+            check_prefix('court', messages)
+            entries = transcript_entries(messages)
             self.assertEqual(len(entries), king_audiences * 2 - 1)
             self.assertIn('把预算收拢', entries[-1]['text'])
             if monarch_transcripts:
@@ -371,10 +390,7 @@ class TestDiplomats(TestCase):
             changes = json.loads(messages[-1]['content']).get('panel_changes', [])
             if king_audiences == 1:
                 self.assertEqual(changes, [])
-            paragraphs = [part.split('] ',1)[1] for part in board.split('\n\n')]
-            for change in reversed(changes):
-                paragraphs[change['from']:change['to']] = change['text']
-            current = '\n\n'.join(paragraphs)
+            current = current_panels(messages)
             self.assertLess(len(json.dumps(changes,ensure_ascii=False)),len(board))
             self.assertIn(f'周国库现有{initial_treasury - (3 if king_audiences > 1 else 0)}金', current)
             self.assertNotIn('个人面板', board)
@@ -389,12 +405,13 @@ class TestDiplomats(TestCase):
             check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
             self.assertEqual(tools, ['end_audience'])
-            self.assertEqual(len(messages), 4)
+            check_prefix('visitor', messages)
             self.assertIn('能不能打、都城要不要留兵、是否举债', messages[0]['content'])
             self.assertIn('诸邻合纵之前', messages[0]['content'])
             self.assertIn('每回合都有机会成本', messages[0]['content'])
-            self.assertEqual(json.loads(messages[-1]['content'])['facts']['academic_title'], '不学无术')
-            board, personal = (row['content'] for row in messages[1:3])
+            self.assertEqual(json.loads(messages[2]['content'])['facts']['academic_title'], '不学无术')
+            board, personal = current_panels(messages).split('【苏秦个人面板', 1)
+            personal = '【苏秦个人面板' + personal
             opening = board.split('\n\n', 1)[0]
             self.assertTrue(opening.startswith('现在是第 0 回合，你在周，周君主已同意你的请见'))
             self.assertIn('密谈占用一天，你本回合的独立活动将跳过。现在请发言。', opening)
@@ -880,7 +897,7 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             if 'end_audience' in tools:
                 self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
-                self.assertTrue(messages[1]['content'].startswith('现在是第 0 回合，你在周，周首辅已同意你的请见'))
+                self.assertTrue(current_panels(messages).startswith('现在是第 0 回合，你在周，周首辅已同意你的请见'))
                 self.assertIn('学术头衔为「不学无术」', messages[0]['content'])
                 return speech(text='愿同首辅核对账册')
             return reply(call('end', 'end_turn'))
@@ -947,7 +964,7 @@ class TestDiplomats(TestCase):
                         return {**reply(call('consent', 'decide_invitation', accept=consent)),
                                 'reasoning_content': '苏秦召见答复的推理原文'}
                     if 'end_audience' in tools:
-                        self.assertTrue(messages[1]['content'].startswith('现在是第 1 回合，你在周受周君主召见'))
+                        self.assertTrue(current_panels(messages).startswith('现在是第 1 回合，你在周受周君主召见'))
                         return {**speech(text='私下所谈之事。'),
                                 'reasoning_content': '苏秦密谈的推理原文'}
                     return reply(call('end', 'end_turn'))
@@ -1331,17 +1348,23 @@ class TestDiplomats(TestCase):
     def test_invitation_can_query_then_accept_and_keep_each_speakers_thoughts_private(self):
         cfg = config()
         reviews, audience_phases = [], []
+        invitation_requests = []
+        personal_requests = []
 
         def visitor(messages, tools):
             request = json.dumps(messages, ensure_ascii=False)
             if 'decide_invitation' in tools:
                 self.assertIn('出发前就打算见周王', request)
+                invitation_requests.append(deepcopy(messages))
                 reviews.append(messages[-1]['content'])
                 if len(reviews) == 1:
                     return {**reply(call('inspect', 'review_invitation', panel='host')),
                             'reasoning_content': '访客私下衡量是否赴会'}
                 self.assertIn('周首辅面板', request)
-                self.assertIn('访客私下衡量是否赴会', request)
+                opening = invitation_requests[0]
+                self.assertEqual(opening, messages[:len(opening)])
+                assistant = next(row for row in messages if row['role'] == 'assistant')
+                self.assertEqual(assistant['reasoning_content'], '访客私下衡量是否赴会')
                 return {**reply(call('yes', 'decide_invitation', accept=True)),
                         'reasoning_content': '访客决定带着旧计划赴会'}
             if 'end_audience' in tools:
@@ -1357,6 +1380,11 @@ class TestDiplomats(TestCase):
                 self.assertIn('访客决定带着旧计划赴会', request)
                 self.assertIn('访客第二轮的密谈推理', request)
                 self.assertNotIn('周王自己的密谈推理', request)
+            if host.clock() == 3:
+                previous = personal_requests[-1]
+                self.assertEqual(previous, messages[:len(previous)])
+                self.assertEqual(request.count('访客第二轮的密谈推理'), 1)
+            personal_requests.append(deepcopy(messages))
             return {**reply(call('end', 'end_turn')), 'reasoning_content': '出发前就打算见周王'}
 
         def court(messages, tools):
@@ -1388,6 +1416,7 @@ class TestDiplomats(TestCase):
                                    '访客第一轮的密谈推理', '访客第二轮的密谈推理'])
             self.assertEqual([row['text'] for row in host.clients[ZHOU].state.thoughts],
                              ['周王自己的密谈推理'] * 2)
+            host.cycle()
             host.cycle()
 
     def test_invitation_counts_down_five_rounds_and_auto_declines_without_a_choice(self):
@@ -1653,7 +1682,7 @@ class TestDiplomats(TestCase):
                     self.assertIn('模型未返回发言正文', request['retry'])
                     return speech(text='言' * 6001, award=99)
                 self.assertIn('发言有 6001 字，超过 6000 字上限', request['retry'])
-                self.assertEqual(len(request['public_transcript']), 1)
+                self.assertEqual(len(transcript_entries(messages)), 1)
                 return speech(text='言' * 6000, award=7)
             if host.clock() == 0 and not host.clients[ZHOU].requests:
                 return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
@@ -1663,7 +1692,7 @@ class TestDiplomats(TestCase):
 
         def su(messages, tools):
             if 'end_audience' in tools:
-                private = messages[-2]['content']
+                private = current_panels(messages)
                 self.assertIn('未读来信 1 封', private)
                 self.assertIn(letter, private)
                 self.assertIn('游戏观战方以「神秘人」名义赠你100', private)

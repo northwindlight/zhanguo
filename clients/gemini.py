@@ -180,6 +180,11 @@ class GeminiNative:
         _, types = _sdk()
         system, history = contents(messages, cfg)
         config = generation_config(system, tools, cfg, compact=bool(cfg.get('_gemini_compact')))
+        if trace := cfg.get('_trace_request_body'):
+            trace({'model': cfg['model'],
+                   'generation_config': config.model_dump(by_alias=True, exclude_none=True),
+                   'contents': [row.model_dump(by_alias=True, exclude_none=True) for row in history]},
+                  'contents')
         ttft, gap = float(cfg.get('api_ttft_timeout', 180)), float(cfg.get('api_chunk_timeout', 60))
         start = last = time.monotonic()
         first = None
