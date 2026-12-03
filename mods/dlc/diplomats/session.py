@@ -59,8 +59,9 @@ AWARD = Tool('award', award, description='从本国国库批准支付给访客 a
 END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密谈。')
 AUDIENCE_REVIEW = Tool(
     'review_audience', review_audience,
-    description='查阅当前密谈共享面板的一节（例如 army、map、power、plan、logistics、report、diplomacy、market、bank）。'
-                'panel 填面板提示的分节键，offset 按回执的 next_offset 翻页。每次发言前最多查询一次，单独调用，查询后再发言。')
+    description='查阅当前密谈共享面板的一节（例如 army、map、power、logistics、report、diplomacy、market、bank）。'
+                '朝廷接见时也可查 plan。panel 填面板提示的分节键，offset 按回执的 next_offset 翻页。'
+                '每次发言前最多查询一次，单独调用，查询后再发言。')
 
 
 def panel_updates(baseline, current):
@@ -1048,14 +1049,16 @@ class DiplomatSession(NativeSession):
         config.update({key: client_config[key] for key in keys if key in client_config})
         return ModelView(config, presentation=self.presentation, role='minister')
 
-    def _host_panel(self, view, observation, host_name, *, sections=None):
-        facts = observation['facts']
-        # Share this session's current national brief, keeping correspondence
-        # and purchased intelligence in the court's own tools.
+    def _host_panel(self, view, observation, host_name, *, court_audience=False, sections=None):
+        facts = dict(observation['facts'])
         for key in ('intel', 'dispatches', 'news', 'diplomat_status'):
             facts.pop(key, None)
+        government = facts.pop('government', None)
+        if court_audience and government:
+            facts['government'] = {key: government[key] for key in ('period', 'plan') if key in government}
         if isinstance(facts.get('bank'), dict):
-            facts['bank'].pop('purchases', None)
+            facts['bank'] = {key: value for key, value in facts['bank'].items() if key != 'purchases'}
+        observation = {**observation, 'facts': facts}
         def omitted_hint(key):
             if sections is None:
                 return view.text('diplomat.panel.host_omitted')
@@ -1079,7 +1082,7 @@ class DiplomatSession(NativeSession):
         with self.lock:
             observation = player.observe()
             personal = turn.observe()['facts'] if meeting is not None else None
-        board = self._host_panel(view, observation, host_name, sections=sections)
+        board = self._host_panel(view, observation, host_name, court_audience=True, sections=sections)
         if meeting is None:
             return [board]
         text = turn.client.ui.text
