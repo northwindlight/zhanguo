@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from clients.context import REPLAY_KEY, est_tokens
 from clients.tool_io import tool_arguments
-from clients.provider import (EndpointError, _map_message, _retry_stream,
+from clients.provider import (EndpointError, NO_OUTPUT_LIMIT, _map_message, _retry_stream,
                               _stream_notify, hard_timeout, stream_timeout)
 
 
@@ -127,11 +127,12 @@ def generation_config(system, tools, cfg, *, compact=False, max_tokens=None):
     _, types = _sdk()
     data = {
         'system_instruction': system or None,
-        'max_output_tokens': int(max_tokens if max_tokens is not None else cfg.get('max_tokens', 16384)),
         'automatic_function_calling': types.AutomaticFunctionCallingConfig(disable=True),
         'candidate_count': 1,
         'automatic_continuation': False,
     }
+    output_limit = max_tokens if max_tokens is not None else cfg.get('max_tokens', 16384)
+    if output_limit is not NO_OUTPUT_LIMIT: data['max_output_tokens'] = int(output_limit)
     if cfg.get('temperature') is not None: data['temperature'] = cfg['temperature']
     if tools:
         data['tools'] = [types.Tool(function_declarations=[types.FunctionDeclaration(
@@ -257,9 +258,11 @@ class GeminiNative:
     def complete_text(self, messages, cfg, max_tokens=None, tools=None):
         # Reuse the streamed parser and its finish/empty checks; the SDK still
         # owns HTTP/SSE. Compression may fail without corrupting the game state.
-        compact = {**cfg, 'thinking': 'disabled', 'max_tokens': int(max_tokens if max_tokens is not None else cfg.get('ctx_compact_tokens', 1500))}
-        compact.pop('reasoning_effort', None)
-        compact['_gemini_compact'] = True
+        output_limit = max_tokens if max_tokens is not None else cfg.get('ctx_compact_tokens', 1500)
+        compact = {**cfg, 'max_tokens': output_limit}
+        if not cfg.get('_context_compaction'):
+            compact.update(thinking='disabled', _gemini_compact=True)
+            compact.pop('reasoning_effort', None)
         limit = float(cfg.get('api_timeout', 900))
         compact.update(api_ttft_timeout=limit, api_chunk_timeout=limit)
         with hard_timeout(limit, 'Gemini 记忆压缩超时'):

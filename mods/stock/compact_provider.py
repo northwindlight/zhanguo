@@ -1,6 +1,6 @@
 """Stock-local streaming compression adapter for OpenAI-compatible endpoints."""
 import time
-from clients.provider import (OpenAICompat, _public_messages, _openai_client, _sdk_call,
+from clients.provider import (OpenAICompat, _openai_chat_body, _openai_client, _sdk_call,
     _sdk_events, stream_timeout, _cached_tokens, _stream_notify, est_tokens)
 
 
@@ -12,28 +12,10 @@ class StockOpenAICompat(OpenAICompat):
         `stream_timeout` 两段看门狗管首字与流内间隔，**没有总时长上限**。
         SDK 客户端的 `timeout=ttft` 是给**没有 SIGALRM 的平台**（Windows）的兜底
         ——它管连接、响应头与每一次读（流内停滞宽到 ttft 才判死，已知差异）。"""
-        # deepseek-v4：thinking 开关 + reasoning_effort（low/medium/high）。
-        # 一律发（用户 2026-09-19「行为按 deepseek 处理」）：cfg 没写 thinking 就按
-        # enabled 走，不再有「没声明推理模型就省掉」的分叉（原 F1 保护已撤销）。
-        # （SDK 不认识的 `thinking` 由 `_sdk_call` 放进 extra_body，合并进顶层，逐字段等价。）
-        body: dict = {"model": cfg["model"],
-                      # 摘掉提供方私有键（`reasoning_signature` 是 Anthropic 那一路的东西，
-                      # 严格端点收到不认识的 message 字段会 400；本路发的是 OpenAI 形态）。
-                      "messages": _public_messages(messages, vision=cfg.get("vision", False),
-                                                   renderer=cfg.get("_ui_expand_message")),
-                      "tools": list(tools or []), "tool_choice": "auto",
-                      "temperature": cfg.get("temperature", 0.3),
-                      # 默认输出上限 16k（2026-09-20 用户口径：「默认改大一点 16k」）。
-                      # 原默认 4000 太小：长回合一说话就被截断 ⇒ 模型提前收尾（实测：配置里
-                      # 漏写 max_tokens 时，一口气做十几个动作的国家会被 4000 砍在半路）。
-                      "max_tokens": cfg.get("max_tokens", 16384),
-                      "thinking": {"type": cfg.get("thinking") or "enabled"},
-                      "stream": True, "stream_options": {"include_usage": True}}
-        if cfg.get("_compact_stream") and not tools:
-            body.pop("tools", None)
-            body.pop("tool_choice", None)
-        if cfg.get("reasoning_effort") and not cfg.get("_compact_stream"):
-            body["reasoning_effort"] = cfg["reasoning_effort"]
+        tool_table = tools or []
+        if cfg.get('_compact_stream') and not cfg.get('_context_compaction') and not tools:
+            tool_table = None
+        body = _openai_chat_body(messages, tool_table, cfg, stream=True)
         # 首字 180s（3 分钟）/ 流内 60s：**都是"等待"，不是总时长**（用户 2026-09-20）。
         ttft = float(cfg.get("api_ttft_timeout", 180))
         gap = float(cfg.get("api_chunk_timeout", 60))
@@ -149,11 +131,12 @@ class StockOpenAICompat(OpenAICompat):
 
     def complete_text_stream(self, messages, cfg, max_tokens=None, tools=None):
         """Stream a compression request and estimate body tokens from character proportions."""
-        # Stream so reasoning and body can be measured separately. The provider
-        # may ignore the explicit request to disable reasoning.
-        limit = int(max_tokens if max_tokens is not None else cfg.get("ctx_compact_tokens", 1500))
-        stream_cfg = {**cfg, "thinking": "disabled", "max_tokens": limit,
-                      "temperature": 0.3, "_compact_stream": True}
+        # Stream so reasoning and body tokens can be measured separately.
+        limit = int(max_tokens if max_tokens is not None else cfg.get('ctx_compact_tokens', 1500))
+        stream_cfg = {**cfg, 'max_tokens': limit, '_compact_stream': True}
+        if not cfg.get('_context_compaction'):
+            stream_cfg.update(thinking='disabled', temperature=0.3)
+            stream_cfg.pop('reasoning_effort', None)
         msg, stats = self._stream_once(messages, tools, stream_cfg)
         if not stats.get("stop_reason"):
             stats["stop_reason"] = "incomplete"

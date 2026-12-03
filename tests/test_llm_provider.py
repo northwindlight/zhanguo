@@ -286,6 +286,20 @@ class TestCompleteText(unittest.TestCase):
         self.assertEqual(captured["thinking"], {"type": "disabled"})
         self.assertEqual(captured["max_tokens"], 1500)
 
+    def test_context_compaction_matches_the_action_request(self):
+        messages = [{'role': 'system', 'content': 'S'}, {'role': 'user', 'content': 'U'}]
+        tools = [{'type': 'function', 'function': {'name': 'query', 'parameters': {}}}]
+        for thinking, effort in [('enabled', 'low'), ('enabled', 'max'), ('disabled', None)]:
+            with self.subTest(thinking=thinking, effort=effort):
+                cfg = _cfg(thinking=thinking, reasoning_effort=effort, temperature=0.7)
+                with _Transport(_chat_sse({'choices': [{'delta': {'content': 'OK'}}]})) as wire:
+                    llm_provider.make_backend(cfg).chat_turn(messages, tools, cfg)
+                _, _, compact = self._run(self._payload(), tools=tools, thinking=thinking,
+                                           reasoning_effort=effort, temperature=0.7,
+                                           _context_compaction=True)
+                for key in ('model', 'messages', 'tools', 'tool_choice', 'thinking', 'reasoning_effort', 'temperature'):
+                    self.assertEqual(compact.get(key), wire.calls[0]['body'].get(key), key)
+
     def test_no_tools_keeps_the_old_request_shape(self):
         _text, _st, captured = self._run(self._payload())
         self.assertNotIn("tools", captured)

@@ -108,6 +108,16 @@ class TestSlide(unittest.TestCase):
         w.turn_memory["秦"] = [rec(i) for i in range(1, 15)]
         self.assertEqual(ctx.slide(w, "秦", ctx.make_plan({"ctx_full_turns": 10})), [])
 
+    def test_compaction_leaves_room_for_another_recent_turn(self):
+        world = StubWorld()
+        mem = [{'turn': i, '_tokens': size} for i, size in enumerate([2000, 2000, 4000, 4000])]
+        world.turn_memory['秦'] = mem
+        plan = ctx.make_plan({'ctx_window': 20000, 'ctx_slide_keep': 0.95, 'ctx_min_turns': 1})
+        plan.replay_budget = 10000
+        self.assertEqual(len(ctx.slide(world, '秦', plan)), 3)
+        mem.append({'turn': 4, '_tokens': 4000})
+        self.assertEqual(ctx.slide(world, '秦', plan), [])
+
     def test_budget_mode_slides_to_low_watermark(self):
         w = StubWorld()
         mem = [rec(i) for i in range(1, 61)]

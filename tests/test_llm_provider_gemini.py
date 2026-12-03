@@ -8,7 +8,7 @@ from unittest.mock import patch
 from google.genai import types
 from clients import context
 from clients.gemini import GeminiNative, contents, endpoint, generation_config
-from clients.provider import EndpointError, make_backend
+from clients.provider import EndpointError, NO_OUTPUT_LIMIT, make_backend
 
 
 def cfg(**kw):
@@ -127,6 +127,21 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(shrunk[context.REPLAY_KEY]['parts'], [{'text': 'reply', 'thought_signature': 'c2ln'}])
         self.assertEqual(len(context.merge_same_role([shrunk, {'role': 'assistant', 'content': 'next'}])), 2)
         self.assertEqual(len(message[context.REPLAY_KEY]['parts']), 2)
+
+    def test_context_compaction_inherits_wire_config_and_omits_unlimited_cap(self):
+        response = [{'candidates':[{'content':{'role':'model','parts':[{'text':'Summary'}]},'finishReason':'STOP'}]}]
+        config, requests = self.server([response,response])
+        messages = [{'role':'system','content':'rules'}, {'role':'user','content':'old context'}]
+        tools = [{'type':'function','function':{'name':'query','parameters':{'type':'object'}}}]
+        backend = GeminiNative(config)
+        backend.chat_turn(messages,tools,config)
+        text,_ = backend.complete_text(messages, {**config,'_context_compaction':True},
+                                       max_tokens=NO_OUTPUT_LIMIT, tools=tools)
+        self.assertEqual(text,'Summary')
+        play, compact = requests[0][2], requests[1][2]
+        self.assertEqual(play['generationConfig']['thinkingConfig'],compact['generationConfig']['thinkingConfig'])
+        self.assertEqual(play['toolConfig'],compact['toolConfig'])
+        self.assertNotIn('maxOutputTokens',compact['generationConfig'])
 
     def test_compression_disables_thinking_and_tool_execution_but_retains_schema(self):
         tools = [{'function': {'name': 'query', 'parameters': {'type': 'object'}}}]

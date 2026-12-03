@@ -343,7 +343,7 @@ class StockClient(LLMClient):
                     raise ValueError('Compression instruction and output cannot fit the configured window')
                 for attempt in range(1,11):
                     if emit:emit(self.ui.text('llm.compacting',actor=player.actor,attempt=attempt,limit=10))
-                    request_cfg={**self._request_config(),'ctx_compact_tokens':compact_limit}
+                    request_cfg={**self._request_config(),'ctx_compact_tokens':compact_limit,'_context_compaction':True}
                     provider=self._provider()
                     complete=getattr(provider,'complete_text_stream',provider.complete_text)
                     compressed,stats=complete(prompt,request_cfg,tools=compact_tools)

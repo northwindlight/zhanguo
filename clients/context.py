@@ -451,7 +451,9 @@ def slide(world, name: str, plan: Plan) -> list[dict]:
                 return []
         if total <= plan.replay_budget:
             return []
-        low = int(plan.replay_budget * plan.slide_keep)
+        # Reserve enough room for another recent-sized turn when retention allows it.
+        recent_turn_size = max(sizes[-4:])
+        low = min(int(plan.replay_budget * plan.slide_keep), plan.replay_budget - recent_turn_size)
         drop, acc = 0, 0
         while drop < len(mem) - plan.min_turns and total - acc > low:
             acc += sizes[drop]

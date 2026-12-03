@@ -26,6 +26,7 @@
         「正式取消压缩文本上限」）：openai/responses 两路直接不发该字段，anthropic
         协议必填、落成大常数。`max_tokens=None` 仍是老缺省（跟 cfg 的 ctx_compact_tokens
         走，stock/council/结算厅这些调用方不变）。
+        `_context_compaction` 由回放层标记；摘要继承席位的思考配置及请求头。
         stats 与 chat_turn 同键（"hit"/"miss"/"out_tokens"/"usage_reported"/"estimated"…）。
 
 消息在**存储与回放层一律保持 OpenAI 形态**：clients/context.py 的 token 估算与缓存前缀布局、
@@ -682,6 +683,25 @@ def _tailing_continue(stream_once, messages, tools, cfg, msg, stats, on_delta=No
     return msg, stats
 
 
+def _openai_chat_body(messages, tools, cfg, *, stream):
+    """Serialize the same OpenAI-compatible prompt for play and compaction."""
+    body = {
+        'model': cfg['model'],
+        'messages': _public_messages(messages, vision=cfg.get('vision', False),
+                                     renderer=cfg.get('_ui_expand_message')),
+        'temperature': cfg.get('temperature', 0.3),
+        'max_tokens': cfg.get('max_tokens', 16384),
+        'thinking': {'type': cfg.get('thinking') or 'enabled'},
+    }
+    if tools is not None:
+        body.update(tools=list(tools), tool_choice='auto')
+    if cfg.get('reasoning_effort'):
+        body['reasoning_effort'] = cfg['reasoning_effort']
+    if stream:
+        body.update(stream=True, stream_options={'include_usage': True})
+    return body
+
+
 class OpenAICompat:
     """任意 OpenAI 兼容端点（DeepSeek / 火山方舟 / vLLM / ...）。
 
@@ -708,25 +728,7 @@ class OpenAICompat:
         `stream_timeout` 两段看门狗管首字与流内间隔，**没有总时长上限**。
         SDK 客户端的 `timeout=ttft` 是给**没有 SIGALRM 的平台**（Windows）的兜底
         ——它管连接、响应头与每一次读（流内停滞宽到 ttft 才判死，已知差异）。"""
-        # deepseek-v4：thinking 开关 + reasoning_effort（low/medium/high）。
-        # 一律发（用户 2026-09-19「行为按 deepseek 处理」）：cfg 没写 thinking 就按
-        # enabled 走，不再有「没声明推理模型就省掉」的分叉（原 F1 保护已撤销）。
-        # （SDK 不认识的 `thinking` 由 `_sdk_call` 放进 extra_body，合并进顶层，逐字段等价。）
-        body: dict = {"model": cfg["model"],
-                      # 摘掉提供方私有键（`reasoning_signature` 是 Anthropic 那一路的东西，
-                      # 严格端点收到不认识的 message 字段会 400；本路发的是 OpenAI 形态）。
-                      "messages": _public_messages(messages, vision=cfg.get("vision", False),
-                                                   renderer=cfg.get("_ui_expand_message")),
-                      "tools": list(tools or []), "tool_choice": "auto",
-                      "temperature": cfg.get("temperature", 0.3),
-                      # 默认输出上限 16k（2026-09-20 用户口径：「默认改大一点 16k」）。
-                      # 原默认 4000 太小：长回合一说话就被截断 ⇒ 模型提前收尾（实测：配置里
-                      # 漏写 max_tokens 时，一口气做十几个动作的国家会被 4000 砍在半路）。
-                      "max_tokens": cfg.get("max_tokens", 16384),
-                      "thinking": {"type": cfg.get("thinking") or "enabled"},
-                      "stream": True, "stream_options": {"include_usage": True}}
-        if cfg.get("reasoning_effort"):
-            body["reasoning_effort"] = cfg["reasoning_effort"]
+        body = _openai_chat_body(messages, tools or [], cfg, stream=True)
         # 首字 180s（3 分钟）/ 流内 60s：**都是"等待"，不是总时长**（用户 2026-09-20）。
         ttft = float(cfg.get("api_ttft_timeout", 180))
         gap = float(cfg.get("api_chunk_timeout", 60))
@@ -857,24 +859,16 @@ class OpenAICompat:
         返回值改成 `(text, stats)`（2026-10-02）：压缩调用的命中率此前**没有任何统计**
         （📊 只统计 `chat_turn`），改完必须看得到——否则这次改动只能"感觉快了"。
         """
-        # 压缩不需要思考：一律发 thinking:disabled（用户 2026-09-19「行为按 deepseek
-        #   处理」——和 chat_turn 同源，扩展字段不再按端点能力分化）。
-        body: dict = {"model": cfg["model"],
-                      "messages": _public_messages(messages, vision=cfg.get("vision", False),
-                                                   renderer=cfg.get("_ui_expand_message")),
-                      "temperature": 0.3,
-                      "thinking": {"type": "disabled"}}
+        request_cfg = cfg
+        if not cfg.get('_context_compaction'):
+            request_cfg = {**cfg, 'thinking': 'disabled', 'temperature': 0.3}
+            request_cfg.pop('reasoning_effort', None)
+        tool_table = tools if cfg.get('_context_compaction') else (tools or None)
+        body = _openai_chat_body(messages, tool_table, request_cfg, stream=False)
         if max_tokens is NO_OUTPUT_LIMIT:
-            # 压缩输出不设上限（见 NO_OUTPUT_LIMIT）：不发 max_tokens，长度交端点。
-            # opencode/hy4-flash 网关实测：省略后 13.3k token 以 stop 自然收尾；
-            # 端点若回 length（它自己的硬顶）⇒ 上层既有截断纪律照判失败，不收腰斩摘要。
-            pass
+            body.pop('max_tokens', None)
         else:
-            body["max_tokens"] = int(max_tokens if max_tokens is not None
-                                     else cfg.get("ctx_compact_tokens", 1500))
-        if tools:
-            body["tools"] = list(tools)
-            body["tool_choice"] = "auto"       # 与 chat_turn 同值：前缀必须逐字节一致
+            body['max_tokens'] = int(max_tokens if max_tokens is not None else cfg.get('ctx_compact_tokens', 1500))
         limit = float(cfg.get("api_timeout", 900))
         wall0 = time.time()
         with hard_timeout(limit, "非流式调用超时"), _openai_client(cfg, limit) as client:
@@ -1209,12 +1203,13 @@ class ResponsesCompat:
     def complete_text(self, messages, cfg, max_tokens=None, tools=None):
         """普通**非流式**调用（记忆压缩用）：**总时长**上限（默认 900s）。
 
-        与另两条路同一口径：思考**显式关**（`reasoning.effort="none"`，不发 summary）；
+        上下文压缩沿用行动的 reasoning；普通文本辅助调用显式关闭思考。
         `tools` 只为前缀缓存照发（`tool_choice` 保持 auto——别改 none，那条实测
         教训见 `OpenAICompat.complete_text` 的注）。返回 (text, stats)，usage
         口径与 `chat_turn` 相同。**不重试**：压缩失败由 mp_ai 兜住。"""
         body = _responses_body(messages, tools, cfg, stream=False)
-        body["reasoning"] = {"effort": "none"}
+        if not cfg.get('_context_compaction'):
+            body['reasoning'] = {'effort': 'none'}
         if max_tokens is NO_OUTPUT_LIMIT:
             # 压缩输出不设上限（见 NO_OUTPUT_LIMIT）：`_responses_body` 从 cfg.max_tokens
             # 带了一个缺省顶（16384），这里摘掉，长度交端点自己的默认；
@@ -1672,11 +1667,7 @@ class AnthropicCompat:
     def complete_text(self, messages, cfg, max_tokens=None, tools=None):
         """普通**非流式**调用（记忆压缩用）：**总时长**上限（默认 900s）。
 
-        与 `OpenAICompat.complete_text` 同一口径：**显式发 `thinking:{"type":"disabled"}`**。
-        ★ **不能只是"不发这个字段"**：2026-10-01 真端点冒烟实测——这条网关**不声明时默认开
-        思考**，于是 1500 的压缩预算被思考吃光、正文返回**空字符串**（压缩白跑一次）。
-        探针里 `{"type":"disabled"}` 单发是 200（只回 text block），照 OpenAI 那路的写法发即可。
-        **不重试**：压缩失败由 mp_ai 兜住（归档退回逐回合小结），与 OpenAI 那路一致。
+        上下文压缩沿用行动的 thinking 与 output_config；普通文本辅助调用显式关闭思考。
 
         `tools`（2026-10-02 加）：这条协议的请求前缀顺序是 **tools → system → messages**，
         压缩调用要复用上一次请求的缓存前缀，工具声明就必须**一模一样地照发**——少发一份
@@ -1686,11 +1677,9 @@ class AnthropicCompat:
         返回值改成 `(text, stats)`，usage 口径与 `chat_turn` 那条路相同。
         """
         body = _anthropic_body(messages, tools, cfg, stream=False)
-        body["thinking"] = {"type": "disabled"}
-        # thinking 已被强制 disabled ⇒ effort 透传那个键不该再跟着发
-        # （`_anthropic_body` 是按"开思考"分支塞的 output_config，这里整段关掉，
-        # 留着它就是给一个不思考的请求塞思考配置——实测网关不挑，但没必要带）。
-        body.pop("output_config", None)
+        if not cfg.get('_context_compaction'):
+            body['thinking'] = {'type': 'disabled'}
+            body.pop('output_config', None)
         if max_tokens is NO_OUTPUT_LIMIT:
             # 压缩输出不设上限（见 NO_OUTPUT_LIMIT）。这条协议**必填** max_tokens，
             # "无上限"只能落成大常数：8047（antigravity→Gemini）实测接受 65536

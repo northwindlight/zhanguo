@@ -525,6 +525,14 @@ class TestCompleteText(unittest.TestCase):
         self.assertEqual(stats["out_tokens"], 7)
         self.assertTrue(stats["usage_reported"])
 
+    def test_context_compaction_inherits_action_thinking_and_effort(self):
+        payload = {'content':[{'type':'text','text':'记忆'}], 'usage':_usage()}
+        config = _cfg(thinking='adaptive', reasoning_effort='low', _context_compaction=True)
+        _, _, captured = self._run(payload, **config)
+        action = llm_provider._anthropic_body([{'role':'user','content':'U'}], [], config, stream=True)
+        self.assertEqual(captured['thinking'], action['thinking'])
+        self.assertEqual(captured['output_config'], {'effort':'low'})
+
     def test_no_output_limit_lands_on_the_protocol_maximum(self):
         """★ 取消压缩文本上限（2026-11-19）：这条协议**必填** max_tokens，无上限只能
         落成大常数。8047（antigravity→Gemini）实测接受 65536 并正常 end_turn；更严

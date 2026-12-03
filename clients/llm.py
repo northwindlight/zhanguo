@@ -134,6 +134,8 @@ class LLMClient:
         for row in chain(thoughts, reversed(history)):
             if row.get('generation',self.state.generation)!=self.state.generation:
                 continue
+            if row['phase']=='记忆压缩':
+                continue  # The summary already carries the durable result of this request.
             if not include_actions and row['phase']=='行动' and not row['interrupted']:
                 continue
             context=f"第 {row['period']} 回合 · {row['phase']}"
@@ -158,7 +160,8 @@ class LLMClient:
         return messages
 
     def _chat_turn(self, messages, tools, *, period=None, phase='行动', private_context=None,
-                   on_thought=None, on_continuation_error=None, request_overrides=None, **kwargs):
+                   on_thought=None, on_continuation_error=None, request_overrides=None,
+                   sent_messages=None, **kwargs):
         config=self._request_config()
         if request_overrides:config.update(request_overrides)
         if on_continuation_error:config['_on_continuation_error']=on_continuation_error
@@ -168,6 +171,8 @@ class LLMClient:
             if notes:messages=[*messages[:-1],{'role':'user','content':notes},messages[-1]]
         else:
             messages=self._with_private_notes(messages,private_context)
+        if sent_messages is not None:
+            sent_messages[:] = messages
         fragments=[]
 
         def record(text, *, interrupted=False, discarded=False):
@@ -324,7 +329,7 @@ class LLMClient:
             # hy4-flash 旧记忆涨到 7k+ 字后，一次压缩的自然输出 ≈13k token（含 ~6k
             # 上游强开的思考），8192 上限让每轮都 length 腰斩、十次重试全废再回退；
             # 不设上限后同一 prompt 以 stop 自然收尾。截断拒绝纪律照旧保留。
-            ceiling=min(120000,int(self.cfg.get('ctx_window') or 128000))
+            ceiling=plan.budget or int(self.cfg.get('ctx_window') or 128000)
             instruction={'role':'user','content':self.ui.text('llm.compact',memory=self.state.long_memory,history=summary)}
             instruction_tokens=ctx.msg_tokens(instruction)
             system_tokens=ctx.msg_tokens(messages[0]) if messages else 0
@@ -347,9 +352,10 @@ class LLMClient:
             try:
                 if ctx.messages_tokens(prompt)+reserve>ceiling:
                     raise ValueError('Compression instruction cannot fit the configured window')
+                request_cfg={**self._request_config(),'_context_compaction':True}
                 for attempt in range(1,11):
                     if emit:emit(self.ui.text('llm.compacting',actor=player.actor,attempt=attempt,limit=10))
-                    compressed,stats=self._provider().complete_text(prompt,self._request_config(),max_tokens=NO_OUTPUT_LIMIT,tools=compact_tools)
+                    compressed,stats=self._provider().complete_text(prompt,request_cfg,max_tokens=NO_OUTPUT_LIMIT,tools=compact_tools)
                     self._usage(stats)
                     report=getattr(player,'report_model',None)
                     if report:report('usage',**self.request_usage(stats,period=memory.turn,phase='compaction',step=attempt))
@@ -403,6 +409,7 @@ class LLMClient:
         elif emit:emit(heading)
         start=len(messages)-1;receipts=[];ended=False;completion=self._completion_action()
         full_replies={}
+        sent_messages=[]
         limit=int(max_steps if max_steps is not None else self.cfg.get('max_steps',28))
         if limit<1:raise ValueError('max_steps must be positive')
         diagnostic=getattr(player,'report_fault',None)
@@ -425,7 +432,7 @@ class LLMClient:
                     emit(self.ui.text('llm.thinking',actor=player.actor,text=f'【{label}】{text}'))
             try:
                 msg,stats=self._chat_turn(messages,tools,period=obs['period'],private_context=private_context,
-                    on_thought=log_extra_thought,
+                    sent_messages=sent_messages,on_thought=log_extra_thought,
                     on_continuation_error=(lambda exc:diagnostic('模型续写',exc,stage=f'{self.cfg.get("model")} · 第 {step+1} 次调用')) if diagnostic else None,
                     on_retry=(lambda attempt,error,wait,total:emit(self.ui.text('llm.retry',actor=player.actor,attempt=attempt,total=total,error=error,wait=wait))) if emit else None,
                     **({'on_delta':delta} if on_stream else {}))
@@ -527,7 +534,7 @@ class LLMClient:
         record=self._replay_record(obs['period'],replay,notes)
         record['_tokens']=ctx.messages_tokens(record['messages']);self.state.replay.append(record)
         self.state.event_cursor=batch['cursor']
-        self._compact(player,self._with_private_notes(messages,private_context),plan,tools,emit)
+        self._compact(player,sent_messages,plan,tools,emit)
         return receipts
 
     def search_memory(self,query,limit=3):return memory.search(self.state.history,query,limit,render=self._memory_render)

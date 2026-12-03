@@ -441,6 +441,11 @@ class TestCompleteText(unittest.TestCase):
         self.assertNotIn("function", captured["tools"][0])
         self.assertEqual(captured["tool_choice"], "auto")
 
+    def test_context_compaction_inherits_reasoning(self):
+        payload = {'status':'completed', 'output':[], 'usage':_usage()}
+        _, _, captured = self._run(payload, thinking='enabled', reasoning_effort='low', _context_compaction=True)
+        self.assertEqual(captured['reasoning']['effort'], 'low')
+
     def test_incomplete_maps_to_max_tokens(self):
         payload = {"status": "incomplete",
                    "incomplete_details": {"reason": "max_output_tokens"},

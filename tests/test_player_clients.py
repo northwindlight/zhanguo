@@ -37,6 +37,7 @@ class FakeBackend:
         return message,{'hit':10,'miss':2}
     def complete_text(self,messages,cfg,tools=None,max_tokens=None,**kwargs):
         self.compressions.append((deepcopy(messages),deepcopy(tools),max_tokens))
+        self.compression_config = dict(cfg)
         return '持续发展经济，记住已生效条约与待办事项。',{'hit':8,'miss':1}
 
 
@@ -191,17 +192,20 @@ class TestPlayerClients(unittest.TestCase):
                 tool_arguments(bad)
 
     def test_recursive_compression_keeps_request_prefix_and_client_only_state(self):
-        w=self.world();backend=FakeBackend();client=LLMClient({'ctx_full_turns':1,'ctx_compact':'llm'},backend=backend)
+        w=self.world();backend=FakeBackend()
+        client=LLMClient({'ctx_full_turns':1,'ctx_compact':'llm','thinking':'enabled','reasoning_effort':'low'},backend=backend)
         client.state.long_memory='已有长期盟约'
         for _ in range(6):client.play(w.runtime.player(w,Q));w.resolve_turn();w.phase='行动'
         self.assertTrue(backend.compressions)
         compression,tools,cap=backend.compressions[0]
         self.assertIs(cap,NO_OUTPUT_LIMIT,"压缩输出不设上限（2026-11-19 取消压缩文本上限）")
         prefix=compression[:-1]
-        self.assertEqual(prefix[:len(backend.requests[5])],backend.requests[5])
-        self.assertEqual(prefix[len(backend.requests[5]):],client.state.replay[-1]['messages'][1:])
+        self.assertEqual(prefix,backend.requests[5])
         self.assertIn('已有长期盟约',compression[-1]['content'])
         self.assertEqual(tools,backend.tool_tables[5])
+        self.assertTrue(backend.compression_config['_context_compaction'])
+        self.assertEqual(backend.compression_config['thinking'],'enabled')
+        self.assertEqual(backend.compression_config['reasoning_effort'],'low')
         self.assertEqual(client.state.long_memory,'持续发展经济，记住已生效条约与待办事项。')
         self.assertFalse(hasattr(w,'long_memory'));self.assertEqual(len(client.state.blocks),1)
         self.assertEqual(len(client.state.history),6)

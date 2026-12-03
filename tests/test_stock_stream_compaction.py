@@ -27,3 +27,11 @@ class StreamingCompactionTests(unittest.TestCase):
         self.assertEqual(captured['thinking'], {'type': 'disabled'})
         self.assertTrue(captured['stream'])
         self.assertNotIn('tools', captured)
+        tools = [{'type':'function','function':{'name':'query','parameters':{}}}]
+        config = _cfg(thinking='enabled', reasoning_effort='high', _context_compaction=True)
+        with fake_endpoint(post):
+            StockOpenAICompat(config).complete_text_stream([], config, tools=tools)
+        self.assertEqual(captured['thinking'], {'type':'enabled'})
+        self.assertEqual(captured['reasoning_effort'], 'high')
+        self.assertEqual(captured['tools'], tools)
+        self.assertEqual(captured['tool_choice'], 'auto')
