@@ -149,6 +149,14 @@ class LLMClient:
         return ('【你自己的近期推理】仅供延续思路，推断须按当前事实复核。\n'
                 +'\n\n'.join(reversed(selected)))
 
+    @staticmethod
+    def _with_private_notes(messages, private_context):
+        if not private_context or not private_context[1]:return messages
+        index,notes=private_context
+        messages=list(messages)
+        messages[index]={**messages[index],'content':messages[index]['content']+'\n\n'+notes}
+        return messages
+
     def _chat_turn(self, messages, tools, *, period=None, phase='行动', private_context=None,
                    on_thought=None, on_continuation_error=None, request_overrides=None, **kwargs):
         config=self._request_config()
@@ -158,10 +166,8 @@ class LLMClient:
         if private_context is None and period is not None:
             notes=self._thought_context(include_actions=True)
             if notes:messages=[*messages[:-1],{'role':'user','content':notes},messages[-1]]
-        elif private_context and private_context[1]:
-            index,notes=private_context
-            messages=list(messages)
-            messages[index]={**messages[index],'content':messages[index]['content']+'\n\n'+notes}
+        else:
+            messages=self._with_private_notes(messages,private_context)
         fragments=[]
 
         def record(text, *, interrupted=False, discarded=False):
@@ -320,7 +326,12 @@ class LLMClient:
             # 不设上限后同一 prompt 以 stop 自然收尾。截断拒绝纪律照旧保留。
             ceiling=min(120000,int(self.cfg.get('ctx_window') or 128000))
             instruction={'role':'user','content':self.ui.text('llm.compact',memory=self.state.long_memory,history=summary)}
-            budget=max(0,ceiling-ctx.SAFETY_TOKENS-ctx.msg_tokens(instruction))
+            instruction_tokens=ctx.msg_tokens(instruction)
+            system_tokens=ctx.msg_tokens(messages[0]) if messages else 0
+            tool_tokens=ctx.est_tokens(json.dumps(tools,ensure_ascii=False)) if tools else 0
+            compact_tools=tools if ctx.SAFETY_TOKENS+system_tokens+instruction_tokens+tool_tokens<=ceiling else []
+            reserve=ctx.SAFETY_TOKENS+(tool_tokens if compact_tools else 0)
+            budget=max(0,ceiling-reserve-instruction_tokens)
             prefix=[];pending=set();used=0
             for message in messages:
                 cost=ctx.msg_tokens(message)
@@ -334,11 +345,11 @@ class LLMClient:
                 if last.get('role')=='assistant':pending.difference_update(c['id'] for c in last.get('tool_calls',[]))
             prompt=prefix+[instruction]
             try:
-                if ctx.messages_tokens(prompt)+ctx.SAFETY_TOKENS>ceiling:
+                if ctx.messages_tokens(prompt)+reserve>ceiling:
                     raise ValueError('Compression instruction cannot fit the configured window')
                 for attempt in range(1,11):
                     if emit:emit(self.ui.text('llm.compacting',actor=player.actor,attempt=attempt,limit=10))
-                    compressed,stats=self._provider().complete_text(prompt,self._request_config(),max_tokens=NO_OUTPUT_LIMIT,tools=[])
+                    compressed,stats=self._provider().complete_text(prompt,self._request_config(),max_tokens=NO_OUTPUT_LIMIT,tools=compact_tools)
                     self._usage(stats)
                     report=getattr(player,'report_model',None)
                     if report:report('usage',**self.request_usage(stats,period=memory.turn,phase='compaction',step=attempt))
@@ -347,8 +358,10 @@ class LLMClient:
                     if self._remember_thought(memory.turn,'记忆压缩',thought,interrupted=interrupted) and emit:
                         label='记忆压缩未完成' if interrupted else '记忆压缩'
                         emit(self.ui.text('llm.thinking',actor=player.actor,text=f'【{label}】{thought}'))
-                    if (isinstance(compressed,str) and len(compressed.strip())>=20
-                        and stats.get('stop_reason') not in ('length','max_tokens')):break
+                    stop=stats.get('stop_reason')
+                    if stop in ('tool_calls','tool_use','function_call','incomplete'):
+                        raise ValueError('Compression returned a tool call or incomplete response')
+                    if isinstance(compressed,str) and len(compressed.strip())>=20 and not interrupted:break
                 else:raise ValueError('Empty, too short, or truncated memory compression after 10 attempts')
             except Exception as exc:
                 # Legacy behavior: compression is optional. Keep the previous
@@ -389,6 +402,7 @@ class LLMClient:
         elif head:head(heading)
         elif emit:emit(heading)
         start=len(messages)-1;receipts=[];ended=False;completion=self._completion_action()
+        full_replies={}
         limit=int(max_steps if max_steps is not None else self.cfg.get('max_steps',28))
         if limit<1:raise ValueError('max_steps must be positive')
         diagnostic=getattr(player,'report_fault',None)
@@ -462,7 +476,9 @@ class LLMClient:
                 content=public_content
                 if private is not None:
                     content += '\n' + (private if isinstance(private,str) else json.dumps(private,ensure_ascii=False))
-                message={'role':'tool','tool_call_id':call['id'],'content':content}
+                trimmed=ctx.trim_tool_content(content,action,plan.tool_trim) if isinstance(content,str) else content
+                if trimmed!=content:full_replies[len(messages)-start]=content
+                message={'role':'tool','tool_call_id':call['id'],'content':trimmed}
                 messages.append(message)
                 dialogue_replies.append({**message,'content':public_content})
                 batch_contents.append(content if callable(render) and isinstance(content,str) else '')
@@ -489,6 +505,7 @@ class LLMClient:
                 messages,plan=self._context(player,obs,batch,tools,extra_input_tokens=ctx.est_tokens(notes))
                 private_context=(len(messages)-1,notes)
                 start=len(messages)-1;ended=False
+                full_replies.clear()
                 continue
             if ended:break
             # 不再在批次之间追加上下文：模型本来就带着自己的对话历史与全部工具回执，
@@ -504,10 +521,13 @@ class LLMClient:
             messages.append({'role':'user','content':fallback})
             if emit:emit(fallback)
             if on_result:on_result('end_turn',{'summary':fallback},receipt)
-        record=deepcopy(self._replay_record(obs['period'],messages[start:],notes))
+        # Store the observation separately from any archive merged into the request.
+        replay=deepcopy([plan.tail_message,*messages[start+1:]])
+        for index,content in full_replies.items():replay[index]['content']=content
+        record=self._replay_record(obs['period'],replay,notes)
         record['_tokens']=ctx.messages_tokens(record['messages']);self.state.replay.append(record)
         self.state.event_cursor=batch['cursor']
-        self._compact(player,messages,plan,tools,emit)
+        self._compact(player,self._with_private_notes(messages,private_context),plan,tools,emit)
         return receipts
 
     def search_memory(self,query,limit=3):return memory.search(self.state.history,query,limit,render=self._memory_render)

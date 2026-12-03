@@ -880,10 +880,11 @@ class OpenAICompat:
         with hard_timeout(limit, "非流式调用超时"), _openai_client(cfg, limit) as client:
             payload = _as_dict(_sdk_call(client.chat.completions.create, body, timeout=limit))
         choice = (payload.get("choices") or [{}])[0] or {}
-        text = str((choice.get("message") or {}).get("content") or "").strip()
+        message = choice.get("message") or {}
+        text = str(message.get("content") or "").strip()
         stats = _nonstream_stats(payload.get("usage"), text, time.time() - wall0)
-        stats["stop_reason"] = choice.get("finish_reason")
-        if reasoning := (choice.get("message") or {}).get("reasoning_content"):
+        stats["stop_reason"] = "tool_calls" if message.get("tool_calls") else choice.get("finish_reason")
+        if reasoning := message.get("reasoning_content"):
             stats["reasoning_content"] = reasoning
         return text, stats
 
@@ -1227,8 +1228,9 @@ class ResponsesCompat:
         with hard_timeout(limit, "非流式调用超时"), _openai_client(cfg, limit) as client:
             payload = _as_dict(_sdk_call(client.responses.create, body, timeout=limit))
         r = payload.get("response") or payload
+        output = r.get("output") or []
         text = "".join(str(p.get("text") or "")
-                       for item in (r.get("output") or []) if item.get("type") == "message"
+                       for item in output if item.get("type") == "message"
                        for p in (item.get("content") or [])
                        if p.get("type") == "output_text").strip()
         stats: dict = {"wall": time.time() - wall0}
@@ -1236,10 +1238,12 @@ class ResponsesCompat:
         if not stats["usage_reported"]:
             stats["estimated"] = True               # 同 chat_turn：没报就当没报，别装成 0
             stats["out_tokens"] = est_tokens(text)
-        stats["stop_reason"] = _responses_stop(r.get("status"),
-                                               r.get("incomplete_details") or {})
+        if any(item.get("type") == "function_call" for item in output):
+            stats["stop_reason"] = "tool_calls"
+        else:
+            stats["stop_reason"] = _responses_stop(r.get("status"), r.get("incomplete_details") or {})
         reasoning = ''.join(str(part.get('text') or '')
-                            for item in (r.get('output') or []) if item.get('type')=='reasoning'
+                            for item in output if item.get('type')=='reasoning'
                             for part in (item.get('summary') or []))
         if reasoning:stats['reasoning_content']=reasoning
         return text, stats

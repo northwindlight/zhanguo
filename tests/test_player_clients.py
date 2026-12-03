@@ -27,9 +27,10 @@ def call(ident,name,**arguments):
 
 
 class FakeBackend:
-    def __init__(self,responses=None):self.responses=list(responses or []);self.requests=[];self.compressions=[]
+    def __init__(self,responses=None):
+        self.responses=list(responses or []);self.requests=[];self.tool_tables=[];self.compressions=[]
     def chat_turn(self,messages,tools,cfg,on_retry=None):
-        self.requests.append(deepcopy(messages))
+        self.requests.append(deepcopy(messages));self.tool_tables.append(deepcopy(tools))
         if self.responses:message=self.responses.pop(0)
         else:message={'content':'本期发展','reasoning_content':'按可见事实决定','reasoning_signature':{'model':'fake','signature':'signed'},
                       'tool_calls':[call('plan','plan',text='发展经济'),call('end','end_turn',summary='本期已经完成经营')]}
@@ -123,6 +124,29 @@ class TestPlayerClients(unittest.TestCase):
         self.assertEqual(state.replay,client.state.replay)
         self.assertEqual(state.replay[0]['messages'][1]['reasoning_signature']['signature'],'signed')
 
+    def test_trimmed_tool_and_archive_keep_the_same_prefix_on_next_turn(self):
+        from clients import context
+        w=self.world();backend=FakeBackend([{'tool_calls':[call('q','query',panel='overview')]}])
+        client=LLMClient({'ctx_full_turns':8,'ctx_trim_tool_chars':120},backend=backend)
+        client.state.long_memory='早前盟约只在归档中出现一次'
+        raw='完整工具回执'*80
+        with patch.object(client.ui,'receipt',return_value=raw):
+            client.play(w.runtime.player(w,Q))
+            record=client.state.replay[0]
+            w.resolve_turn();w.phase='行动';client.play(w.runtime.player(w,Q))
+        previous=backend.requests[1]
+        current=backend.requests[2]
+        self.assertEqual(current[:len(previous)],previous)
+        self.assertNotIn('早前盟约',record['messages'][0]['content'])
+        self.assertEqual(sum((m.get('content') or '').count('早前盟约') for m in current),1)
+        raw_result=next(m for m in record['messages'] if m.get('tool_call_id')=='q')
+        live_result=next(m for m in previous if m.get('tool_call_id')=='q')
+        self.assertEqual(raw_result['content'],raw)
+        self.assertEqual(live_result['content'],context.trim_tool_content(raw,'query',120))
+        shrunk=context.shrink_records([record],newest_turn=record['turn'],tool_trim=120)[0]
+        self.assertEqual(context.record_tokens(shrunk),context.messages_tokens(shrunk['messages']))
+        self.assertLess(context.record_tokens(shrunk),context.record_tokens(record))
+
     def test_every_tool_in_a_batch_gets_a_reply_even_after_end_turn(self):
         w=self.world();backend=FakeBackend([{'content':'','tool_calls':[call('a','plan',text='发展'),call('b','end_turn',summary='本期已经完成'),call('c','economy',action='buy',resource='native:wood',quantity=1)]}])
         client=LLMClient({},backend=backend);receipts=client.play(w.runtime.player(w,Q))
@@ -177,32 +201,36 @@ class TestPlayerClients(unittest.TestCase):
         self.assertEqual(prefix[:len(backend.requests[5])],backend.requests[5])
         self.assertEqual(prefix[len(backend.requests[5]):],client.state.replay[-1]['messages'][1:])
         self.assertIn('已有长期盟约',compression[-1]['content'])
-        self.assertEqual(tools,[]) # Compression cannot execute tools.
+        self.assertEqual(tools,backend.tool_tables[5])
         self.assertEqual(client.state.long_memory,'持续发展经济，记住已生效条约与待办事项。')
         self.assertFalse(hasattr(w,'long_memory'));self.assertEqual(len(client.state.blocks),1)
         self.assertEqual(len(client.state.history),6)
         self.assertGreater(len(client.state.history),len(client.state.replay))
 
     def test_failed_compression_uses_turn_summaries_after_bounded_retries(self):
-        for failure in ('empty','short','truncated','provider'):
+        for failure in ('empty','short','truncated','tool_calls','provider'):
             with self.subTest(failure=failure):
                 w=self.world();backend=FakeBackend();client=LLMClient({'ctx_full_turns':1,'ctx_compact':'llm'},backend=backend)
                 client.state.long_memory='原有盟约'
                 def complete(messages,cfg,tools=None,max_tokens=None):
                     if failure=='provider':raise RuntimeError('provider failed')
-                    if failure=='truncated':return '这段摘要虽然超过二十字但输出上限已经截断，不能作为长期记忆。',{'hit':8,'miss':1,'stop_reason':'length'}
+                    if failure in ('truncated','tool_calls'):
+                        stop='length' if failure=='truncated' else 'tool_calls'
+                        return '这段输出虽超过二十字但还未正常结束，不能作为新的长期记忆。',{'hit':8,'miss':1,'stop_reason':stop}
                     return '   ' if failure=='empty' else '不足二十字',{'hit':8,'miss':1}
                 notices=[]
                 with patch.object(backend,'complete_text',side_effect=complete) as mocked:
                     for _ in range(6):client.play(w.runtime.player(w,Q),emit=notices.append);w.resolve_turn();w.phase='行动'
-                self.assertEqual(mocked.call_count,1 if failure=='provider' else 10);self.assertEqual(mocked.call_args.kwargs['tools'],[])
+                self.assertEqual(mocked.call_count,1 if failure in ('provider','tool_calls') else 10)
+                self.assertEqual(mocked.call_args.kwargs['tools'],backend.tool_tables[5])
                 self.assertEqual(client.state.long_memory,'原有盟约')
                 self.assertEqual(len(client.state.replay),1);self.assertEqual(len(client.state.history),6)
                 block=client.state.blocks[0]
                 self.assertEqual((block['from'],block['to']),(0,4))
                 self.assertEqual(block['text'],'\n'.join(f'第{row["turn"]}期：{row["text"]}' for row in client.state.summaries[:5]))
                 self.assertTrue(any('记忆压缩失败' in text for text in notices))
-                self.assertEqual(client.state.usage,{'hit':60 if failure=='provider' else 140,'miss':12 if failure=='provider' else 22})
+                recorded=0 if failure=='provider' else mocked.call_count
+                self.assertEqual(client.state.usage,{'hit':60+8*recorded,'miss':12+recorded})
                 self.assertEqual(LLMState.from_save(client.state.to_save()).to_save(),client.state.to_save())
                 client.play(w.runtime.player(w,Q))
                 prompt=backend.requests[-1]
@@ -216,7 +244,7 @@ class TestPlayerClients(unittest.TestCase):
         with patch.object(backend,'complete_text',side_effect=[('',{'hit':8,'miss':1}),('  ',{'hit':8,'miss':1}),(summary,{'hit':8,'miss':1})]) as mocked:
             for _ in range(6):client.play(w.runtime.player(w,Q),emit=notices.append);w.resolve_turn();w.phase='行动'
         self.assertEqual(mocked.call_count,3)
-        self.assertTrue(all(call.kwargs['tools']==[] for call in mocked.call_args_list))
+        self.assertTrue(all(call.kwargs['tools']==backend.tool_tables[5] for call in mocked.call_args_list))
         self.assertEqual(mocked.call_args_list[0],mocked.call_args_list[2])
         self.assertEqual(client.state.long_memory,summary);self.assertEqual(client.state.blocks[0]['text'],summary)
         self.assertEqual(client.state.usage,{'hit':84,'miss':15})

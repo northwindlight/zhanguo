@@ -319,8 +319,13 @@ class StockClient(LLMClient):
             instruction={'role':'user','content':self.ui.text('llm.compact',memory=self.state.long_memory,history=summary)}
             available=max(compact_limit,min(ceiling//4,ceiling-ctx.SAFETY_TOKENS-ctx.msg_tokens(instruction)))
             max_compact_limit=min(available,max(compact_limit,int(self.cfg.get('max_tokens') or 16384)))
+            instruction_tokens=ctx.msg_tokens(instruction)
+            system_tokens=ctx.msg_tokens(messages[0]) if messages else 0
+            tool_tokens=ctx.est_tokens(json.dumps(tools,ensure_ascii=False)) if tools else 0
             reserve=max_compact_limit+ctx.SAFETY_TOKENS
-            budget=max(0,ceiling-reserve-ctx.msg_tokens(instruction))
+            compact_tools=tools if reserve+system_tokens+instruction_tokens+tool_tokens<=ceiling else []
+            reserve+=tool_tokens if compact_tools else 0
+            budget=max(0,ceiling-reserve-instruction_tokens)
             prefix=[];pending=set();used=0
             for message in messages:
                 cost=ctx.msg_tokens(message)
@@ -341,11 +346,12 @@ class StockClient(LLMClient):
                     request_cfg={**self._request_config(),'ctx_compact_tokens':compact_limit}
                     provider=self._provider()
                     complete=getattr(provider,'complete_text_stream',provider.complete_text)
-                    compressed,stats=complete(prompt,request_cfg,tools=[])
+                    compressed,stats=complete(prompt,request_cfg,tools=compact_tools)
                     self._usage(stats)
-                    if (isinstance(compressed,str) and len(compressed.strip())>=20
-                        and stats.get('stop_reason') not in ('length','max_tokens','tool_calls','incomplete')):break
-                    if stats.get('stop_reason') in ('incomplete','tool_calls'):raise ValueError('Compression stream incomplete or called a tool')
+                    stop=stats.get('stop_reason')
+                    if stop in ('incomplete','tool_calls','tool_use','function_call'):
+                        raise ValueError('Compression stream incomplete or called a tool')
+                    if isinstance(compressed,str) and len(compressed.strip())>=20 and stop not in ('length','max_tokens'):break
                     if stats.get('stop_reason') in ('length','max_tokens'):
                         if compact_limit >= max_compact_limit:raise ValueError('Compression exhausted output limit')
                         body_tokens=stats.get('body_tokens_estimate',0)

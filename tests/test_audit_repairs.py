@@ -202,15 +202,18 @@ class AuditRepairs(unittest.TestCase):
             data=json.loads(path.read_text(encoding='utf-8'))
             self.assertEqual([r['id'] for r in data['host']['history']['audit']],list(range(1,7)))
 
-    def test_compression_uses_bounded_actual_prefix_and_no_action_tools(self):
-        f,w=self.world();backend=FakeBackend()
-        client=LLMClient({'ctx_full_turns':1,'ctx_window':16384,'max_tokens':1024},backend=backend)
-        for _ in range(6):client.play(w.runtime.player(w,Q));f.cycle(w)
-        prompt,tools,cap=backend.compressions[0]
-        self.assertIs(cap,NO_OUTPUT_LIMIT,"压缩输出不设上限（2026-11-19 取消压缩文本上限）")
-        self.assertLessEqual(context.messages_tokens(prompt)+context.SAFETY_TOKENS,16384)
-        self.assertEqual(tools,[])
-        self.assertNotIn('"messages":',prompt[-1]['content'])
+    def test_compression_reuses_tool_table_when_it_fits_the_input_budget(self):
+        for window in (16384,32768):
+            with self.subTest(window=window):
+                f,w=self.world();backend=FakeBackend()
+                client=LLMClient({'ctx_full_turns':1,'ctx_window':window,'max_tokens':1024},backend=backend)
+                for _ in range(6):client.play(w.runtime.player(w,Q));f.cycle(w)
+                prompt,tools,cap=backend.compressions[0]
+                self.assertIs(cap,NO_OUTPUT_LIMIT)
+                self.assertEqual(tools,backend.tool_tables[-1] if window==32768 else [])
+                tool_tokens=context.est_tokens(json.dumps(tools,ensure_ascii=False)) if tools else 0
+                self.assertLessEqual(context.messages_tokens(prompt)+context.SAFETY_TOKENS+tool_tokens,window)
+                self.assertNotIn('"messages":',prompt[-1]['content'])
 
     def test_oversized_compression_instruction_falls_back_without_provider_call(self):
         f,w=self.world();backend=FakeBackend()

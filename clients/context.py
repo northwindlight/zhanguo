@@ -173,23 +173,23 @@ KEEP_TOOL_ACTIONS = ("plan", "government", "player_rules")
 """
 
 
-def _tool_actions(msgs: list[dict]) -> dict:
-    """tool_call_id → 工具名：用来判断哪条回执不许截。"""
-    names = {}
-    for m in msgs:
-        if m.get("role") == "assistant":
-            for call in m.get("tool_calls") or []:
-                names[call.get("id")] = (call.get("function") or {}).get("name")
-    return names
+def trim_tool_content(content: str, action: str | None, limit: int, keep_actions=KEEP_TOOL_ACTIONS) -> str:
+    """Match the model-facing receipt to the text used on replay."""
+    if limit and len(content) > limit and action not in keep_actions:
+        return content[:limit] + f"…[已截断{len(content)}字]"
+    return content
 
 
 def _shrink_messages(msgs: list[dict], *, keep_reasoning: bool, tool_trim: int,
                      keep_actions=KEEP_TOOL_ACTIONS) -> list[dict]:
     """读路径移除旧思考，保留工具调用及原生回放元数据。"""
     out = []
-    actions = _tool_actions(msgs) if tool_trim else {}
+    actions = {}
     for m in msgs:
         nm = dict(m)
+        if tool_trim and nm.get("role") == "assistant":
+            actions = {call.get("id"): (call.get("function") or {}).get("name")
+                       for call in nm.get("tool_calls") or []}
         native = nm.get(REPLAY_KEY) or {}
         drop_reasoning = (nm.get('role') == 'assistant' and
                           (not keep_reasoning or is_archive_reasoning_placeholder(nm.get('reasoning_content'))))
@@ -209,9 +209,10 @@ def _shrink_messages(msgs: list[dict], *, keep_reasoning: bool, tool_trim: int,
             if not (nm.get('content') or nm.get('tool_calls') or nm.get(REPLAY_KEY)):
                 continue
         if tool_trim and nm.get("role") == "tool":
-            c = nm.get("content") or ""
-            if len(c) > tool_trim and actions.get(nm.get("tool_call_id")) not in keep_actions:
-                nm["content"] = c[:tool_trim] + f"…[已截断{len(c)}字]"
+            content = nm.get("content") or ""
+            trimmed = trim_tool_content(content, actions.get(nm.get("tool_call_id")), tool_trim, keep_actions)
+            if trimmed != content:
+                nm["content"] = trimmed
         out.append(nm)
     return out
 
@@ -319,7 +320,7 @@ class Plan:
                  "sys_tokens", "tail_tokens", "archive_tokens", "replay_tokens",
                  "replay_turns", "before_turn", "stable_tokens",
                  "old_reasoning", "tool_trim", "roll", "period", "slice_keep",
-                 "effective_period", "archive_text")
+                 "effective_period", "archive_text", "tail_message")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -588,40 +589,34 @@ def merge_same_role(msgs: list[dict]) -> list[dict]:
     return out
 
 
+def _tail_message(text: str, image: dict | None) -> dict:
+    message = {"role": "user", "content": text}
+    if image:
+        message[MAP_KEY] = image
+    return message
+
+
+def _replay_messages(system_text: str, archive_text: str, records: list[dict]) -> list[dict]:
+    messages = [{"role": "system", "content": system_text}]
+    if archive_text:
+        messages.append({"role": "user", "content": archive_text})
+    for record in records:
+        messages.extend(record.get("messages") or [])
+    return messages
+
+
 def assemble(system_text: str, archive_text: str, records: list[dict],
              tail_text: str, tail_map: dict | None = None) -> list[dict]:
-    """按缓存稳定性顺序拼消息：system → 归档 → replay → 本回合状态。"""
-    msgs: list[dict] = [{"role": "system", "content": system_text}]
-    for rec in records:
-        msgs.extend(rec.get("messages") or [])
-    if archive_text:
-        msgs.append({"role": "user", "content": archive_text})
+    """按系统、归档、已完成回合和本回合战情组装请求。"""
+    messages = _replay_messages(system_text, archive_text, records)
     if tail_text:
-        tail = {"role": "user", "content": tail_text}
-        if tail_map:
-            tail[MAP_KEY] = tail_map
-        msgs.append(tail)
-    return merge_same_role(msgs)
+        messages.append(_tail_message(tail_text, tail_map))
+    return merge_same_role(messages)
 
 
 def replay_head(system_text: str, archive_text: str, records: list[dict]) -> list[dict]:
-    """重建「system → 归档 → 这批回合」的消息头，**与 `build()` 同一套合并规则**。
-
-    只给一个用处：**求切点**——压缩调用要接着上一次请求的前缀往下发（见
-    `clients.llm.LLMClient._compress`），而切点不能按"回合数"硬算：`assemble` 末尾那次
-    `merge_same_role` 会把归档（user）与紧随其后的回合首条（也是 user，本回合状态）
-    合成**一条**消息。所以先在这里把同样的头拼一遍、数出它合并后的条数，再去真发出去
-    的那份 `messages` 上切片——**字节一律取真发的那份**，别拿本函数的返回值去发
-    （重渲染出来的两条独立 user 消息会让命中断在归档末尾，正好断在被压区间的起点）。
-
-    长度可数、内容不必信：本函数只保证"合并后的条数"与真请求的前缀一致。
-    """
-    msgs: list[dict] = [{"role": "system", "content": system_text}]
-    for rec in records:
-        msgs.extend(dict(m) for m in (rec.get("messages") or []))
-    if archive_text:
-        msgs.append({"role": "user", "content": archive_text})
-    return merge_same_role(msgs)
+    """按与 assemble 一致的规则合并系统、归档和给定的回放记录。"""
+    return merge_same_role(_replay_messages(system_text, archive_text, records))
 
 
 def _archive_floor(mem: list[dict], sums: list[dict], blocks: list[dict], last_turn: int) -> int:
@@ -657,6 +652,7 @@ def build(*, cfg: dict, mem: list[dict], sums: list[dict], blocks: list[dict],
     """
     plan = make_plan(cfg, fallback_turns=fallback_turns)
     plan.sys_tokens = est_tokens(system_text) + _MSG_OVERHEAD
+    plan.tail_message = _tail_message(tail_text, tail_map)
     plan.tail_tokens = est_tokens(tail_text) + _MSG_OVERHEAD
     if tail_map:
         plan.tail_tokens += int(tail_map.get("estimated_tokens", 2048))
@@ -702,10 +698,7 @@ def build(*, cfg: dict, mem: list[dict], sums: list[dict], blocks: list[dict],
 
     plan.replay_turns = len(records)
     plan.before_turn = before
-    # ★ 归档**这一次真正渲染出来的字节**留在 plan 上：压缩调用要拿它 + 被滑掉的回合原文
-    #   拼出"上一次请求的前缀"（见 `replay_head` / `clients.llm.LLMClient._compress`）。重算一遍
-    #   `render_archive(...)` 是错的——`before_turn`、`long_memory` 在压缩那一刻都可能
-    #   已经变了，重算出来的就不是发出去的那份字节，命中会在归档处整段断掉。
+    # Keep the rendered archive associated with the context plan.
     plan.archive_text = archive_text
     # 稳态可命中前缀 = system + 归档 + 除最后一回合外的 replay（下一回合这两段字节不变；
     # 下滑那一回合除外——那时 replay 整体位移，前缀全废）

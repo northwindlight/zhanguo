@@ -245,8 +245,7 @@ class TestCachePrefixInvariant(unittest.TestCase):
 
 
 class TestReplayHead(unittest.TestCase):
-    """`replay_head` + `plan.archive_text`：压缩调用要拿它们求"上一次请求的前缀"切点
-    （见 clients.llm.LLMClient._compress）。这两样错了，压缩调用就静默不命中——最难查的那种错。"""
+    """归档和所选回放的前缀必须与请求中的消息一致。"""
 
     def _build(self, turns=6, fixed=4, long_memory=""):
         w = StubWorld()
@@ -271,11 +270,10 @@ class TestReplayHead(unittest.TestCase):
         w, msgs, plan = self._build()          # 固定 4 回合 + 6 条记录 ⇒ 请求里是第 3~6 回合
         self.assertEqual(plan.before_turn, 3)
         dropped = [r for r in w.turn_memory["秦"] if r["turn"] in (3, 4)]
-        head = ctx.replay_head(msgs[0]["content"], "", dropped)
+        head = ctx.replay_head(msgs[0]["content"], plan.archive_text, dropped)
         self.assertEqual(msgs[:len(head)], head)
-        # Archive/long memory is after replay, so updates preserve its prefix.
         self.assertIn("第3回合", head[1]["content"])
-        self.assertNotIn("历史归档",head[1]["content"])
+        self.assertTrue(head[1]["content"].startswith(plan.archive_text+"\n\n"))
 
     def test_no_archive_when_there_is_nothing_to_archive(self):
         w = StubWorld()
