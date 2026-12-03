@@ -2196,32 +2196,36 @@ class World:
         return max(1, power * (100 + mod) // 100)
 
     @staticmethod
-    def _spread(dmg: int, units: list[dict]):
-        """把伤害**均摊**到这一方的各军头上；**有军被打死时，多出来的那部分转嫁给还活着的**
-        ——不浪费在尸体上（用户 2026-10-11：「打架伤害虽然均摊，但是有人提前死了，
-        例如造成 100，对面两个兵，一个 20 一个 90，应该结算为 0、10」）。
+    def _spread(dmg: float, units: list[dict]):
+        """按 main 口径把伤害分摊到单位：**浮点水填充** + 逐个承伤比例。
 
-        旧写法 `hp -= per` 会让 20 兵吃 50（多吞 30）⇒ 90 兵只掉到 40，伤害**凭空少了三成**；
-        现在按 20 兵吃掉 20、剩下的 80 全砸在 90 兵头上 ⇒ 结算 0、10（总血 110→10）。
-
-        做法＝一轮轮均摊：谁这一轮会被打死就先结算它（只扣到 0），它吃不下的留到下一轮，
-        由**还活着的**重新均摊。没有军被打死时一轮就分完，与旧行为逐字相同。
+        ratios = retreat_cover/100（默认 1.0、守方撤退 0.5）；caps = hp/ratio
+        （每个单位能吸收的"伤害池"值）；水填充均分、封顶者摘出、余量重分；
+        最后 `hp -= share * ratio`（**可以为小数**，与 main 的 take_damage 同）。
         """
-        left = int(dmg)
-        rest = list(units)
-        while left > 0 and rest:
-            per, rem = divmod(left, len(rest))
-            alive: list[dict] = []
-            for i, u in enumerate(rest):
-                take = per + (1 if i < rem else 0)
-                if take >= u["hp"]:
-                    left -= max(0, u["hp"])
-                    u["hp"] = 0
-                else:
-                    u["hp"] -= take
-                    left -= take
-                    alive.append(u)
-            rest = alive
+        if not units:
+            return
+        ratios = [(a.get("retreat_cover", 100) or 100) / 100.0 for a in units]
+        caps = [float("inf") if r == 0 else u["hp"] / r for u, r in zip(units, ratios)]
+        allocated = [0.0] * len(units)
+        active = {i for i, c in enumerate(caps) if c > 0}
+        remaining = max(0.0, float(dmg))
+        while active and remaining > 1e-12:
+            share = remaining / len(active)
+            capped = [i for i in active if caps[i] - allocated[i] <= share + 1e-12]
+            if not capped:
+                for i in active:
+                    allocated[i] += share
+                break
+            spent = 0.0
+            for i in capped:
+                take = min(share, max(0.0, caps[i] - allocated[i]))
+                allocated[i] += take
+                spent += take
+                active.remove(i)
+            remaining = max(0.0, remaining - spent)
+        for u, s, r in zip(units, allocated, ratios):
+            u["hp"] -= s * r
 
     @staticmethod
     def faction_atk(units: list[dict]) -> int:
@@ -2374,17 +2378,7 @@ class World:
                 if not dmg[F]:
                     continue
                 units = forces[F]
-                ws = [a.get("retreat_cover", 100) for a in units]
-                if all(w == 100 for w in ws):
-                    self._spread(dmg[F], units)
-                else:
-                    # 有人带撤退减伤：先按常规全场分摊算出每人该吃多少，再按 cover% 打折——
-                    # 防御方撤退 cover=50 就只吃一半（单支守军撤退也真的减半），
-                    # 少掉的那部分不再转嫁给同格友军。
-                    per, rem = divmod(dmg[F], len(units))
-                    for i, (a, w) in enumerate(zip(units, ws)):
-                        share = per + (1 if i < rem else 0)
-                        a["hp"] -= share * w // 100
+                self._spread(dmg[F], units)
             for a in list(self.armies):
                 if (a["x"], a["y"]) == (x, y) and a["hp"] <= 0:
                     self.armies.remove(a)
