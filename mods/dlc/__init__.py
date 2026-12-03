@@ -6,7 +6,7 @@ DIPLOMATS = 'diplomats'
 ORCHESTRATION_VERSION = '1.0.0'
 _LEGACY_ORCHESTRATION_VERSION = '1.0.0'
 _PREVIOUS_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 向任何纵横家赠送 amount 金，可附 text；letter 寄署名信，可邀请来本国，费用 5 金加每满十字 1 金。驻在本国的纵横家可用 invite 召见、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助。接见在本国结束国事后进行，role 可选本国 monarch 或 minister。'
-DIPLOMAT_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 远程赠金，letter 寄信。驻在本国的纵横家可 invite 召见（其同意后开谈）、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助、spy 调查。接见在国事中进行，role 可选 monarch 或 minister。'
+DIPLOMAT_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 远程赠金，letter 寄信。驻在本国的纵横家可 invite 召见（其同意后开谈）、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助、spy 调查。接见自第 20 回合起在国事中进行，role 可选 monarch 或 minister。'
 CATALOG = {
     ORCHESTRATION: {
         'name': '君主与首辅',

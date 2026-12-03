@@ -29,7 +29,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET text = excluded.text
 WHERE books.game = excluded.game AND books.text <> excluded.text
 '''
-_INITIAL_CATALOGUE_REVISION = 11
+_INITIAL_CATALOGUE_REVISION = 12
 _INITIAL_SOURCE = '初始馆藏'
 # Keep the original edition readable by its old ID for existing memories.
 ARCHIVED_PERSUASION = 'book:zhanguo-diplomat-persuasion'
@@ -139,13 +139,15 @@ class DiplomatLibrary:
     def read_book(self, *, id, offset=0, limit=2500):
         if not isinstance(id, str) or not id:
             raise ValueError('id 须使用图书目录返回的书号')
-        if type(offset) is not int or not 0 <= offset < 2**63-1 or type(limit) is not int or not 1 <= limit <= 8000:
-            raise ValueError('offset 须为非负整数，每次可读 1 至 8000 字')
+        if type(offset) is not int or not 0 <= offset < 2**63-1 or type(limit) is not int or limit < 1:
+            raise ValueError('offset 须为非负整数，limit 须为正整数字数')
         with self._open() as db:
             row = db.execute(f'''
                 SELECT {_BOOK_DETAILS}, substr(text, ?, ?) AS text FROM books WHERE id = ?
-            ''', (offset+1, limit, id)).fetchone()
+            ''', (offset+1, min(limit, 2**63-1), id)).fetchone()
         if row is None:
             raise ValueError('未找到这本书')
         next_offset = offset + len(row['text'])
-        return {**_describe(row), 'offset': offset, 'next_offset': next_offset if next_offset < row['characters'] else None}
+        edition = _INITIAL_CATALOGUE_REVISION if row['game'] == _INITIAL_SOURCE else 0
+        return {**_describe(row), 'offset': offset, 'edition': edition,
+                'next_offset': next_offset if next_offset < row['characters'] else None}
