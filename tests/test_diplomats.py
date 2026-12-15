@@ -2382,8 +2382,13 @@ class TestDiplomats(TestCase):
                 return speech('已听明白。', done=True)
             return idle_court()
 
-        host = self.start(config(), {'zhou': court, 'su': visitor, 'zhang': visitor},
+        cfg = config()
+        host = self.start(cfg, {'zhou': court, 'su': visitor, 'zhang': visitor},
                           opening_rules=True, debut_rules=True)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            host = GameHost.load(path, cfg)
         palace = host.player(ZHOU)
         for period in range(10):
             self.assertEqual(host.clock(), period)

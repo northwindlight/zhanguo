@@ -138,14 +138,13 @@ class DiplomatOffice:
         self.library_enabled = True
         if configs:
             self._nation(ZHOU)
-        debut = max(self._period(), DEBUT_TURN)
         self.people = {cfg['id']: {'name': cfg['name'], 'host': ZHOU, 'gold': cfg['start_gold'],
                                   'last_period': -1, 'funds': None, 'audience': None,
                                   'journey': None, 'history': [], 'inbox': [], 'model_state': None,
                                   'academic': initial_title(),
-                                  'travel_rank': {**initial_title(), 'arrivals': {ZHOU: debut}},
+                                  'travel_rank': {**initial_title(), 'arrivals': {ZHOU: self._period()}},
                                   'evidence': {'complete': True, 'income': [{
-                                      'period': debut, 'source': ZHOU, 'kind': 'opening',
+                                      'period': self._period(), 'source': ZHOU, 'kind': 'opening',
                                       'amount': cfg['start_gold']}], 'letters': []},
                                   'notices': []}
                        for cfg in configs}
@@ -179,6 +178,10 @@ class DiplomatOffice:
         if period == DEBUT_TURN:
             for ident, person in self.people.items():
                 if person['host'] in alive:
+                    person['travel_rank']['arrivals'][ZHOU] = period
+                    for income in person['evidence']['income']:
+                        if income.get('kind') == 'opening' and income.get('period') < period:
+                            income['period'] = period
                     self._arrival_notice(ident, person, person['host'], '已在周王室')
         refuge = ZHOU if ZHOU in alive else alive[0]
         def successor(nation, default):
