@@ -29,12 +29,17 @@ ACADEMIC_TITLES = ('不学无术', '初窥门径', '博览群书', '学贯百家
 TITLE_DECAY = 5
 TRAVEL_REVISIT = 10
 TRAVEL_TITLES = ('闭门塞听', '初涉四方', '见多识广', '周游列国', '博闻广见')
-COURT_OPENS = 10
+DEBUT_TURN = 10
+COURT_OPENS = 20
 COURT_CLOSED = f'第 0–{COURT_OPENS - 1} 回合禁止朝廷接见及纵横家致君主书信，第 {COURT_OPENS} 回合起开放。'
 
 
 def court_open(period):
     return period >= COURT_OPENS
+
+
+def diplomat_debut(period):
+    return period >= DEBUT_TURN
 
 
 def academic_title(person):
@@ -133,20 +138,22 @@ class DiplomatOffice:
         self.library_enabled = True
         if configs:
             self._nation(ZHOU)
+        debut = max(self._period(), DEBUT_TURN)
         self.people = {cfg['id']: {'name': cfg['name'], 'host': ZHOU, 'gold': cfg['start_gold'],
                                   'last_period': -1, 'funds': None, 'audience': None,
                                   'journey': None, 'history': [], 'inbox': [], 'model_state': None,
                                   'academic': initial_title(),
-                                  'travel_rank': {**initial_title(), 'arrivals': {ZHOU: self._period()}},
+                                  'travel_rank': {**initial_title(), 'arrivals': {ZHOU: debut}},
                                   'evidence': {'complete': True, 'income': [{
-                                      'period': self._period(), 'source': ZHOU, 'kind': 'opening',
+                                      'period': debut, 'source': ZHOU, 'kind': 'opening',
                                       'amount': cfg['start_gold']}], 'letters': []},
                                   'notices': []}
                        for cfg in configs}
         for ident, person in self.people.items():
             if strategy_book:
                 person['strategy_book'] = None
-            self._arrival_notice(ident, person, ZHOU, '已在周王室')
+            if self._period() >= DEBUT_TURN:
+                self._arrival_notice(ident, person, ZHOU, '已在周王室')
 
     def has_library(self):
         return self.library_enabled
@@ -169,6 +176,10 @@ class DiplomatOffice:
                     standing['next_decay'] = period + TITLE_DECAY if standing['level'] > 1 else None
         if not alive:
             return
+        if period == DEBUT_TURN:
+            for ident, person in self.people.items():
+                if person['host'] in alive:
+                    self._arrival_notice(ident, person, person['host'], '已在周王室')
         refuge = ZHOU if ZHOU in alive else alive[0]
         def successor(nation, default):
             seen = set()
@@ -230,16 +241,23 @@ class DiplomatOffice:
     def _country_names(self):
         return {actor: self.call('native:nation-inspection', 'get', actor).name for actor in self._alive()}
 
+    def _visible_people(self):
+        return self.people if diplomat_debut(self._period()) else {}
+
     def resolve_diplomat(self, value):
+        if not diplomat_debut(self._period()):
+            raise ValueError(f'纵横家第 {DEBUT_TURN} 回合起登场')
         return resolve_reference(value, {ident: person['name'] for ident, person in self.people.items()},
                                  kind='纵横家', query='diplomat_status 的 contacts')
 
     def resolve_contact(self, value):
-        contacts = {**self._country_names(), **{ident: person['name'] for ident, person in self.people.items()}}
+        contacts = {**self._country_names(), **{ident: person['name'] for ident, person in self._visible_people().items()}}
         return resolve_reference(value, contacts, kind='目标',
                                  query='foreign（国家）或 diplomat_status 的 contacts（纵横家）')
 
     def _person(self, ident, host=None):
+        if not diplomat_debut(self._period()):
+            raise ValueError(f'纵横家第 {DEBUT_TURN} 回合起登场')
         if not isinstance(ident, str) or ident not in self.people:
             raise ValueError('请选择有效的纵横家 ID')
         person = self.people[ident]
@@ -266,11 +284,12 @@ class DiplomatOffice:
         return role
 
     def status(self, actor):
+        visible = self.people if diplomat_debut(self._period()) else {}
         return {'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
                               'funds': deepcopy(p['funds']), 'academic_title': academic_title(p),
                               'travel_title': travel_title(p)}
-                             for ident, p in self.people.items() if p['host'] == actor],
-                'contacts': [{'id': ident, 'name': person['name']} for ident, person in self.people.items()],
+                             for ident, p in visible.items() if p['host'] == actor],
+                'contacts': [{'id': ident, 'name': person['name']} for ident, person in visible.items()],
                 'roles': list(self.roles.get(actor, ())),
                 'court_opens': COURT_OPENS,
                 'invitations_remaining': int(court_open(self._period()) and self.invited_at.get(actor) != self._period()),
@@ -756,6 +775,8 @@ class DiplomatOffice:
         return {'host': host, 'gold': person['gold'], 'amount': amount}
 
     def activities(self):
+        if not diplomat_debut(self._period()):
+            return ()
         alive = self._alive()
         return tuple((ident, person['host']) for ident, person in self.people.items()
                      if person['journey'] is not None or person['host'] in alive)

@@ -96,10 +96,12 @@ class TestDiplomats(TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict('os.environ', {'ZHANGUO_DIPLOMAT_LIBRARY': str(Path(directory) / 'books.sqlite3')}))
 
-    def start(self, cfg, handlers, *, opening_rules=False):
+    def start(self, cfg, handlers, *, opening_rules=False, debut_rules=False):
         # Most tests set up one specific transaction in a short scenario.
         if not opening_rules:
             self.enterContext(patch('mods.dlc.diplomats.office.COURT_OPENS', 0))
+        if not debut_rules:
+            self.enterContext(patch('mods.dlc.diplomats.office.DEBUT_TURN', 0))
         def factory(profile):
             return Backend(handlers[profile['model']])
         patcher = patch('clients.llm.make_backend', side_effect=factory)
@@ -1954,6 +1956,7 @@ class TestDiplomats(TestCase):
 
     def test_observer_grant_is_private_and_survives_a_save_at_the_same_boundary(self):
         cfg = config()
+        self.enterContext(patch('mods.dlc.diplomats.office.DEBUT_TURN', 0))
         host = GameHost.new(cfg)
         gold = 'native:gold'
         treasury = host.runtime.object_call(host.world, gold, 'balance', ZHOU)
@@ -2363,7 +2366,7 @@ class TestDiplomats(TestCase):
                 host.cycle()
             self.assertEqual((host.clock(), title()), (10, '博览群书'))
 
-    def test_court_opens_at_turn_ten_with_peer_mail_available_earlier(self):
+    def test_diplomats_debut_at_ten_and_court_opens_at_twenty(self):
         summoned = []
 
         def visitor(messages, tools):
@@ -2379,24 +2382,47 @@ class TestDiplomats(TestCase):
                 return speech('已听明白。', done=True)
             return idle_court()
 
-        host = self.start(config(), {'zhou': court, 'su': visitor, 'zhang': visitor}, opening_rules=True)
+        host = self.start(config(), {'zhou': court, 'su': visitor, 'zhang': visitor},
+                          opening_rules=True, debut_rules=True)
         palace = host.player(ZHOU)
         for period in range(10):
             self.assertEqual(host.clock(), period)
-            turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+            status = palace.query('diplomat_status')
+            self.assertEqual((status['visitors'], status['contacts']), ([], []))
+            self.assertEqual(status['invitations_remaining'], 0)
+            for action in ('invite', 'accept'):
+                result = palace.submit('court', {'action': action, 'diplomat': SU})
+                self.assertFalse(result['ok'], result)
+                self.assertIn('登场', result['message'])
+            self.assertFalse(palace.submit('court', {'action': 'letter', 'diplomat': SU,
+                                                     'text': '尚未登场的来信'})['ok'])
+            with self.assertRaises(ValueError):
+                host.diplomat_call('read', SU)
+            host.cycle()
+        self.assertEqual(host.clock(), 10)
+        self.assertEqual(summoned, [])
+        status = palace.query('diplomat_status')
+        self.assertEqual([row['name'] for row in status['visitors']], ['苏秦', '张仪'])
+        self.assertEqual({row['name'] for row in status['contacts']}, {'苏秦', '张仪'})
+        self.assertTrue(any(row['kind'] == 'diplomat-arrival' and row['period'] == 10
+                            for row in palace.query('news')))
+        turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], 200)
+        for period in range(10, 20):
+            self.assertEqual(host.clock(), period)
             self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 0)
             for action in ('invite', 'accept'):
                 result = palace.submit('court', {'action': action, 'diplomat': SU})
                 self.assertFalse(result['ok'], result)
-                self.assertIn('第 10 回合', result['message'])
+                self.assertIn('第 20 回合', result['message'])
+            turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
             self.assertFalse(turn.submit('request_audience', {'text': '愿见君主'})['ok'])
             self.assertFalse(turn.submit('write_letter', {'target': ZHOU, 'text': '愿呈策'})['ok'])
-            if period == 0:
-                self.assertEqual(host.diplomat_call('read', SU)['gold'], 200)
+            if period == 10:
                 self.assertTrue(turn.submit('write_letter', {'target': ZHANG, 'text': '约同行'})['ok'])
                 self.assertTrue(palace.submit('court', {'action': 'letter', 'diplomat': SU, 'text': '朝廷来信'})['ok'])
             host.cycle()
-        self.assertEqual(host.clock(), 10)
+        self.assertEqual(host.clock(), 20)
         self.assertEqual(summoned, [])
         self.assertEqual(palace.query('diplomat_status')['invitations_remaining'], 1)
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
@@ -2407,7 +2433,7 @@ class TestDiplomats(TestCase):
         self.assertTrue(result['ok'], result)
         self.assertEqual(result['data']['meeting'], 'completed')
         self.assertEqual(palace.submit('court', {'action': 'invite', 'diplomat': ZHANG})['data']['meeting'], 'declined')
-        self.assertEqual(summoned, [10])
+        self.assertEqual(summoned, [20])
         self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'][0]['text'], '约同行')
         self.assertEqual(host.diplomat_call('read', SU)['inbox'][0]['text'], '朝廷来信')
 

@@ -171,7 +171,7 @@ python3 mp_run.py --config mp_config.guide.json
 | 字段 / DLC | 作用 |
 | --- | --- |
 | `model_orchestration` | 君主与首辅。在选定 `llm` 国家的对象中填写 `monarch`，以独立端点、密钥和模型配置君主。外部 Agent 席当前作为一个整体控制国家。 |
-| `diplomats` | 纵横家 DLC，至少四国开局。若顶层 `diplomats` 数组配置了角色，周王室 `scenario:zhou` 须开局登场。 |
+| `diplomats` | 纵横家 DLC，至少四国开局。若顶层 `diplomats` 数组配置了角色，周王室 `scenario:zhou` 须开局登场。外部 Agent 纵横家可选 `codex`、`agy` 或 `claude`。 |
 | 纵横家条目的 `name`、`id`、`start_gold`、`max_steps` | 姓名必填且唯一。可指定 `diplomat:` 前缀 ID；开局金钱缺省 200，个人回合请求预算缺省 12。按 `llm` 字段配置模型，OpenCode 会话独立填写。 |
 | `private_persona`、`persona_since` | 前者是纵横家私有人设。后者是信箱、活动记录和部分证据的可读历史起始回合，战略书的筛选从该回合开始。新开对局时可省略旧局的历史起点。 |
 | `diplomat_strategy_book`、`diplomat_library` | 顶层字段，谋略篇默认开启；可指定跨局图书馆 SQLite 路径。图书馆用于藏书，游戏回合以主存档为准。 |

@@ -15,7 +15,7 @@ SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
 
 
 EXTERNAL_SCHEMA = Schema({
-    'agent': Field((str,), choices=('codex','agy')),
+    'agent': Field((str,), choices=('codex','agy','claude')),
     'agent_executable': Field((str,)),
     'agent_timeout': Field((int,), minimum=1),
     'agent_trim_uncommitted': Field((bool,)),
