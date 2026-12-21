@@ -9,8 +9,7 @@
   "base_url": "https://generativelanguage.googleapis.com",
   "api_key": "填入密钥",
   "model": "gemini-3.8-flash",
-  "reasoning_effort": "high",
-  "max_tokens": 16384
+  "reasoning_effort": "high"
 }
 ```
 

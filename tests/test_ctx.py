@@ -70,6 +70,10 @@ class TestPlan(unittest.TestCase):
         p = ctx.make_plan({"ctx_window": 60_000, "ctx_fill": 0.95, "max_tokens": 32_000})
         self.assertLessEqual(p.budget, 60_000 - 32_000)
 
+    def test_missing_max_tokens_reserves_only_safety_margin(self):
+        p = ctx.make_plan({"ctx_window": 30_000, "ctx_fill": 0.95})
+        self.assertEqual(p.budget, 30_000 - 2048)
+
     def test_apply_defaults_top_level_wins_only_when_missing(self):
         cfg = {"ctx_window": 1_000_000,
                "nations": [{"name": "秦"}, {"name": "楚", "ctx_window": 262_144}]}

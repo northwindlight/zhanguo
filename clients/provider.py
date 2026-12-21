@@ -25,7 +25,8 @@
         `max_tokens=NO_OUTPUT_LIMIT`＝本次调用**不设输出上限**（2026-11-19 用户口径
         「正式取消压缩文本上限」）：openai/responses 两路直接不发该字段，anthropic
         协议必填、落成大常数。`max_tokens=None` 仍是老缺省（跟 cfg 的 ctx_compact_tokens
-        走，stock/council/结算厅这些调用方不变）。
+        走，stock/council/结算厅这些调用方不变）。行动请求（chat_turn）则默认不设输出
+        上限：cfg 没写 `max_tokens`（或为 None）时不发上限字段；只有显式配置才作为上限。
         `_context_compaction` 由回放层标记；摘要继承席位的思考配置及请求头。
         stats 与 chat_turn 同键（"hit"/"miss"/"out_tokens"/"usage_reported"/"estimated"…）。
 
@@ -163,9 +164,10 @@ from clients.context import REPLAY_KEY, est_tokens   # 估算（存档校准过�
                                          # + 提供方私有回填键（定义在 ctx：消息形态的契约归它）
 
 NO_OUTPUT_LIMIT = object()
-"""`complete_text` 的 `max_tokens` 哨兵：本次调用**不设输出上限**。
+"""不设输出上限的哨兵：`complete_text` 可显式传入；行动请求的 cfg.max_tokens 缺省也走同一语义。
 
-2026-11-19 用户口径「正式取消压缩文本上限」。动机是 hy4-flash-free 八国局的实测：
+2026-11-19 用户口径「正式取消压缩文本上限」；2026-12-22 起行动请求默认同样不设上限。
+动机是 hy4-flash-free 八国局的实测：
 旧记忆涨到 7k+ 字后，模型一次压缩的自然输出 ≈13.3k token（≈6.1k 思考——这条上游
 根本不理 `thinking:disabled`——加上重写后的新长期记忆 ≈1 万字正文），8192 的
 `ctx_compact_tokens` 上限让**每一次**尝试都 `finish_reason=length` 腰斩、
@@ -695,9 +697,11 @@ def _openai_chat_body(messages, tools, cfg, *, stream):
         'messages': _public_messages(messages, vision=cfg.get('vision', False),
                                      renderer=cfg.get('_ui_expand_message')),
         'temperature': cfg.get('temperature', 0.3),
-        'max_tokens': cfg.get('max_tokens', 16384),
         'thinking': {'type': cfg.get('thinking') or 'enabled'},
     }
+    limit = cfg.get('max_tokens')
+    if limit is not None and limit is not NO_OUTPUT_LIMIT:
+        body['max_tokens'] = int(limit)
     if tools is not None:
         body.update(tools=list(tools), tool_choice='auto')
     if cfg.get('reasoning_effort'):
@@ -981,16 +985,17 @@ def _responses_reasoning(cfg: dict) -> dict:
 def _responses_body(messages: list[dict], tools, cfg: dict, stream: bool) -> dict:
     """拼请求体（默认值都收在这里）。
 
-    `max_output_tokens` 缺省 16384 = 另两条路同一个数（好让 clients/context.py 的
-    `ctx_reserve_out` 对三条路都成立）；`store:false`——本层不用
-    previous_response_id、回放全靠重发 input，不在服务端留状态（ZDR 端点还强制
-    要求它）。`tools` 空就不发这个字段（与另两条路同口径，不发更干净）。
+    `max_output_tokens` 只在显式配置了 `max_tokens` 时发送；默认不设上限，交给端点；
+    `store:false`——本层不用 previous_response_id、回放全靠重发 input，不在服务端留状态
+    （ZDR 端点还强制要求它）。`tools` 空就不发这个字段（与另两条路同口径，不发更干净）。
     """
     body: dict = {"model": cfg["model"],
                   "input": _responses_messages(messages, cfg),
-                  "max_output_tokens": int(cfg.get("max_tokens", 16384)),
                   "reasoning": _responses_reasoning(cfg),
                   "store": False}
+    limit = cfg.get("max_tokens")
+    if limit is not None and limit is not NO_OUTPUT_LIMIT:
+        body["max_output_tokens"] = int(limit)
     parts = [str(m.get("content") or "") for m in messages if m.get("role") == "system"]
     text = "\n\n".join(p for p in parts if p)
     if text:
@@ -1421,13 +1426,14 @@ def _anthropic_messages(messages: list[dict], model: str, cfg: dict) -> list[dic
 def _anthropic_body(messages: list[dict], tools, cfg: dict, stream: bool) -> dict:
     """拼请求体（默认值都收在这里）。
 
-    `max_tokens` 缺省 16384 = OpenAI 那路的同一个数，好让 clients/context.py 的 `ctx_reserve_out`
-    对两条路都成立；`temperature` **夹到 [0,1]**（OpenAI 兼容那路允许 0~2，Anthropic
-    只到 1；实测这条网关 1.5 也照收，但官方 API 会 400——夹一下比崩一局便宜）。
-    `tools` 空就不发这个字段（`tools: []` 实测也收，但不发更干净）。
+    `max_tokens` 是这条协议必填的字段：显式配置了 `max_tokens` 就用它，否则落 65536 的
+    协议兜底（其他协议默认不发该字段，交由端点自己决定）；`temperature` **夹到 [0,1]**
+    （OpenAI 兼容那路允许 0~2，Anthropic 只到 1；实测这条网关 1.5 也照收，但官方 API
+    会 400——夹一下比崩一局便宜）。`tools` 空就不发这个字段（`tools: []` 实测也收，但不发更干净）。
     """
+    limit = cfg.get("max_tokens")
     body: dict = {"model": cfg["model"],
-                  "max_tokens": int(cfg.get("max_tokens", 16384)),
+                  "max_tokens": int(limit) if limit is not None else 65536,
                   "messages": _anthropic_messages(messages, cfg["model"], cfg)}
     system = _anthropic_system(messages, cfg)
     if system:

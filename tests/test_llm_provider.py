@@ -249,6 +249,14 @@ class TestStreamAggregation(unittest.TestCase):
         self.assertTrue(body["stream"])
         self.assertEqual(body["stream_options"], {"include_usage": True})
 
+    def test_chat_omits_output_cap_by_default(self):
+        with _Transport(_chat_sse({"choices": [{"delta": {"content": "好"}}]})) as t:
+            b = llm_provider.make_backend(_cfg())
+            b.chat_turn([], [], _cfg())
+        self.assertNotIn("max_tokens", t.calls[0]["body"], "默认不设输出上限，直接不发字段")
+        cfg = _cfg(max_tokens=1234)
+        self.assertEqual(llm_provider._openai_chat_body([], None, cfg, stream=True)["max_tokens"], 1234)
+
 
 class TestCompleteText(unittest.TestCase):
     """`complete_text`（记忆压缩那条非流式路）：2026-10-02 起 ① 可带 tools（**只为

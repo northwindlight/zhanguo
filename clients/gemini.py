@@ -131,8 +131,9 @@ def generation_config(system, tools, cfg, *, compact=False, max_tokens=None):
         'candidate_count': 1,
         'automatic_continuation': False,
     }
-    output_limit = max_tokens if max_tokens is not None else cfg.get('max_tokens', 16384)
-    if output_limit is not NO_OUTPUT_LIMIT: data['max_output_tokens'] = int(output_limit)
+    output_limit = max_tokens if max_tokens is not None else cfg.get('max_tokens')
+    if output_limit is not None and output_limit is not NO_OUTPUT_LIMIT:
+        data['max_output_tokens'] = int(output_limit)
     if cfg.get('temperature') is not None: data['temperature'] = cfg['temperature']
     if tools:
         data['tools'] = [types.Tool(function_declarations=[types.FunctionDeclaration(

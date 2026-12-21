@@ -186,6 +186,15 @@ class TestTranslation(unittest.TestCase):
         self.assertEqual(body["input"],
                          [{"role": "user", "content": [{"type": "input_text", "text": "你好"}]}])
 
+    def test_unconfigured_output_cap_is_omitted(self):
+        cfg = _cfg()
+        cfg.pop("max_tokens")
+        body = llm_provider._responses_body([{"role": "user", "content": "u"}], None, cfg, stream=True)
+        self.assertNotIn("max_output_tokens", body, "默认不设输出上限，直接不发字段")
+        body = llm_provider._responses_body([{"role": "user", "content": "u"}], None,
+                                            {**cfg, "max_tokens": 1234}, stream=True)
+        self.assertEqual(body["max_output_tokens"], 1234)
+
     def test_reasoning_effort_passthrough_and_disabled(self):
         body = llm_provider._responses_body([{"role": "user", "content": "u"}], None,
                                             _cfg(reasoning_effort="low"), stream=True)

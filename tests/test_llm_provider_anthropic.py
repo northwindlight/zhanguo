@@ -183,6 +183,15 @@ class TestTranslation(unittest.TestCase):
         self.assertEqual(body["messages"],
                          [{"role": "user", "content": [{"type": "text", "text": "你好"}]}])
 
+    def test_missing_output_cap_uses_required_protocol_fallback(self):
+        cfg = _cfg()
+        cfg.pop("max_tokens")
+        body = llm_provider._anthropic_body([{"role": "user", "content": "u"}], None, cfg, stream=True)
+        self.assertEqual(body["max_tokens"], 65536, "协议必填；其他协议默认不发该字段")
+        cfg["max_tokens"] = 1234
+        body = llm_provider._anthropic_body([{"role": "user", "content": "u"}], None, cfg, stream=True)
+        self.assertEqual(body["max_tokens"], 1234)
+
     def test_consecutive_tool_results_merge_into_one_user(self):
         """★ 工具结果必须合成**一条** user 里的多个 tool_result（每个调用一条消息是错的）。"""
         msgs = [{"role": "user", "content": "状态"},

@@ -114,7 +114,6 @@ python3 mp_run.py --config mp_config.guide.json
   "model": "deepseek-v4-flash",
   "thinking": "enabled",
   "reasoning_effort": "low",
-  "max_tokens": 16384,
   "max_steps": 28
 }
 ```
@@ -126,7 +125,7 @@ python3 mp_run.py --config mp_config.guide.json
 | `opencode_session` | OpenCode Go 使用的会话 ID，随 `x-opencode-session` 发送。不同角色各用独立值，续局沿用原角色的值。 |
 | `thinking`、`reasoning_effort` | 思考开关/模式与强度。`thinking` 接受 `enabled`、`disabled`、`adaptive`；实际支持取决于模型和协议。`reasoning_effort` 只填服务支持的档位。 |
 | `temperature` | 采样温度，范围 0–2；填 `null` 或省略时交给后端决定。 |
-| `max_tokens` | 行动请求的输出上限，缺省 16,384。推理 token 能否计入上限取决于后端；带推理且 `reasoning_effort` 较高的君主在写结构化国策时会耗尽 16,384，建议在 `monarch.max_tokens` 单独设 65,536（DeepSeek V4.1 Flash 单次输出上限 393,216）。 |
+| `max_tokens` | 可选，显式指定行动请求的输出上限。默认不设置：OpenAI／Responses／Gemini 请求不发送该字段，输出长度交给端点；Anthropic 协议必填，未配置时兜底 65,536。 |
 | `max_steps` | 每个游戏回合允许的模型请求轮数，缺省 28。一次请求可返回多个工具动作。 |
 | `api_ttft_timeout`、`api_chunk_timeout` | 流式首包等待和流中相邻数据等待，缺省 180 秒、60 秒。持续有数据时可超过首包时限。 |
 | `api_timeout` | 记忆压缩等完整文本调用的时限，缺省 900 秒。 |
@@ -145,7 +144,7 @@ python3 mp_run.py --config mp_config.guide.json
 | 字段 | 作用与常用缺省 |
 | --- | --- |
 | `ctx_window` | 模型窗口估计值。设置后启用动态 token 预算；省略时用固定回合窗口。 |
-| `ctx_fill`、`ctx_reserve_out` | 用于输入的窗口比例（缺省 0.8）与输出预留量（缺省 `max_tokens + 2048`）。两者共同限制输入预算。 |
+| `ctx_fill`、`ctx_reserve_out` | 用于输入的窗口比例（缺省 0.8）与输出预留量（缺省 `max_tokens + 2048`；未配置 `max_tokens` 时只预留 2048）。两者共同限制输入预算。 |
 | `ctx_full_turns` | 显式固定完整回放的回合数，优先于 token 模式；两种都省略时，普通战国 LLM 的缺省固定窗口为 20 回合。 |
 | `small_ctx` | 两种窗口都未指定时使用 262,144 token 的兼容预设；CLI `--small-ctx` 则直接覆盖 `ctx_window`。 |
 | `ctx_min_turns` | 动态预算保留的完整回合下限，缺省 4。现场内容过大时，这个保底可能超过估算预算。 |

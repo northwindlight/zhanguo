@@ -143,6 +143,12 @@ class GeminiTests(unittest.TestCase):
         self.assertEqual(play['toolConfig'],compact['toolConfig'])
         self.assertNotIn('maxOutputTokens',compact['generationConfig'])
 
+    def test_action_generation_omits_output_cap_by_default(self):
+        config = cfg()
+        config.pop('max_tokens')
+        self.assertIsNone(generation_config('rules', [], config).max_output_tokens)
+        self.assertEqual(generation_config('rules', [], cfg(max_tokens=1234)).max_output_tokens, 1234)
+
     def test_compression_disables_thinking_and_tool_execution_but_retains_schema(self):
         tools = [{'function': {'name': 'query', 'parameters': {'type': 'object'}}}]
         config = generation_config('rules', tools, cfg(), compact=True, max_tokens=500)

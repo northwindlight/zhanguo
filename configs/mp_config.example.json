@@ -22,7 +22,6 @@
       "thinking": "enabled",
       "reasoning_effort": "low",
       "temperature": 0.3,
-      "max_tokens": 16384,
       "max_steps": 28,
       "id": "scenario:qin",
       "client": "llm"
@@ -36,7 +35,6 @@
       "thinking": "enabled",
       "reasoning_effort": "low",
       "temperature": 0.3,
-      "max_tokens": 16384,
       "max_steps": 28,
       "id": "scenario:chu",
       "client": "rule"
@@ -50,7 +48,6 @@
       "thinking": "enabled",
       "reasoning_effort": "low",
       "temperature": 0.3,
-      "max_tokens": 16384,
       "max_steps": 28,
       "id": "scenario:qi",
       "client": "rule"
@@ -65,7 +62,6 @@
       "thinking": "enabled",
       "reasoning_effort": "max",
       "temperature": 0.3,
-      "max_tokens": 6000,
       "max_steps": 28,
       "enable_turn": 120,
       "enable_turn_max": 150,
@@ -85,7 +81,6 @@
       "thinking": "enabled",
       "reasoning_effort": "high",
       "temperature": 0.3,
-      "max_tokens": 8000,
       "max_steps": 28,
       "id": "scenario:loufan",
       "client": "llm",

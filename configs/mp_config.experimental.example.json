@@ -16,7 +16,6 @@
       "api_key": "填写君主接入密钥",
       "model": "deepseek-v4-flash",
       "thinking": "enabled",
-      "max_tokens": 16384,
       "max_steps": 28
     }
   ]

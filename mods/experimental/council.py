@@ -185,7 +185,8 @@ class CouncilService:
         cfg={**self.review_cfg,'ctx_window':self.review_cfg.get('ctx_window') or 200000}
         cfg.pop('ctx_full_turns',None)
         plan=ctx.make_plan(cfg)
-        reserve=int(cfg.get('ctx_reserve_out') or (int(cfg.get('max_tokens',16384))+2048))
+        limit=cfg.get('max_tokens')
+        reserve=int(cfg.get('ctx_reserve_out') or ((int(limit) if limit is not None else 0)+2048))
         return min(plan.budget,int(cfg['ctx_window'])-reserve)
 
     @staticmethod
