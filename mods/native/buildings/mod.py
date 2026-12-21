@@ -11,9 +11,11 @@ class BuildingsMod(GameMod):
     def numbers(self):return {cls.TYPE_ID:{'roles':list(cls.ROLES),'costs_by_level':[cls.construction_cost(i) for i in range(1,len(cls.GOLD_COSTS)+1)],'inputs':dict(cls.INPUTS),'outputs':dict(cls.OUTPUTS),'energy_use':cls.ENERGY_USE,'energy_output':cls.ENERGY_OUTPUT,'effects':dict(cls.EFFECTS),'min_slots':cls.MIN_SLOTS,'max_per_site':cls.MAX_PER_SITE,'self_build_limit':cls.SELF_BUILD_LIMIT} for cls in building_types(self.runtime.content)}
 
     def initialize_world(self, world):
+        valuation = ((lambda values, side:self.runtime.object_call(world,'economy:valuation','quote',values,side))
+                     if 'economy:valuation' in self.runtime.capabilities else None)
         world.buildings = Buildings(building_types(self.runtime.content),
             lambda method,*args:self.runtime.object_call(world,'native:resource-exchange',method,*args),
-            lambda text:self.runtime.object_call(world,'native:territory','resolve',text))
+            lambda text:self.runtime.object_call(world,'native:territory','resolve',text), valuation)
 
     def objects(self, world):return {'native:buildings':world.buildings}
     def save_state(self, world):return world.buildings.to_save()

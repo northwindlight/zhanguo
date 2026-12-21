@@ -1,4 +1,5 @@
 """Owned building sites/instances and explicit production facts."""
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
@@ -49,6 +50,7 @@ class BuildReceipt:
     kind: str
     period: int
     costs: tuple
+    investor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,21 @@ class EnergyReport:
 
 
 @dataclass(frozen=True)
+class PrivateProduction:
+    id: int
+    investor: str
+    owner: str | None
+    site: str
+    kind: str
+    phase: str
+    status: str
+    inputs: tuple
+    outputs: tuple
+    state_outputs: tuple
+    sold_outputs: tuple
+
+
+@dataclass(frozen=True)
 class ProductionReport:
     period: int
     records: tuple
@@ -92,6 +109,7 @@ class ProductionReport:
     outputs: tuple
     construction: tuple
     transfers: tuple = ()
+    private: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -106,10 +124,12 @@ class BuildingsSnapshot:
 
 
 class Buildings(ConstructionQueue):
-    def __init__(self, building_types, resource_call, place_call=None):
+    def __init__(self, building_types, resource_call, place_call=None, valuation_call=None):
         self._types = MappingProxyType({cls.TYPE_ID:cls for cls in building_types})
         if len(self._types)!=len(building_types):raise ValueError('Duplicate building type')
         self._resources, self._place = resource_call, place_call
+        self._valuation_call = valuation_call
+        self._investors = {}
         self._sites, self._instances, self._orders, self._self_built = {}, {}, {}, {}
         self._construction = []
         self._queued = {}
@@ -143,6 +163,46 @@ class Buildings(ConstructionQueue):
         content_id(kind)
         if kind not in self._types:raise ValueError(f'Unknown building type: {kind}')
         return self._types[kind]
+
+    PRIVATE_PHASES = ('gather', 'industry')
+
+    def _valuation(self, values, side):
+        values = dict(values)
+        if not values:return 0.0
+        if self._valuation_call is None:raise ValueError('私人产业需要造价与市价估值')
+        rows = self._valuation_call(values, side)
+        if not isinstance(rows, (tuple, list)) or len(rows) != len(values):raise ValueError('Invalid valuation result')
+        total, seen = 0.0, set()
+        for row in rows:
+            key = getattr(row, 'resource', None)
+            if key not in values or key in seen:raise ValueError('Valuation does not match resource amounts')
+            value = getattr(row, 'value', None)
+            if value is None:raise ValueError(f'资源无法按市价估值：{key}')
+            Resource.finite_number(value); total += value; seen.add(key)
+        return total
+
+    def investor_of(self, identity):return self._investors.get(identity)
+
+    def private_kinds(self):
+        return tuple({'kind': cls.TYPE_ID, 'phase': cls.PHASE, 'gold': cls.GOLD_COSTS[0], 'wood': cls.WOOD_COST}
+                     for cls in self._types.values() if cls.PHASE in self.PRIVATE_PHASES)
+
+    def private_holdings(self, investor=None):
+        rows = []
+        for item in self._instances.values():
+            owner = self._investors.get(item.id)
+            if owner is None or investor is not None and owner != investor:continue
+            site = self._sites[item.site]
+            rows.append({'id': item.id, 'investor': owner, 'host': site.owner, 'site': item.site,
+                         'position': list(site.position), 'kind': item.kind, 'level': item.level,
+                         'completed': item.completed, 'remaining': item.remaining,
+                         'phase': self._type(item.kind).PHASE})
+        return tuple(rows)
+
+    def private_replacement(self, identity):
+        item = self._instances.get(identity)
+        if item is None or identity not in self._investors:raise ValueError('不是待估的私人产业')
+        return amounts(type(item).construction_cost(item.level))
 
     def register_site(self, site_id, owner, position, *, resources=None, capacity=SITE_CAPACITY, penalty=0):
         self._write();content_id(site_id)
@@ -190,6 +250,31 @@ class Buildings(ConstructionQueue):
             candidate=next((s for s in self._sites.values() if s.position==(x,y)),None)
         if candidate is None or candidate.owner!=actor:raise ValueError('此位置不是本国建筑站点')
         return candidate.id
+
+    def resolve_any_site(self, site=None, x=None, y=None):
+        """Resolve a site reference without claiming that the caller owns it (private industry)."""
+        if site is not None:
+            if x is not None or y is not None:raise ValueError('站点 ID 与坐标只能选一种')
+            if isinstance(site,str) and site not in self._sites:
+                point=coordinates(site)
+                text=site.strip()
+                if point is not None:site=list(point)
+                else:
+                    position=self._place(text) if self._place else None
+                    if position is None:raise ValueError(f'没有这个地名，也没有这个站点 ID：{text}')
+                    site=list(position)
+            if isinstance(site,(list,tuple)):
+                if len(site)!=2:raise ValueError('坐标需要两个整数')
+                x,y=map(integer,site)
+                candidate=next((s for s in self._sites.values() if s.position==(x,y)),None)
+            else:candidate=self._sites.get(site)
+        else:
+            if x is None or y is None:raise ValueError('请提供 x、y 坐标')
+            integer(x);integer(y)
+            candidate=next((s for s in self._sites.values() if s.position==(x,y)),None)
+        if candidate is None:raise ValueError('此位置没有建筑站点')
+        return candidate.id
+
     def _index(self):
         if self._by_site is None:
             self._by_site = {}
@@ -383,7 +468,7 @@ class Buildings(ConstructionQueue):
             'occupied':len(existing),'capacity':site.capacity,'space':self.site_capacity(owner,site_id),'penalty':site.penalty,
             'construction':[b.snapshot() for b in actual if not b.completed],
             'orders':[o for o in self.construction_orders(owner) if o['site']==site.id],
-            'demolitions':[self.demolition_quote(owner,b.id) for b in actual],
+            'demolitions':[self.demolition_quote(owner,b.id) for b in actual if b.id not in self._investors],
             'completed':sum(b.completed for b in actual),'buildings':rows}
 
     def build(self, owner, site_id, kind, *, policy_pct=100):
@@ -391,14 +476,88 @@ class Buildings(ConstructionQueue):
         quote=self.quote(owner,site_id,kind,policy_pct=policy_pct)
         return self._construct(owner,site_id,kind,quote['level'],quote['costs'])
 
-    def _construct(self, owner, site_id, kind, level, costs, *, identity=None, prepaid=False):
+    def private_quote(self, investor, site_id, kind):
+        """Price a private economic building in gold at current market buy prices."""
+        owner_name(investor); self._sites[site_id]; cls=self._type(kind)
+        if cls.PHASE not in self.PRIVATE_PHASES:raise ValueError('特许经营只能建设采集类或工厂类经济建筑')
+        site=self._sites[site_id]
+        if site.owner is None:raise ValueError('无主地块不能建设私人产业')
+        if site.owner==investor:raise ValueError('私人产业不能由地块所有者自己登记')
+        if self._orders[site_id]==self.period:raise ValueError('One construction order per site per period')
+        if self._pending_at(site_id):raise ValueError('本格已有待建队列，请先执行或取消前面的条目')
+        existing,same=self._check_slots(site,cls)
+        if len(existing)<cls.MIN_SLOTS:raise ValueError('现有建筑数量不足')
+        if cls.SELF_BUILD_LIMIT is not None:
+            built=self._self_built.get((investor,kind),0)+self._reserved_self_built(investor,kind)
+            if built>=cls.SELF_BUILD_LIMIT:raise ValueError('私人产业数量已达上限')
+        discount=0 if cls.BUILD_DISCOUNT else max((item.BUILD_DISCOUNT for item in existing if item.completed),default=0)
+        level=same+1 if len(cls.GOLD_COSTS)>1 else 1
+        parts=amounts(cls.construction_cost(level,penalty=site.penalty,discount=discount,policy_pct=100))
+        price=int(math.ceil(self._valuation(parts,'buy')-1e-9))
+        return {'site':site.id,'kind':cls.TYPE_ID,'level':level,'price':price,'currency':'native:gold',
+                'components':dict(parts),'other_slots':len(existing),'penalty':site.penalty,'discount':discount,
+                'policy_pct':100,'phase':cls.PHASE,'base_costs':cls.construction_cost(level)}
+
+    def build_private(self, investor, site_id, kind, price):
+        """Start private construction. The caller has already collected the gold price."""
+        self._action(); owner_name(investor); integer(price,0)
+        quote=self.private_quote(investor,site_id,kind)
+        if price!=quote['price']:raise ValueError('私人产业报价已变化，请重新查询')
+        receipt=self._construct(investor,site_id,kind,quote['level'],{'native:gold':price},
+                                prepaid=True,investor=investor)
+        return {'id':receipt.id,'kind':kind,'site':site_id,'level':quote['level'],'price':price,
+                'status':'construction','position':list(self._sites[site_id].position),
+                'penalty':quote['penalty'],'discount':quote['discount'],'other_slots':quote['other_slots']}
+
+    def sell_private(self, investor, identity):
+        """Transfer a completed private building to its host country (buyout)."""
+        self._action(); owner_name(investor); integer(identity,1)
+        item=self._instances.get(identity)
+        if item is None or self._investors.get(identity)!=investor:raise ValueError('未找到可出售的私人产业')
+        if not item.completed:raise ValueError('在建私人产业不能出售')
+        host=self._sites[item.site].owner
+        if host is None:raise ValueError('无主地块不能出售私人产业')
+        del self._investors[identity]
+        return {'id':identity,'host':host,'site':item.site,'kind':item.kind,'level':item.level}
+
+    def confiscate_private(self, investor, host):
+        """Seize every private building of investor on host's sites without refund."""
+        self._action(); owner_name(investor); owner_name(host)
+        removed=[]
+        for identity,owner in list(self._investors.items()):
+            item=self._instances.get(identity)
+            if owner!=investor or item is None or self._sites[item.site].owner!=host:continue
+            del self._investors[identity];removed.append(identity)
+        self._by_site=None
+        return tuple(removed)
+
+    def demolish_private(self, investor, identity):
+        """Demolish an investor-owned building; returns gold refunds for the diplomat office to credit."""
+        self._action(); owner_name(investor); integer(identity,1)
+        item=self._instances.get(identity)
+        if item is None or self._investors.get(identity)!=investor:raise ValueError('未找到可拆除的私人产业')
+        pending=next((r for r in self._construction if r.id==identity),None)
+        costs=dict(pending.costs) if pending is not None and not item.completed else {}
+        refunds={key:value/2 for key,value in costs.items() if value}
+        del self._instances[identity]; del self._investors[identity]; self._by_site=None
+        if pending is not None:
+            self._construction.remove(pending)
+            loss=tuple((key,value-refunds.get(key,0)) for key,value in pending.costs if value-refunds.get(key,0))
+            self._cancelled.append(replace(pending,costs=loss))
+            key=(investor,item.kind)
+            self._self_built[key]-=1
+            if not self._self_built[key]:del self._self_built[key]
+        return DemolitionReceipt(identity,investor,item.site,item.kind,self.period,item.completed,tuple(refunds.items()))
+
+    def _construct(self, owner, site_id, kind, level, costs, *, identity=None, prepaid=False, investor=None):
         cls=self._type(kind)
         identity=self._next_id if identity is None else identity
         candidate=cls(identity,site_id,level=level,remaining=1);candidate._domain=self._domain
-        receipt=BuildReceipt(identity,owner,site_id,kind,self.period,tuple(costs.items()))
+        receipt=BuildReceipt(identity,owner,site_id,kind,self.period,tuple(costs.items()),investor=investor)
         if costs and not prepaid:self._resources('exchange',owner,costs,{})
         self._instances[identity]=candidate;self._by_site=None
         if identity>=self._next_id:self._next_id=identity+1
+        if investor is not None:self._investors[identity]=investor
         self._orders[site_id]=self.period
         self._self_built[(owner,kind)]=self._self_built.get((owner,kind),0)+1
         self._construction.append(receipt)
@@ -414,7 +573,7 @@ class Buildings(ConstructionQueue):
                 'level':queued.level,'completed':False,'started':False,'refunds':dict(queued.costs),
                 'available':not higher,'reason':'城堡待建项须从最高一级开始取消' if higher else None}
         item=self._instances.get(identity)
-        if item is None or self._sites[item.site].owner!=owner:raise ValueError('未找到可拆除的本国建筑')
+        if item is None or (self._investors.get(item.id) or self._sites[item.site].owner)!=owner:raise ValueError('未找到可拆除的本国建筑')
         site=self._sites[item.site]
         higher=any(b.kind==item.kind and b.level>item.level for b in (*self._index().get(site.id,()),*self._pending_at(site.id))) if len(item.GOLD_COSTS)>1 else False
         receipt=next((r for r in self._construction if r.id==identity),None)
@@ -459,7 +618,7 @@ class Buildings(ConstructionQueue):
         owner_name(owner)
         result = {}
         for item in self._instances.values():
-            if not item.completed or self._sites[item.site].owner!=owner:continue
+            if not item.completed or self._sites[item.site].owner!=owner or item.id in self._investors:continue
             for key,amount in amounts(type(item).construction_cost(item.level)).items():
                 result[key] = result.get(key,0)+amount
                 Resource.finite_number(result[key])
@@ -507,6 +666,8 @@ class Buildings(ConstructionQueue):
         candidate._period=self.period
         candidate._sites={key:site for key,site in self._sites.items() if site.owner==owner}
         candidate._instances={key:type(item).from_save(item.to_save()) for key,item in self._instances.items() if item.site in candidate._sites}
+        candidate._investors={key:value for key,value in self._investors.items() if key in candidate._instances}
+        candidate._valuation_call=self._valuation_call
         candidate._tribute_remainders={key:value for key,value in self._tribute_remainders.items() if key[0]==owner}
         report=candidate.produce(production_shares={owner:production_share} if production_share else None)
         row=next((r for r in report.energy if r.owner==owner),EnergyReport(owner,0,0,0,False))
@@ -591,8 +752,11 @@ class Buildings(ConstructionQueue):
             cycles[item.id] = cycle
             demand[owner] += item.ENERGY_USE
 
+        private = {}
+
         def run(item, powered=True):
             owner = self._sites[item.site].owner
+            investor = self._investors.get(item.id)
             cycle = cycles[item.id]
             if not powered:
                 status = 'energy-shortage'
@@ -601,26 +765,63 @@ class Buildings(ConstructionQueue):
             else:
                 status = 'running' if cycle.inputs or cycle.outputs or cycle.energy else 'idle'
             inputs,outputs,energy = (),(),0
+            state_outputs,sold_outputs = (),()
             if status in ('running','idle'):
                 inputs,outputs,energy = cycle.inputs,cycle.outputs,cycle.energy
                 for key,amount in inputs:balances[owner][key] = balances[owner][key]-amount
-                credits={}
-                for key,amount in outputs:
-                    share=shares.get(owner)
-                    tribute=0
-                    if share:
-                        identity=(owner,share['recipient'],key)
-                        tribute,remainder=self._tribute_due(amount,share['percent'],remainders.get(identity,Decimal(0)))
-                        if remainder:remainders[identity]=remainder
-                        else:remainders.pop(identity,None)
-                    credits[key]=amount-tribute
-                    if tribute:
-                        identity=(owner,share['recipient'],key)
-                        transfers[identity]=transfers.get(identity,0)+tribute
-                    balances[owner][key] = balances[owner][key]+credits[key]
-                    Resource.finite_number(balances[owner][key])
-                if inputs or outputs:
-                    operations.append({'owner':owner,'debits':dict(inputs),'credits':credits})
+                if investor is None:
+                    credits={}
+                    for key,amount in outputs:
+                        share=shares.get(owner)
+                        tribute=0
+                        if share:
+                            identity=(owner,share['recipient'],key)
+                            tribute,remainder=self._tribute_due(amount,share['percent'],remainders.get(identity,Decimal(0)))
+                            if remainder:remainders[identity]=remainder
+                            else:remainders.pop(identity,None)
+                        credits[key]=amount-tribute
+                        if tribute:
+                            identity=(owner,share['recipient'],key)
+                            transfers[identity]=transfers.get(identity,0)+tribute
+                        balances[owner][key] = balances[owner][key]+credits[key]
+                        Resource.finite_number(balances[owner][key])
+                    if inputs or outputs:
+                        operations.append({'owner':owner,'debits':dict(inputs),'credits':credits})
+                else:
+                    # Private industry: gather output is sold; factories keep
+                    # half of each output in the host treasury and sell the rest.
+                    state,sold = {},{}
+                    for key,amount in outputs:
+                        if item.PHASE == 'industry':
+                            keep = amount // 2
+                            remaining = amount - keep
+                            if keep:state[key] = state.get(key,0)+keep
+                            if remaining:sold[key] = sold.get(key,0)+remaining
+                        else:
+                            sold[key] = sold.get(key,0)+amount
+                    state_outputs, sold_outputs = tuple(state.items()), tuple(sold.items())
+                    credits={}
+                    for key,amount in state_outputs:
+                        share=shares.get(owner)
+                        tribute=0
+                        if share:
+                            identity=(owner,share['recipient'],key)
+                            tribute,remainder=self._tribute_due(amount,share['percent'],remainders.get(identity,Decimal(0)))
+                            if remainder:remainders[identity]=remainder
+                            else:remainders.pop(identity,None)
+                        credits[key]=amount-tribute
+                        if tribute:
+                            identity=(owner,share['recipient'],key)
+                            transfers[identity]=transfers.get(identity,0)+tribute
+                        balances[owner][key] = balances[owner][key]+credits[key]
+                        Resource.finite_number(balances[owner][key])
+                    if inputs or credits:
+                        operations.append({'owner':owner,'debits':dict(inputs),'credits':credits})
+                    private[item.id] = PrivateProduction(item.id,investor,owner,item.site,item.kind,item.PHASE,status,
+                        inputs if status=='running' else (),outputs if status=='running' else (),state_outputs,sold_outputs)
+            elif investor is not None:
+                private[item.id] = PrivateProduction(item.id,investor,owner,item.site,item.kind,item.PHASE,status,
+                                                      (),(),(),())
             records[item.id] = ProductionRecord(item.id,owner,item.site,item.kind,status,inputs,outputs,energy)
             return energy
 
@@ -640,6 +841,7 @@ class Buildings(ConstructionQueue):
         for receipt in (*self._construction,*self._cancelled):
             for key,value in receipt.costs:consumed[key] = consumed.get(key,0)+value
         ordered = tuple(records[item.id] for item in self._instances.values())
+        private_ordered = tuple(private[item.id] for item in self._instances.values() if item.id in private)
         for row in ordered:
             for key,value in row.inputs:consumed[key] = consumed.get(key,0)+value
             for key,value in row.outputs:produced[key] = produced.get(key,0)+value
@@ -648,7 +850,7 @@ class Buildings(ConstructionQueue):
         for (_,recipient,key),amount in sorted(transfers.items()):
             operations.append({'owner':recipient,'debits':{},'credits':{key:amount}})
         report = ProductionReport(self.period,ordered,reports,tuple(consumed.items()),tuple(produced.items()),tuple((*self._construction,*self._cancelled)),
-                                  tuple((source,target,key,amount) for (source,target,key),amount in sorted(transfers.items())))
+                                  tuple((source,target,key,amount) for (source,target,key),amount in sorted(transfers.items())),private_ordered)
         if operations:self._resources('exchange_batch',operations)
         # 资源批次成功才提交小数账；失败不能消耗或重复增加累计额。
         self._tribute_remainders=remainders
@@ -676,7 +878,12 @@ class Buildings(ConstructionQueue):
         return result
 
     def to_save(self):
-        return {'period':self.period,'produced':self._produced,'next_id':self._next_id,
+        def receipt(row):
+            data = {'id':row.id,'owner':row.owner,'site':row.site,'kind':row.kind,
+                    'period':row.period,'costs':dict(row.costs)}
+            if row.investor is not None:data['investor'] = row.investor
+            return data
+        data = {'period':self.period,'produced':self._produced,'next_id':self._next_id,
                 'queued':self._save_orders(),
                 'sites':[{'id':site.id,'owner':site.owner,'position':list(site.position),
                           'resources':dict(site.resources),'capacity':site.capacity,'penalty':site.penalty,
@@ -685,20 +892,23 @@ class Buildings(ConstructionQueue):
                 'self_built':[{'owner':owner,'kind':kind,'count':count} for (owner,kind),count in self._self_built.items()],
                 'tribute_remainders':[{'source':source,'recipient':recipient,'resource':key,'remainder':str(value)}
                                       for (source,recipient,key),value in sorted(self._tribute_remainders.items())],
-                'cancelled':[{'id':row.id,'owner':row.owner,'site':row.site,'kind':row.kind,
-                             'period':row.period,'costs':dict(row.costs)} for row in self._cancelled],
-                'construction':[{'id':row.id,'owner':row.owner,'site':row.site,'kind':row.kind,
-                                 'period':row.period,'costs':dict(row.costs)} for row in self._construction]}
+                'cancelled':[receipt(row) for row in self._cancelled],
+                'construction':[receipt(row) for row in self._construction]}
+        if self._investors:
+            data['investors'] = [{'id':identity,'owner':owner} for identity,owner in sorted(self._investors.items())]
+        return data
 
     def restore(self, data):
         self._write()
         expected = {'period','produced','next_id','sites','instances','self_built','construction','cancelled','tribute_remainders'}
-        if not isinstance(data,dict) or set(data) not in (expected,expected|{'queued'}):raise ValueError('Invalid buildings save')
+        if not isinstance(data,dict) or set(data)-{'investors'} not in (expected,expected|{'queued'}) or not set(data)>=expected:
+            raise ValueError('Invalid buildings save')
         if type(data['produced']) is not bool:raise ValueError('Invalid production marker')
         period,next_id = integer(data['period']),integer(data['next_id'],1)
         for field in ('sites','instances','self_built','construction','cancelled','tribute_remainders'):
             if not isinstance(data[field],list):raise ValueError('Invalid building records')
-        candidate = Buildings(tuple(self._types.values()),self._resources)
+        if not isinstance(data.get('investors',[]),list):raise ValueError('Invalid private industry records')
+        candidate = Buildings(tuple(self._types.values()),self._resources,valuation_call=self._valuation_call)
         for row in data['tribute_remainders']:
             if not isinstance(row,dict) or set(row)!={'source','recipient','resource','remainder'}:
                 raise ValueError('Invalid tribute remainder record')
@@ -737,6 +947,14 @@ class Buildings(ConstructionQueue):
             item._domain = self._domain
             candidate._instances[item.id] = item
             candidate._by_site = None
+        for row in data.get('investors',[]):
+            if not isinstance(row,dict) or set(row)!={'id','owner'}:raise ValueError('Invalid private industry record')
+            identity=integer(row['id'],1);investor=owner_name(row['owner'])
+            item=candidate._instances.get(identity)
+            if item is None or identity in candidate._investors:raise ValueError('Invalid private industry identity')
+            if candidate._type(item.kind).PHASE not in candidate.PRIVATE_PHASES:raise ValueError('Invalid private industry kind')
+            if investor==candidate._sites[item.site].owner:raise ValueError('Private industry owner cannot be the site owner')
+            candidate._investors[identity]=investor
         for row in data['self_built']:
             if not isinstance(row,dict) or set(row)!={'owner','kind','count'}:raise ValueError('Invalid self-build counter')
             owner_name(row['owner']);cls = candidate._type(row['kind']);count = integer(row['count'],1)
@@ -745,30 +963,36 @@ class Buildings(ConstructionQueue):
                 raise ValueError('Duplicate or exceeded self-build counter')
             candidate._self_built[key] = count
         seen = set()
+        base_receipt={'id','owner','site','kind','period','costs'}
         for row in data['construction']:
-            if not isinstance(row,dict) or set(row)!={'id','owner','site','kind','period','costs'}:
+            if not isinstance(row,dict) or not base_receipt<=row.keys()<=base_receipt|{'investor'}:
                 raise ValueError('Invalid construction receipt')
             item = candidate._instances.get(integer(row['id'],1))
             owner_name(row['owner']);integer(row['period'])
+            investor=row.get('investor')
+            if investor is not None:owner_name(investor)
             if item is None or item.completed or item.id in seen or row['kind']!=item.kind or row['site']!=item.site or row['period']!=period:
                 raise ValueError('Inconsistent construction receipt')
             if candidate._orders[item.site]!=period or candidate._self_built.get((row['owner'],item.kind),0)<1:
                 raise ValueError('Construction receipt has no order/counter')
             costs = amounts(row['costs'])
             seen.add(item.id)
-            candidate._construction.append(BuildReceipt(item.id,row['owner'],item.site,item.kind,period,tuple(costs.items())))
+            candidate._construction.append(BuildReceipt(item.id,row['owner'],item.site,item.kind,period,tuple(costs.items()),investor))
         for row in data['cancelled']:
-            if not isinstance(row,dict) or set(row)!={'id','owner','site','kind','period','costs'}:
+            if not isinstance(row,dict) or not base_receipt<=row.keys()<=base_receipt|{'investor'}:
                 raise ValueError('Invalid cancelled construction receipt')
             identity=integer(row['id'],1);owner_name(row['owner']);candidate._type(row['kind'])
+            investor=row.get('investor')
+            if investor is not None:owner_name(investor)
             if identity in seen or identity in candidate._instances or identity>=next_id or row['period']!=period or type(row['period']) is not int:
                 raise ValueError('Invalid cancelled construction sequence')
             if row['site'] not in candidate._sites:raise ValueError('Cancelled construction site missing')
             seen.add(identity)
-            candidate._cancelled.append(BuildReceipt(identity,row['owner'],row['site'],row['kind'],period,tuple(amounts(row['costs']).items())))
+            candidate._cancelled.append(BuildReceipt(identity,row['owner'],row['site'],row['kind'],period,tuple(amounts(row['costs']).items()),investor))
         candidate._restore_orders(data.get('queued',[]),period,next_id,set(candidate._instances)|seen)
         self._queued=candidate._queued
         self._sites,self._instances,self._orders,self._self_built = candidate._sites,candidate._instances,candidate._orders,candidate._self_built
+        self._investors = candidate._investors
         self._by_site = None
         self._construction = candidate._construction
         self._cancelled = candidate._cancelled

@@ -673,5 +673,18 @@
   "atlas.barbarians": "barbarians",
   "atlas.unit_sep": ", ",
   "atlas.field_sep": "; ",
-  "atlas.wild_heading": "Unclaimed"
+  "atlas.wild_heading": "Unclaimed",
+  "diplomat.court.accept_franchise": "Grant franchise",
+  "diplomat.court.decline_franchise": "Decline franchise",
+  "diplomat.court.revoke_franchise": "Revoke franchise",
+  "diplomat.court.confiscate_industry": "Confiscate private industry",
+  "diplomat.court.accept_sale": "Accept industry purchase",
+  "diplomat.court.decline_sale": "Decline industry purchase",
+  "diplomat.result.accept_franchise": "Granted {name} a franchise. The {deposit} deposit remains held; they may now build economic buildings there.",
+  "diplomat.result.decline_franchise": "Declined {name}’s franchise request. The {deposit} deposit was refunded.",
+  "diplomat.result.revoke_franchise": "Revoked {name}’s franchise and refunded the {deposit} deposit. Existing industry remains theirs, but no new construction is allowed.",
+  "diplomat.result.confiscate_industry": "Confiscated {count} private building(s) from {name} in this country.",
+  "diplomat.result.accept_sale": "Bought {name}’s private building #{building} for {price}.",
+  "diplomat.result.decline_sale": "Declined {name}’s offer to sell private building #{building} for {price}.",
+  "diplomat.panel.industry_help": "Use query(panel=industry) for the industry panel and per-building income and costs."
 }

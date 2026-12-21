@@ -1,7 +1,9 @@
 """Render diplomatic actions and the private audience panel."""
 from .office import LETTER_BASE_FEE, LETTER_CHARS_PER_GOLD
 
-VERBS = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy')
+VERBS = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy',
+         'accept_franchise', 'decline_franchise', 'revoke_franchise', 'confiscate_industry',
+         'accept_sale', 'decline_sale')
 
 
 def court_caption(args, actor, receipt, ctx):
@@ -46,6 +48,12 @@ def court_receipt(args, receipt, actor, ctx):
             values.update(fee=ctx.money(data['fee']), arrival=data['arrival'])
         elif verb == 'spy':
             values.update(fee=ctx.money(data['fee']), ready=data['ready'], number=data['id'])
+        elif verb in ('accept_franchise', 'decline_franchise', 'revoke_franchise'):
+            values.update(deposit=ctx.money(data['deposit']))
+        elif verb == 'confiscate_industry':
+            values.update(count=data['count'])
+        elif verb in ('accept_sale', 'decline_sale'):
+            values.update(building=data['building'], price=ctx.money(data['price']))
         result = ctx.text(f'diplomat.result.{verb}', **values)
         if 'funding_remaining' in data:
             remaining = data['funding_remaining']
@@ -167,6 +175,8 @@ def personal_panel(ctx, facts, *, in_audience=False):
         for route in routes.values():
             lines.append(text('diplomat.panel.route', name=route['name'], turns=route['walk_turns'],
                               arrival=facts['period'] + route['walk_turns']))
+    if not in_audience and facts.get('industry_active'):
+        lines.append(text('diplomat.panel.industry_help'))
     if not in_audience and journey is None:
         lines.append(text('diplomat.panel.host_help'))
     return '\n'.join(lines)
@@ -229,6 +239,10 @@ HISTORY_ACTIONS = {
     'letter':'寄信','travel':'乘车出行','walk':'徒步出发','walk_arrival':'徒步抵达',
     'refuge':'避难抵达','donated':'向国库献金','buy_report':'购买报表','audience':'密谈',
     'peer_meeting':'同行密谈','peer_meeting_reply':'密谈邀约答复','peer_meeting_cancelled':'同行密谈取消',
+    'franchise_request':'申请特许经营','franchise_granted':'获得特许经营','franchise_rejected':'特许经营被拒',
+    'franchise_revoked':'特许经营被废除','franchise_withdrawn':'撤回特许经营申请','franchise_ended':'特许经营终止',
+    'industry_build':'建设私人产业','industry_demolished':'拆除私人产业','industry_sale_request':'申请出售私人产业',
+    'industry_sold':'售出私人产业','industry_sale_declined':'出售申请被拒','industry_confiscated':'私人产业被没收',
 }
 
 
@@ -296,6 +310,10 @@ def _diplomat_status(data, args, actor, ctx):
             line += f'。{status}{role}：{audience["text"]}'
         if funds := row.get('funds'):
             line += f'。待答复请款{ctx.money(funds["amount"])}：{funds["text"]}'
+        if franchise := row.get('franchise'):
+            status = '待答复特许经营申请' if franchise['status'] == 'pending' else '已获特许经营'
+            line += f'。{status}，押金{ctx.money(franchise["deposit"])}'
+            if franchise.get('text'):line += f'：{franchise["text"]}'
         lines.append(line)
     lines.append('可通信名录：'+('、'.join(f'{row["name"]}（{row["id"]}）' for row in data['contacts']) or '无'))
     for key,label in (('investigations','调查'),('ranking','排名')):
@@ -337,9 +355,113 @@ def _book(data, args, actor, ctx):
     return '\n'.join(lines)
 
 
+def _industry_num(value):
+    return f'{value:g}' if isinstance(value, (int, float)) else str(value)
+
+
+def _industry_pairs(pairs, ctx):
+    if not pairs:return '无'
+    return '、'.join(f'{ctx.label("content", key)}{_industry_num(amount)}' for key, amount in pairs)
+
+
+def _industry_status_text(status):
+    return {'running': '运行', 'idle': '无产出', 'missing-input': '缺原料停产',
+            'energy-shortage': '电力不足停产', 'unowned': '无主停工'}.get(status, status)
+
+
+def _industry_building_lines(view, ctx):
+    name = ctx.label('content', view['kind'])
+    status = '已落成' if view['completed'] else '施工中'
+    lines = [f'#{view["id"]} {name} · {view["site"]}（{view["position"][0]},{view["position"][1]}） · {status} · '
+             f'建造成本 {ctx.money(view.get("capital", 0))}']
+    if view['completed'] and view.get('sale_price') is not None:
+        request = view.get('sale_requested')
+        if request:
+            lines.append(f'   折价出售：{ctx.money(request["price"])}（已向首辅申请，待答复）。')
+        else:
+            lines.append(f'   折价出售：{ctx.money(view["sale_price"])}；可申请 request_industry_sale(building={view["id"]})。')
+    last = view.get('last')
+    if last:
+        if last['status'] == 'running':
+            detail = f'   上期（第{last["period"]}回合）：产出 {_industry_pairs(last["outputs"], ctx)}'
+            if last['phase'] == 'industry':
+                detail += f'，其中入国库 {_industry_pairs(last["state_outputs"], ctx)}、出售 {_industry_pairs(last["sold_outputs"], ctx)}'
+            else:
+                detail += f'，按市价出售 {_industry_pairs(last["sold_outputs"], ctx)}'
+            detail += f'；产出市值约 {_industry_num(last["output_value"])} 金'
+            detail += f'；你实得 {ctx.money(last["income"])}'
+            if last['tax']:detail += f'，税 {ctx.money(last["tax"])}'
+            if last['inputs']:
+                detail += f'；驻在国投入 {_industry_pairs(last["inputs"], ctx)}（约 {_industry_num(last["input_value"])} 金）'
+            lines.append(detail + '。')
+        else:
+            lines.append(f'   上期（第{last["period"]}回合）：{_industry_status_text(last["status"])}。')
+    history = view.get('history')
+    if history and len(history) > 1:
+        older = '；'.join(f'第{row["period"]}回合 {ctx.money(row["income"])}' +
+                          (f'（税 {ctx.money(row["tax"])}）' if row['tax'] else '') for row in history[:-1])
+        lines.append(f'   更早记录：{older}。')
+    return lines
+
+
+def _industry_panel(data, args, actor, ctx):
+    if not isinstance(data, dict) or 'franchises' not in data or 'buildings' not in data:return None
+    lines = ['【产业面板】', f'个人钱袋：{ctx.money(data["gold"])}。']
+    if data.get('last_period') is not None:
+        totals = data['totals']
+        lines.append(f'上期（第{data["last_period"]}回合）合计：实得 {ctx.money(totals["income"])}，'
+                     f'支出（税）{ctx.money(totals["tax"])}，净入账 {ctx.money(totals["net"])}。')
+        lines.append(f'现有产业累计建造成本：{ctx.money(totals.get("capital", 0))}。')
+    else:
+        lines.append('尚无产业结算记录。')
+    if data['franchises']:
+        lines.append('特许经营：')
+        for row in data['franchises']:
+            state = '待首辅答复' if row['status'] == 'pending' else '有效（可新建）'
+            text = f'{row["name"]}（{row["host"]}）：{state}，押金 {ctx.money(row["deposit"])}，第{row["period"]}回合'
+            if row.get('text'):text += f'，说明：{row["text"]}'
+            lines.append(text + '。')
+    else:
+        lines.append('尚未持有特许经营。可用 request_franchise(deposit=押金) 向驻在国首辅申请。')
+    if data.get('kinds'):
+        lines.append('可建经济建筑：' + '、'.join(ctx.label('content', row['kind']) for row in data['kinds']) + '。')
+    if data['buildings']:
+        lines.append('我的私人产业：')
+        for view in data['buildings']:
+            lines.extend(_industry_building_lines(view, ctx))
+    elif not data['franchises']:
+        lines.append('暂无私人产业。')
+    if data.get('pending_sales'):
+        lines.append('待答复的出售申请：' + '、'.join(f'#{row["building"]}（{ctx.money(row["price"])}）'
+                                                  for row in data['pending_sales']) + '。')
+    return '\n'.join(lines)
+
+
+def _private_industry_panel(data, args, actor, ctx):
+    if not isinstance(data, dict) or 'investors' not in data:return None
+    lines = ['【私人产业收入】', f'第 {data["period"]} 回合。']
+    if not data['investors']:
+        lines.append('本国暂无特许经营申请或私人产业。')
+        return '\n'.join(lines)
+    for row in data['investors']:
+        franchise = row.get('franchise')
+        if franchise is None:text = '无特许经营'
+        elif franchise['status'] == 'pending':text = f'特许经营申请待答复（押金 {ctx.money(franchise["deposit"])}）'
+        else:text = f'有效特许经营（押金 {ctx.money(franchise["deposit"])}）'
+        totals = row['totals']
+        lines.append(f'{row["name"]}（{row["diplomat"]}）：{text}。上期投资者实得 {ctx.money(totals["income"])}，'
+                     f'税 {ctx.money(totals["tax"])}，产出市值约 {_industry_num(totals["output_value"])} 金，'
+                     f'入国库产出市值约 {_industry_num(totals["state_value"])} 金。')
+        if franchise and franchise.get('text'):lines.append(f'   申请说明：{franchise["text"]}')
+        for view in row['buildings']:
+            lines.extend(_industry_building_lines(view, ctx))
+    return '\n'.join(lines)
+
+
 RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt, 'write_letter': _write_letter,
             'request_meeting': lambda args, receipt, actor, ctx: receipt['message'] if receipt['ok'] else None,
             'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
 PANELS = {'state': state_panel, 'strategy': strategy_panel, 'diplomat_status': _diplomat_status,
           'inbox': _inbox, 'history': _personal_history, 'contacts': _contacts,
+          'industry': _industry_panel, 'private_industry': _private_industry_panel,
           'library': _library, 'book': _book}

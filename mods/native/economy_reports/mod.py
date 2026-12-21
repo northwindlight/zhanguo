@@ -45,6 +45,8 @@ class EconomyMod(GameMod):
                 facts.append(EconomicFact(f'native:building-production/{production.period}/{row.id}',row.owner,
                                           production.period,'production',row.inputs,row.outputs))
         for row in production.construction:
+            if row.investor is not None:
+                continue
             facts.append(EconomicFact(f'native:building-construction/{row.id}',row.owner,row.period,'construction',row.costs))
         currency = world.economy.currency
         for index,row in enumerate(context['market_trades']):

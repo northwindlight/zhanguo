@@ -673,5 +673,18 @@
   "atlas.barbarians": "野人",
   "atlas.unit_sep": "、",
   "atlas.field_sep": "，",
-  "atlas.wild_heading": "野人"
+  "atlas.wild_heading": "野人",
+  "diplomat.court.accept_franchise": "同意特许经营",
+  "diplomat.court.decline_franchise": "拒绝特许经营",
+  "diplomat.court.revoke_franchise": "废除特许经营",
+  "diplomat.court.confiscate_industry": "没收私人产业",
+  "diplomat.court.accept_sale": "同意收购私人产业",
+  "diplomat.court.decline_sale": "拒绝收购私人产业",
+  "diplomat.result.accept_franchise": "已同意{name}的特许经营，押金{deposit}继续冻结；现在可在该国建设经济建筑。",
+  "diplomat.result.decline_franchise": "已拒绝{name}的特许经营申请，押金{deposit}已退还。",
+  "diplomat.result.revoke_franchise": "已废除{name}的特许经营，押金{deposit}已退还；现有产业仍归其所有，但禁止新增建设。",
+  "diplomat.result.confiscate_industry": "已没收{name}在本国的{count}处私人产业。",
+  "diplomat.result.accept_sale": "已花{price}收购{name}的私人产业#{building}。",
+  "diplomat.result.decline_sale": "已拒绝{name}的私人产业#{building}出售申请（折价{price}）。",
+  "diplomat.panel.industry_help": "可用 query(panel=industry) 查产业面板与逐栋收支。"
 }

@@ -11,12 +11,13 @@ Requests = []
 
 [Capabilities]
 Needs = ["native:resource-exchange"]
-Optional = ["native:territory"]
+Optional = ["native:territory", "economy:valuation"]
 Provides = ["native:buildings"]
 
 [Interfaces]
 "native:resource-exchange" = ["snapshot", "exchange", "exchange_batch"]
 "native:territory" = ["resolve"]
+"economy:valuation" = ["quote"]
 
 [[Stages]]
 Id = "native:buildings.produce"

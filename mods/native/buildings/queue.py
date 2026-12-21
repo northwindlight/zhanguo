@@ -110,7 +110,7 @@ class ConstructionQueue:
                 'price':{'costs':dict(order.costs),'penalty':order.penalty,'discount':order.discount,'policy_pct':order.policy_pct},
                 'can_start':available})
         for item in self._instances.values():
-            if item.completed or self._sites[item.site].owner!=owner:continue
+            if item.completed or self._sites[item.site].owner!=owner or item.id in self._investors:continue
             receipt=next((r for r in self._construction if r.id==item.id),None)
             cancellation=self.demolition_quote(owner,item.id)
             rows.append({'id':item.id,'owner':owner,'site':item.site,'position':list(self._sites[item.site].position),

@@ -4,23 +4,24 @@ Version = "1.1.0"
 Entry = "mods.dlc.diplomats.office:DiplomatMod"
 Requires = ["native:nations", "native:buildings", "native:resources", "native:intelligence"]
 
-After = ["native:nations", "native:government", "native:intelligence", "native:economy"]
+After = ["native:nations", "native:government", "native:intelligence", "native:economy", "native:economy-valuation"]
 
 [State]
 Owns = ["diplomats"]
 
 [Capabilities]
 Provides = ["native:diplomats"]
-Needs = ["native:nation-inspection", "native:buildings", "native:gold", "native:government", "native:intelligence", "native:economy"]
+Needs = ["native:nation-inspection", "native:buildings", "native:gold", "native:government", "native:intelligence", "native:economy", "economy:valuation"]
 
 [Interfaces]
 "native:economy" = ["reports"]
+"economy:valuation" = ["quote"]
 "native:nation-inspection" = ["ids", "get"]
-"native:buildings" = ["snapshot"]
+"native:buildings" = ["snapshot", "site", "resolve_any_site", "private_holdings", "private_kinds", "private_quote", "build_private", "demolish_private", "confiscate_private", "sell_private", "private_replacement"]
 "native:gold" = ["balance", "credit", "consume"]
 "native:government" = ["period"]
 "native:intelligence" = ["emit", "receive_diplomat_letter", "spy_snapshot"]
 
 [PlayerAPI]
-Methods = ["court", "status"]
-ReadOnly = ["status"]
+Methods = ["court", "status", "private_industry_status"]
+ReadOnly = ["status", "private_industry_status"]

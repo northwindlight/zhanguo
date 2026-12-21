@@ -23,6 +23,7 @@ TIPS = (
     '引一句古人，落到眼前一件决定。夸张的比喻可以说透风险，关键事实要守得住。',
     '给朝廷寄信前先想清楚，你要收信人在下回合办哪一件事。',
     '隔几个回合复盘一次，追问哪场仗、哪份盟约、哪道经济国策因你而改。',
+    '手有余钱时也可以把资本投到列国：先向首辅取得特许经营，用产业、税收和产出替你说话；首辅也需要招商引资。',
 )
 
 TIPS_EN = (
@@ -46,6 +47,7 @@ TIPS_EN = (
     'Cite an old authority for a decision here and now. A vivid analogy can expose the stakes while the facts stay sound.',
     'Before writing to a court, decide what you want the recipient to do next turn.',
     'Review your work after a few turns. Which battle, treaty, or economic policy changed because of you?',
+    'With spare gold, you can invest in a host: win a franchise from the first minister, then let your taxes and output speak for you.',
 )
 
 
