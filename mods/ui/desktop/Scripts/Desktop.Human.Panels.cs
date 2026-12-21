@@ -442,7 +442,7 @@ public partial class Desktop
             {
                 string name=S(visitor?["name"]),id=S(visitor?["id"]);
                 HumanText(name);
-                HumanButton("调查资金与书信 · 20 金",()=>ConfirmHuman("调查纵横家",$"花费 20 金调查{name}，报告下回合送达。",
+                HumanButton("调查资金与书信 · 50 金",()=>ConfirmHuman("调查纵横家",$"花费 50 金调查{name}，报告下回合送达。",
                     ()=>SubmitHuman("court",new JsonObject {["action"]="spy",["diplomat"]=id})),"intelligence",true);
                 if(visitor?["funds"] is not JsonObject funds)continue;
                 long amount=funds["amount"]!.GetValue<long>();

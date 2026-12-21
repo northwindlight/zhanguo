@@ -9,7 +9,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .office import AUDIENCE_TARGET, audience_role, COURT_CLOSED, COURT_OPENS, OBSERVER, LETTER_CHARS_PER_GOLD, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
+from .office import AUDIENCE_ROLE_DESCRIPTION, audience_role, COURT_CLOSED, COURT_OPENS, OBSERVER, LETTER_CHARS_PER_GOLD, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
 from .presentation import personal_panel
 from .strategy import PROMPT as STRATEGY_PROMPT
 from .tips import diplomat_tip
@@ -84,11 +84,23 @@ def end_turn(turn, actor, summary: str = ''):
 QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
+AUDIENCE_PARAMETERS = {
+    'type': 'object',
+    'properties': {
+        'text': {'type': 'string'},
+        'role': {'type': 'string', 'enum': ['monarch', 'minister'], 'description': AUDIENCE_ROLE_DESCRIPTION},
+    },
+    'required': ['text', 'role'],
+    'additionalProperties': False,
+}
+
+
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
     Tool('write_letter', write_letter, description=f'给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。每 {LETTER_CHARS_PER_GOLD} 字 1 金，不足也按一段计费。本回合寄出，下一回合开始时送达。第 {COURT_OPENS} 回合起才可致信君主。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, adapter=require_audience_role, description=f'第 {COURT_OPENS} 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。{AUDIENCE_TARGET}'),
+    Tool('request_audience', request_audience, adapter=require_audience_role, parameters=AUDIENCE_PARAMETERS,
+         description=f'第 {COURT_OPENS} 回合起可向驻在国朝廷申请接见。必须用 role 明确指定接见对象，text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。'),
     Tool('request_meeting', request_meeting, description='邀请同处一国的纵横家，target 填同行姓名或 ID，text 简述议题。'
          '对方立即选择接受或拒绝。接受后在下回合开始时直接密谈，占用双方下回合个人活动。'
          '本回合仍可正常活动。任何一方提前离开约定地点，密谈取消，双方都会收到说明。'),

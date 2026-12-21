@@ -116,7 +116,10 @@ class TestDiplomats(TestCase):
                 turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
                 schema = turn.tools['request_audience'].schema()['function']
                 self.assertIn('role', schema['parameters']['required'])
-                self.assertIn('重大', schema['description'])
+                role_schema = schema['parameters']['properties']['role']
+                self.assertEqual(role_schema['enum'], ['monarch', 'minister'])
+                self.assertIn('重大', role_schema['description'])
+                self.assertNotIn('重大', schema['description'])
                 for args in ({}, {'role':''}, {'role':'other'}):
                     bad = turn.submit('request_audience', {**args, 'text':'两国共同防御'})
                     self.assertFalse(bad['ok'])
@@ -1377,7 +1380,7 @@ class TestDiplomats(TestCase):
         balance = host.world.resources.balance(ZHOU, 'native:gold')
         start = source.submit('intelligence', {'action': 'spy', 'target': SU})
         self.assertTrue(start['ok'], start)
-        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), balance - 20)
+        self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), balance - 50)
         self.assertEqual(start['data']['ready'], 1)
         self.assertNotIn('evidence', source.query('diplomat_status')['investigations'][0])
         self.assertEqual(away.query('diplomat_status')['investigations'], [])

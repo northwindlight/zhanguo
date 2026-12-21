@@ -21,7 +21,7 @@ HISTORY_LIMIT = 50
 REPORT_FEE = 2
 LETTER_BASE_FEE = 1
 LETTER_CHARS_PER_GOLD = 50
-SPY_FEE = 20
+SPY_FEE = 50
 SPY_DELAY = 1
 OBSERVER = 'observer'
 OBSERVER_SENDER = '神秘人'
@@ -39,6 +39,7 @@ def diplomat_debut(period):
 
 
 AUDIENCE_TARGET = '请明确选择接见对象 role：monarch（君主）或 minister（首辅）。首辅通常不能改变国策，重大建议请见君主。'
+AUDIENCE_ROLE_DESCRIPTION = '接见对象：monarch（君主）或 minister（首辅）。首辅通常不能改变国策，重大建议请见君主。'
 
 
 def audience_role(role):
