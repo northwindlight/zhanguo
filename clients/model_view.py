@@ -298,7 +298,7 @@ class ModelView:
         head=self.text('brief.head',period=observation['period'],
                        status=self.text('query.acting' if observation['can_act'] else 'query.ended'))
         visitors = self.facts.get('diplomat_status', {}).get('visitors', ())
-        guest_names = '、'.join(f'{row["name"]}〔{row["academic_title"]}〕' for row in visitors)
+        guest_names = '、'.join(row['name'] for row in visitors)
         opening=[head]
         if guest_names:opening.append(self.text('brief.diplomat_guests', guests=guest_names))
         for row in visitors:

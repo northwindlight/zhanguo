@@ -589,11 +589,11 @@ class DiplomatSession(NativeSession):
                 'ok': False, 'status': 'rejected', 'message': message, 'code': code, 'data': data}
 
     def _pending_end(self, player, action):
-        if not self._chief_marshal(player.actor) or not player.action_state()['can_act']:
+        if not player.action_state()['can_act']:
             return None
-        pending = self.diplomat_call('pending_minister', player.actor)
+        pending = self.diplomat_call('pending_audiences', player.actor)
         if pending:
-            return self._rejection(player, action, '请先同意或拒绝尚未处理的请见首辅待办。',
+            return self._rejection(player, action, '请先用 court(action=accept/decline) 逐一答复请见君主或首辅的申请。',
                                    'unanswered_audience', pending)
         return None
 
@@ -636,8 +636,9 @@ class DiplomatSession(NativeSession):
                 pending = self.requested_audience(player.actor, arguments.get('diplomat'))
                 if as_monarch and pending and pending['role'] != 'monarch':
                     return self._rejection(player, action, '纵横家申请见首辅，请交给首辅答复。', 'audience_role')
-                if hasattr(client, 'monarch') and not (minister or as_monarch):
-                    return self._rejection(player, action, '双执政国家的请见申请由首辅答复。', 'audience_role')
+                if (hasattr(client, 'monarch') and not (minister or as_monarch)
+                        and pending and pending['role'] == 'minister' and verb == 'accept'):
+                    return self._rejection(player, action, '君主临时执政时不能代首辅接见，请拒绝并请对方改见君主。', 'audience_role')
                 if pending:
                     if arguments.get('role') not in ('', None, pending['role']):
                         role = ROLE_NAMES[pending['role']]
@@ -646,7 +647,7 @@ class DiplomatSession(NativeSession):
                     if verb=='accept' and minister and not as_monarch and pending['role']=='monarch':
                         budget = client._budget(self.clock())
                         if not budget['remaining']:
-                            text = client._budget_text(budget) + ' 可保留待办或拒绝本次请见。'
+                            text = client._budget_text(budget) + ' 请在结束回合前拒绝本次请见。'
                             return self._rejection(player, action, text, 'help_limit', budget)
         return super().submit(player, action, arguments, next_submit)
 
@@ -676,7 +677,7 @@ class DiplomatSession(NativeSession):
             elif watching:
                 self.report_model(host, 'audience', {
                     'stage': stage, 'period': turn.period, 'visitor': visitor,
-                    'court': court, 'limit': AUDIENCE_LIMIT, 'academic_title': data['academic_title'],
+                    'court': court, 'limit': AUDIENCE_LIMIT,
                     'speaker': visitor if speaking == 'diplomat' else court, **fields,
                 })
 
@@ -1159,13 +1160,10 @@ class DiplomatSession(NativeSession):
         player = self.player(turn.host)
         host_name = self.roster[turn.host]['name']
         visitor = turn.client.cfg['name']
-        academic = self.diplomat_call('academic_status', turn.actor)['title']
         context = {'period': turn.period, 'host': host_name, 'diplomat': visitor,
-                   'academic_title': academic,
-                   'travel_title': self.diplomat_call('travel_status', turn.actor)['title'],
                    'reason': meeting['text'], 'role': role}
         view = self._host_view(turn.host)
-        visitor_system = (f'你是纵横家{visitor}，学术头衔为「{academic}」，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
+        visitor_system = (f'你是纵横家{visitor}，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
                           + turn.client.ui.text('diplomat.dialogue.speech_only') +
                           '用结束工具结束会谈。'
@@ -1181,7 +1179,7 @@ class DiplomatSession(NativeSession):
             visitor_system += ('见首辅时，讲清建议的战略目的、代价、实施条件与关键期限，'
                                '对方追问时再展开执行细节。')
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
-                        f'现在接见纵横家{visitor}，学术头衔为「{academic}」。核对本国国策与证据。'
+                        f'现在接见纵横家{visitor}。核对本国国策与证据。'
                         + court.ui.text('diplomat.dialogue.speech_only') +
                         '你可询问、拒绝，或用 award 以国库支付有价值的建议。单独打赏后请根据回执在同一轮继续发言。'
                         '要结束时可用 end_audience。'

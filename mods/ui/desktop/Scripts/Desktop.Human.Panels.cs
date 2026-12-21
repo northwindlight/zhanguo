@@ -420,7 +420,7 @@ public partial class Desktop
         _humanContent.AddChild(recipient);
         var letter=new TextEdit { PlaceholderText="信件或赠金说明",CustomMinimumSize=new Vector2(0,82) };
         _humanContent.AddChild(letter);
-        HumanButton("寄信 · 5 金起，每满 10 字加 1 金",()=>
+        HumanButton("寄信 · 每 50 字 1 金，向上取整",()=>
             SubmitHuman("court",new JsonObject {["action"]="letter",["diplomat"]=S(rows[recipient.Selected]["id"]),["text"]=letter.Text}),"intelligence",true);
         var gold=new SpinBox { MinValue=1,MaxValue=1000000,Step=1,Value=20,Suffix="金",UpdateOnTextChanged=true,SelectAllOnFocus=true };
         _humanContent.AddChild(gold);
@@ -440,9 +440,9 @@ public partial class Desktop
             HumanText("驻在本国的纵横家",true);
             foreach(var visitor in visitors)
             {
-                string name=S(visitor?["name"]),id=S(visitor?["id"]),title=S(visitor?["academic_title"]);
-                HumanText(string.IsNullOrEmpty(title)?name:$"{name}〔{title}〕");
-                HumanButton("调查资金与书信 · 100 金",()=>ConfirmHuman("调查纵横家",$"花费 100 金调查{name}，报告下回合送达。",
+                string name=S(visitor?["name"]),id=S(visitor?["id"]);
+                HumanText(name);
+                HumanButton("调查资金与书信 · 20 金",()=>ConfirmHuman("调查纵横家",$"花费 20 金调查{name}，报告下回合送达。",
                     ()=>SubmitHuman("court",new JsonObject {["action"]="spy",["diplomat"]=id})),"intelligence",true);
                 if(visitor?["funds"] is not JsonObject funds)continue;
                 long amount=funds["amount"]!.GetValue<long>();

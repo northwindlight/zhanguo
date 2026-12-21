@@ -150,11 +150,8 @@ class Observer:
             return
         speaker=fields['speaker']
         visitor=fields['visitor']
-        title=fields.get('academic_title')
-        visitor_label=f'{visitor}〔{title}〕' if title else visitor
-        speaker_label=visitor_label if speaker==visitor else speaker
         if stage=='spoken':
-            echo_line(f'🗣 【密谈 {fields["round"]}/{fields["limit"]}】{speaker_label} {fields["text"]}')
+            echo_line(f'🗣 【密谈 {fields["round"]}/{fields["limit"]}】{speaker} {fields["text"]}')
         elif stage=='payment':
             if event := fields.get('event'):
                 self.show_action_event(event)
@@ -173,15 +170,14 @@ class Observer:
                 to_journal(self.thoughts,line)
             else:self.model_output(line)
         elif panel:
-            heading=f'【密谈】{fields["court"]}与{visitor_label}'
+            heading=f'【密谈】{fields["court"]}与{visitor}'
             if stage=='consent':
                 kind = '答复同行密谈邀约' if fields.get('peer') else '答复召见'
-                status=(f'{speaker_label} {kind} {fields["round"]}/{fields["limit"]} · '
+                status=(f'{speaker} {kind} {fields["round"]}/{fields["limit"]} · '
                         f'本轮后剩 {fields["remaining"]} 轮，届时无答复则自动拒绝')
             else:
                 heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
                 status=f'{speaker}正在发言'
-                if speaker==visitor and title:status+=f'〔{title}〕'
             CONSOLE.clear_panel()
             CONSOLE.set_panel(head=heading,note=status)
     def model_event(self,actor,event,fields):

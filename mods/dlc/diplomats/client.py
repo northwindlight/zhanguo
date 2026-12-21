@@ -9,7 +9,7 @@ from clients.llm import LLMClient
 from engine.player import API_VERSION
 from engine.runtime import Tool
 from engine.session import SaveFormatError
-from .office import COURT_CLOSED, COURT_OPENS, OBSERVER, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
+from .office import AUDIENCE_TARGET, audience_role, COURT_CLOSED, COURT_OPENS, OBSERVER, LETTER_CHARS_PER_GOLD, REPORT_FEE, court_open, letter_fee, peer_meeting_terms
 from .presentation import personal_panel
 from .strategy import PROMPT as STRATEGY_PROMPT
 from .tips import diplomat_tip
@@ -40,7 +40,12 @@ def request_funds(turn, actor, amount: int, text: str):
     return turn.call('request_funds', actor, amount, text)
 
 
-def request_audience(turn, actor, text: str, role: str = ''):
+def require_audience_role(turn, actor, arguments):
+    arguments['role'] = audience_role(arguments.get('role'))
+    return arguments
+
+
+def request_audience(turn, actor, text: str, role: str):
     return turn.call('request_audience', actor, role, text)
 
 
@@ -56,8 +61,8 @@ def buy_report(player, actor, target: str, turn: int | None = None):
     return player.call('buy_report', actor, target, turn)
 
 
-def travel(turn, actor, target: str, mode: str = 'paid'):
-    result = turn.call('travel', actor, target, mode)
+def travel(turn, actor, target: str):
+    result = turn.call('travel', actor, target)
     turn.ended = True
     return result
 
@@ -66,10 +71,8 @@ def write_book(turn, actor, title: str, text: str, category: str = '见闻'):
     return turn.session.publish_book(actor, title, category, text)
 
 
-def revise_strategy(turn, actor, international: str, strongest: str, weakest: str, needs_me: str,
-                    offer: str, five_turns: str, situation: str, mode: str):
-    answers = {'international': international, 'strongest': strongest, 'weakest': weakest, 'needs_me': needs_me,
-               'offer': offer, 'five_turns': five_turns, 'situation': situation, 'mode': mode}
+def revise_strategy(turn, actor, text: str):
+    answers = {'text': text}
     return turn.call('write_strategy', actor, answers)
 
 
@@ -78,36 +81,34 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 报价并核对徒步回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 TOOLS = {tool.name: tool for tool in (
     Tool('query', query, description=QUERY_DESCRIPTION),
-    Tool('write_letter', write_letter, description=f'给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。费用为 5 金加每满十字 1 金。本回合寄出，下一回合开始时送达。第 {COURT_OPENS} 回合起才可致信君主。'),
+    Tool('write_letter', write_letter, description=f'给存续国家或其他纵横家写私人署名信，用 contacts 取得收信人 ID。每 {LETTER_CHARS_PER_GOLD} 字 1 金，不足也按一段计费。本回合寄出，下一回合开始时送达。第 {COURT_OPENS} 回合起才可致信君主。'),
     Tool('request_funds', request_funds, description='向当前驻在国执政者正式请求 amount 金，text 简述经费的用途、所需工作和预期收益。只有对方实际批准支付才到账。'),
-    Tool('request_audience', request_audience, description=f'第 {COURT_OPENS} 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。role 可选 monarch（君主）或 minister（首辅），省略用默认角色。'),
+    Tool('request_audience', request_audience, adapter=require_audience_role, description=f'第 {COURT_OPENS} 回合起可向驻在国朝廷申请接见。text 简述议题。提交后等待朝廷答复，最早在下回合的国事阶段处理。获准后当面谈，占用会谈当回合的个人活动。{AUDIENCE_TARGET}'),
     Tool('request_meeting', request_meeting, description='邀请同处一国的纵横家，target 填同行姓名或 ID，text 简述议题。'
          '对方立即选择接受或拒绝。接受后在下回合开始时直接密谈，占用双方下回合个人活动。'
          '本回合仍可正常活动。任何一方提前离开约定地点，密谈取消，双方都会收到说明。'),
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('buy_report', buy_report,
          description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
-    Tool('travel', travel, description='前往存续异国，结束本期活动。mode=paid 支付车马费后即可抵达。钱不够时可用 mode=walk，免费、耗费距离折算的回合数，途中可在国事结束后收发信、读书或著书。'),
+    Tool('travel', travel, description='选定存续异国，免费出发并结束本期活动。每回合走 2 格，途中自动跳过个人回合，抵达后可处理积存的来信。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
 
 LIBRARY_TOOLS = {
     **TOOLS,
     'query': Tool('query', query, description=QUERY_DESCRIPTION
-                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数；读完一本即可提高学识，旧书重读也算，每回合至多晋升一级。'),
+                  + ' library 查图书目录，可传 arguments.keyword、category、cursor；book 传 arguments.id 读书，可用 offset 续读，limit 可指定本次读取字数。'),
     'write_book': Tool('write_book', write_book, description='将自己撰写的书稿署名收入纵横家图书馆。title 为书名，text 为完整书稿，category 可填历史、见闻、谋略或其他自定分类。刊藏后供本局和以后各局的纵横家阅读。'),
 }
 
 
 STRATEGY_TOOL = Tool('revise_strategy', revise_strategy, description=(
-    '提交或修订私人的《纵横战略书》。七问各用一到三句作答。'
-    'mode 可选 study（读书）、travel（继续周游列国看清形势）、lobby（开始游说）。'
-))
+    '用 text 提交或修订私人的《纵横战略书》。' + STRATEGY_PROMPT))
 
 
 class DiplomatClient(LLMClient):
@@ -282,16 +283,6 @@ class DiplomatClient(LLMClient):
         tip = diplomat_tip(f'{obs["actor"]}:{obs["period"]}', self.ui.text.language)
         return panel + '\n\n' + self.ui.text('brief.tip', tip=tip), None
 
-    def _submit(self, player, action, arguments):
-        receipt = super()._submit(player, action, arguments)
-        if action == 'travel' and receipt['ok'] and 'arrival' not in receipt['data']:
-            try:
-                receipt['_private_dialogue'] = player.query('host')
-            except Exception as exc:
-                player.report_fault('生成抵达地首辅面板', exc)
-                receipt['_private_dialogue'] = self.ui.text('diplomat.panel.arrival_fallback')
-        return receipt
-
     def _schemas(self, player):
         return [tool.schema() for tool in player.tools.values()]
 
@@ -327,9 +318,8 @@ class DiplomatTurn:
         self.library_enabled = self.call('has_library')
         self.strategy_enabled = self._office('strategy_status') is not None
         tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
-        self.tools = tools if host is not None else {
-            name: tools[name] for name in ('query', 'write_letter', 'write_book', 'end_turn') if name in tools}
-        if self.strategy_enabled:
+        self.tools = tools if host is not None else {}
+        if host is not None and self.strategy_enabled:
             self.tools = {**self.tools, STRATEGY_TOOL.name: STRATEGY_TOOL}
         self.routes = self.call('routes', host) if host is not None else {}
 
@@ -366,12 +356,6 @@ class DiplomatTurn:
         facts['host_name'] = self.session.roster[p['host']]['name'] if p['host'] is not None else '徒步途中'
         facts['names'] = {**{ident: row['name'] for ident, row in self.session.roster.items()},
                           **{ident: row['name'] for ident, row in self.session.diplomat_configs.items()}}
-        academic = self._office('academic_status')
-        facts['academic_title'] = academic['title']
-        facts['study_soon'] = academic['next_decay'] == self.period + 1
-        travel_rank = self._office('travel_status')
-        facts['travel_title'] = travel_rank['title']
-        facts['travel_soon'] = travel_rank['next_decay'] == self.period + 1
         if not court_open(self.period):
             facts['court_restriction'] = COURT_CLOSED
         facts['peer_meetings'] = self._office('meeting_status')
@@ -404,7 +388,7 @@ class DiplomatTurn:
             facts['roles'] = self.call('status', self.host)['roles']
             facts['routes'] = {key: {'name': self.session.roster[key]['name'], **terms}
                                for key, terms in self.routes.items()}
-        return {'actor': self.actor, 'period': self.period, 'can_act': not self.ended, 'facts': facts}
+        return {'actor': self.actor, 'period': self.period, 'can_act': self.host is not None and not self.ended, 'facts': facts}
 
     def events(self, cursor=0):
         return {'cursor': cursor, 'items': []}
@@ -467,9 +451,7 @@ class DiplomatTurn:
             return self.session.library.list_books(**args)
         if self.library_enabled and panel == 'book':
             page = self.session.library.read_book(**args)
-            edition = page.pop('edition')
-            self._office('record_reading', page['id'], page['characters'], edition,
-                         page['offset'], page['offset'] + len(page['text']))
+            page.pop('edition')
             return page
         if panel == 'host':
             if args:
@@ -486,12 +468,12 @@ class DiplomatTurn:
             with self.session.lock:
                 if self.ended or self.session.clock() != self.period:
                     raise ValueError('纵横家活动已经结束')
+                if self.host is None:
+                    raise ValueError('途中自动跳过个人回合，抵达后再行动。')
                 if not isinstance(action, str) or action not in self.tools:
-                    if self.host is None and action in TOOLS:
-                        raise ValueError('徒步途中可收发信、查阅资料和读写书，抵达后再办理此项。')
                     raise ValueError('此动作不属于纵横家')
                 if action in ('end_turn', 'travel') and self.strategy_review_due():
-                    raise ValueError('纵横战略书待修订。请用 revise_strategy 答完七问，再出行或结束回合。')
+                    raise ValueError('纵横战略书待修订。请用 revise_strategy 提交正文，再出行或结束回合。')
                 data = self.tools[action].call(self, self.actor, arguments)
             if action == 'request_meeting':
                 data = self.session.peer_meeting_consent(self, data)

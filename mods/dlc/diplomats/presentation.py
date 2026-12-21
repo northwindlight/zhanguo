@@ -1,6 +1,5 @@
 """Render diplomatic actions and the private audience panel."""
 from .office import LETTER_BASE_FEE, LETTER_CHARS_PER_GOLD
-from .strategy import MODES, QUESTIONS
 
 VERBS = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy')
 
@@ -15,8 +14,7 @@ def court_caption(args, actor, receipt, ctx):
     if isinstance(diplomat, str):
         name = ctx.name(diplomat, ctx._names)
         if verb in ('invite', 'accept'):
-            title = data.get('academic_title')
-            return ctx.text(f'diplomat.caption.{verb}', name=f'{name}〔{title}〕' if title else name)
+            return ctx.text(f'diplomat.caption.{verb}', name=name)
         parts.append(name)
     amount = args.get('amount')
     if verb in ('gift', 'pay') and type(amount) is int:
@@ -38,8 +36,6 @@ def court_receipt(args, receipt, actor, ctx):
         role = ctx.label('content', data.get('role', args.get('role', 'monarch')))
         outcome = data.get('meeting', 'pending')
         result = ctx.text(f'diplomat.result.{verb}.{outcome}', name=name, role=role)
-        if title := data.get('academic_title'):
-            result += '\n' + ctx.text('diplomat.panel.academic_title', title=title)
         policy = data.get('policy')
         if isinstance(policy, dict):
             result += '\n' + ctx.receipt_body('ask_monarch', {}, policy, actor)
@@ -81,11 +77,7 @@ def strategy_panel(data, args, actor, ctx, *, in_audience=False):
         elif not in_audience:
             lines.append(text('diplomat.strategy.due'))
     if book is not None:
-        lang = int(text.language.split('-')[0].lower() == 'en')
-        fields = QUESTIONS[4:6] if in_audience else QUESTIONS
-        for key, zh, en in fields:
-            lines.extend(((zh, en)[lang], book[key]))
-        lines.append(text('diplomat.strategy.mode', mode=MODES[book['mode']][lang]))
+        lines.append(book['text'])
     return '\n'.join(lines) if len(lines) > 1 else None
 
 
@@ -112,14 +104,6 @@ def personal_panel(ctx, facts, *, in_audience=False):
     lines = [text(head, name=facts['name'], gold=ctx.money(facts['gold']))]
     if not in_audience:
         lines.insert(0, _activity_opening(text, facts) + '\n')
-    if title := facts.get('academic_title'):
-        lines.append(text('diplomat.panel.academic_title', title=title))
-        if facts.get('study_soon'):
-            lines.append(text('diplomat.panel.study_soon'))
-    if title := facts.get('travel_title'):
-        lines.append(text('diplomat.panel.travel_title', title=title))
-        if facts.get('travel_soon'):
-            lines.append(text('diplomat.panel.travel_soon'))
     if restriction := facts.get('court_restriction'):
         lines.append(restriction)
     if not in_audience and (meetings := facts.get('peer_meetings')):
@@ -181,9 +165,8 @@ def personal_panel(ctx, facts, *, in_audience=False):
     if routes:
         lines.append(text('diplomat.panel.routes'))
         for route in routes.values():
-            key = 'route' if route['fee'] <= facts['gold'] else 'route_walk'
-            lines.append(text(f'diplomat.panel.{key}', name=route['name'], fare=ctx.money(route['fee']),
-                              turns=route['walk_turns']))
+            lines.append(text('diplomat.panel.route', name=route['name'], turns=route['walk_turns'],
+                              arrival=facts['period'] + route['walk_turns']))
     if not in_audience and journey is None:
         lines.append(text('diplomat.panel.host_help'))
     return '\n'.join(lines)
@@ -303,7 +286,7 @@ def _diplomat_status(data, args, actor, ctx):
     if not data['visitors']:
         lines.append('暂无访客。')
     for row in data['visitors']:
-        line = f'{row["name"]}（{row["id"]}）〔{row["academic_title"]} · {row["travel_title"]}〕'
+        line = f'{row["name"]}（{row["id"]}）'
         if audience := row.get('audience'):
             role = ctx.label('content',audience['role'])
             if audience['kind'] == 'request':
