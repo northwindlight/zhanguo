@@ -1097,21 +1097,36 @@ class TestDiplomats(TestCase):
         def minister(messages, tools):
             nonlocal checked
             if 'end_audience' in tools:
-                trace.append('private-meeting')
-                return speech(text='密议方案仅在本次留存', done=True)
+                from clients.llm import assert_paired
+                assert_paired(messages)
+                self.assertNotIn('【你自己的近期推理】', str(messages))
+                self.assertIn('接见前首辅的判断', str(messages))
+                if 'private-meeting' not in trace:
+                    trace.append('private-meeting')
+                    return {**speech(text='请再谈谈税收。'), 'reasoning_content': '首轮私下权衡'}
+                self.assertEqual([m.get('reasoning_content') for m in messages].count('首轮私下权衡'), 1)
+                return {**speech(text='密议方案仅在本次留存', done=True),
+                        'reasoning_content': '密谈中首辅的新判断'}
             if not checked:
                 checked = True
                 return reply(call('ask', 'ask_monarch', reason='制定开局国策'),
                              call('too-early', 'end_turn', summary='尝试跳过未处理的接见首辅待办。'))
             if 'private-meeting' not in trace:
-                return reply(call('accept', 'court', action='accept', diplomat=SU))
+                return {**reply(call('accept', 'court', action='accept', diplomat=SU)),
+                        'reasoning_content': '接见前首辅的判断'}
             if host.clock() == 0:
+                self.assertEqual(str(messages).count('密谈中首辅的新判断'), 1)
                 self.assertIn('密议方案仅在本次留存', json.dumps(messages, ensure_ascii=False))
                 return reply(call('end', 'end_turn', summary='会谈结束后办完本期国事。'))
+            self.assertNotIn('【你自己的近期推理】', str(messages))
+            self.assertEqual([m.get('reasoning_content') for m in messages].count('密谈中首辅的新判断'), 1)
             return reply(call('invite', 'court', action='invite', diplomat=ZHANG, role='minister', text='请来面议'),
                          call('end', 'end_turn', summary='会谈结束后办完本期国事。'))
 
         def su(messages, tools):
+            self.assertNotIn('首轮私下权衡', str(messages))
+            self.assertNotIn('首辅的新判断', str(messages))
+            self.assertNotIn('接见前首辅的判断', str(messages))
             if 'end_audience' in tools:
                 self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
                 self.assertTrue(current_panels(messages).startswith('现在是第 0 回合，你在周，周首辅已同意你的请见'))
@@ -1137,9 +1152,14 @@ class TestDiplomats(TestCase):
         self.assertTrue(any(r['actor'] == ZHOU and r['code'] == 'unanswered_audience' for r in results))
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
         self.assertEqual(trace, ['private-meeting', 'regular-slot'])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            host.save(path)
+            host = GameHost.load(path, config(ministers=True))
         host.cycle()
         self.assertEqual(trace, ['private-meeting', 'regular-slot', 'refused', 'regular-slot'])
         self.assertEqual(host.clients[ZHOU].requests, [0])
+        self.assertIn('密谈中首辅的新判断', [r['text'] for r in host.clients[ZHOU].state.thoughts])
         self.assertNotIn('密议方案仅在本次留存', json.dumps(host.player(ZHOU).query('news'), ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['history'][-1]['action'], 'decline_invitation')
 

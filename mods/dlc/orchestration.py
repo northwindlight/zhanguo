@@ -378,6 +378,39 @@ class OrchestratedClient(LLMClient):
         self._control_offer_seen = False
         self._handover = None
 
+    def _opening_notes(self):
+        # Private audiences already travel with their action in the normal replay.
+        return ''
+
+    def _context(self, *args, **kwargs):
+        messages, plan = super()._context(*args, **kwargs)
+        self._action_messages = messages
+        self._audience_messages = []
+        return messages, plan
+
+    def audience_history(self):
+        # Share the minister's own reasoning from the selected replay window.
+        # Court mail, tool arguments and receipts stay outside the audience.
+        messages = getattr(self, '_action_messages', None)
+        if not messages:
+            return []
+        return [{'role': 'assistant', 'content': '', 'reasoning_content': row['reasoning_content']}
+                for row in (*messages, *self._audience_messages)
+                if row['role'] == 'assistant' and row.get('reasoning_content')
+                and not ctx.is_archive_reasoning_placeholder(row['reasoning_content'])]
+
+    def record_audience(self, messages):
+        if getattr(self, '_action_messages', None) is not None:
+            self._audience_messages.extend(messages)
+
+    def _after_batch(self, player, messages, emit):
+        # Keep all action tool replies paired before replaying the private exchange.
+        if self._audience_messages:
+            messages.extend(self._audience_messages)
+            messages.append({'role': 'user', 'content': self._continue_prompt()})
+            self._audience_messages.clear()
+        return False
+
     def monarch_in_control(self, period):
         return self.control_term is not None and self.control_term.covers(period)
 
@@ -399,6 +432,8 @@ class OrchestratedClient(LLMClient):
             self._stream = None
             self._pending_control = None
             self._handover = None
+            self._action_messages = None
+            self._audience_messages = []
 
     def _schemas(self, player):
         schemas = [tool for tool in super()._schemas(player) if tool['function']['name'] not in ('plan','explain_plan')]

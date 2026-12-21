@@ -79,6 +79,30 @@ class AudienceReplay:
     messages: list = field(default_factory=list)
     transcript_cursor: int = 0
     thought_cursor: int = 0
+    action_history: list | None = None
+    exchanges: list = field(default_factory=list)
+    response: dict | None = None
+
+    def finish_speech(self, payment, done, transcript):
+        if self.action_history is None or self.response is None:
+            return
+        msg = self.response
+        calls = msg.get('tool_calls') or []
+        ids = [call.get('id') for call in calls if isinstance(call, dict)]
+        if (len(ids) != len(calls) or not all(isinstance(i, str) and i for i in ids)
+                or len(set(ids)) != len(ids)):
+            return  # Malformed optional tools cannot enter a paired replay.
+        exchange = [{'role': 'assistant', **{k: deepcopy(msg[k]) for k in
+                     ('content', 'reasoning_content', 'tool_calls', REPLAY_KEY) if k in msg}}]
+        for call in calls:
+            fn = call.get('function')
+            name = fn.get('name') if isinstance(fn, dict) else None
+            result = payment if name == 'award' else {'done': done} if name == 'end_audience' else None
+            exchange.append({'role': 'tool', 'tool_call_id': call['id'],
+                             'content': json.dumps(result or {'ok': False}, ensure_ascii=False)})
+        self.messages.extend(exchange)
+        self.exchanges.extend(exchange)
+        self.transcript_cursor = len(transcript)
 
 
 PANEL_REPLAY_GUIDE = ('面板是编号的开场快照。只应用最新一条会谈状态消息中的 panel_changes：'
@@ -190,7 +214,8 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         request = {'meeting':status}
         additions = [{'role': 'user', 'content': packed({'public_transcript_entry': row})}
                      for row in transcript[replay.transcript_cursor:]]
-        notes = client._thought_context(include_actions=True, start=replay.thought_cursor)
+        notes = (client._thought_context(include_actions=True, start=replay.thought_cursor)
+                 if replay.action_history is None else '')
         thought_cursor = len(client.state.thoughts)
         if notes:
             additions.append({'role': 'user', 'content': notes})
@@ -234,6 +259,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                     numbered = '\n\n'.join(f'[{n}] {text}' for n, text in enumerate(replay.baseline.split('\n\n')))
                     history = [{'role': 'system', 'content': system + PANEL_REPLAY_GUIDE},
                                {'role': 'user', 'content': numbered},
+                               *(replay.action_history or []),
                                {'role': 'user', 'content': packed({'facts': context})}]
                 history = [*history, *additions]
                 private_context = (0, '')
@@ -283,6 +309,10 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 tools = [END_AUDIENCE.schema()]
                 messages = award_prefix
             if replay is not None:
+                if replay.action_history is not None:
+                    replay.exchanges.extend(additions)
+                    replay.exchanges.extend(messages[len(history)+1:])
+                    replay.response = msg
                 replay.messages = messages
                 replay.transcript_cursor = len(transcript)
                 replay.thought_cursor = thought_cursor
@@ -1157,7 +1187,8 @@ class DiplomatSession(NativeSession):
                         '要结束时可用 end_audience。'
                         '单次接见每方最多八次发言，每轮只有一条答复。')
         visitor_replay = AudienceReplay()
-        court_replay = AudienceReplay()
+        minister = role == 'minister' and hasattr(court, 'audience_history')
+        court_replay = AudienceReplay(action_history=court.audience_history() if minister else None)
         visitor_sections = {}
         court_sections = {}
         transcript = []
@@ -1230,7 +1261,8 @@ class DiplomatSession(NativeSession):
                                on_usage=lambda stats,attempt:report('usage',speaking=role,
                                    **court.request_usage(stats,period=turn.period,phase='audience',
                                                         step=round_number,attempt=attempt)))
-                record_court_reply(answer['text'], answer['award'])
+                payment = record_court_reply(answer['text'], answer['award'])
+                court_replay.finish_speech(payment, answer['done'], transcript)
                 if answer['done'] and not visiting['done']:
                     dismissed_round = round_number
                 if visiting['done'] or answer['done']:
@@ -1240,6 +1272,8 @@ class DiplomatSession(NativeSession):
             diagnostic(exc, action='密谈')
         finally:
             report('close')
+        if minister:
+            court.record_audience(court_replay.exchanges)
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
         if dismissed_round is not None:
             self._notify_audience_end(turn, host_name, role, dismissed_round, report)
