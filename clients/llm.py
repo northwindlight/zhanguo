@@ -509,8 +509,11 @@ class LLMClient:
                 try:
                     arguments=tool_arguments(fn.get('arguments'))
                 except (ValueError,TypeError) as exc:
+                    message=str(exc)
+                    if stats.get('stop_reason') in ('length','max_tokens'):
+                        message += '（上一段回复写到工具参数时达到输出上限，参数被截断；请把内容压缩后重发完整参数对象）'
                     receipt={'api':player.api_version,'actor':player.actor,'action':action,'period':obs['period'],
-                             'ok':False,'status':'rejected','code':'invalid_arguments','message':str(exc),'data':None}
+                             'ok':False,'status':'rejected','code':'invalid_arguments','message':message,'data':None}
                     if observed and on_result is None:
                         report('receipt',action=action,arguments=fn.get('arguments'),receipt=receipt)
                 else:
@@ -557,7 +560,11 @@ class LLMClient:
             if ended:break
             # 不再在批次之间追加上下文：模型本来就带着自己的对话历史与全部工具回执，
             # 要看最新状态就再调一次专门工具。回合开局的战情总纲负责给全景。
-            if not calls:messages.append({'role':'user','content':self._continue_prompt()})
+            if not calls:
+                more=self._continue_prompt()
+                if stats.get('stop_reason') in ('length','max_tokens'):
+                    more += '\n（上一段回复达到输出上限而被截断；请精简内容，直接继续或提交完整工具调用。）'
+                messages.append({'role':'user','content':more})
         # Only the normal end_turn gate can finish a step-limited turn.
         if not ended and completion=='end_turn':
             fallback='达到本回合调用上限；已执行行动以回执为准，其余计划下回合继续。'

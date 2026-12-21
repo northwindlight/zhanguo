@@ -126,7 +126,7 @@ python3 mp_run.py --config mp_config.guide.json
 | `opencode_session` | OpenCode Go 使用的会话 ID，随 `x-opencode-session` 发送。不同角色各用独立值，续局沿用原角色的值。 |
 | `thinking`、`reasoning_effort` | 思考开关/模式与强度。`thinking` 接受 `enabled`、`disabled`、`adaptive`；实际支持取决于模型和协议。`reasoning_effort` 只填服务支持的档位。 |
 | `temperature` | 采样温度，范围 0–2；填 `null` 或省略时交给后端决定。 |
-| `max_tokens` | 行动请求的输出上限，缺省 16,384。推理 token 能否计入上限取决于后端。 |
+| `max_tokens` | 行动请求的输出上限，缺省 16,384。推理 token 能否计入上限取决于后端；带推理且 `reasoning_effort` 较高的君主在写结构化国策时会耗尽 16,384，建议在 `monarch.max_tokens` 单独设 65,536（DeepSeek V4.1 Flash 单次输出上限 393,216）。 |
 | `max_steps` | 每个游戏回合允许的模型请求轮数，缺省 28。一次请求可返回多个工具动作。 |
 | `api_ttft_timeout`、`api_chunk_timeout` | 流式首包等待和流中相邻数据等待，缺省 180 秒、60 秒。持续有数据时可超过首包时限。 |
 | `api_timeout` | 记忆压缩等完整文本调用的时限，缺省 900 秒。 |

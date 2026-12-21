@@ -164,6 +164,49 @@ class TestPlayerClients(unittest.TestCase):
         self.assertEqual(receipts[0]['code'],'invalid_arguments');self.assertFalse(receipts[1]['ok']);self.assertTrue(receipts[-1]['ok'])
         self.assertEqual(len(backend.requests),3)
 
+    def test_truncated_tool_arguments_report_the_output_limit(self):
+        w=self.world();player=w.runtime.player(w,Q)
+        truncated=call('p','plan',text='国策')
+        truncated['function']['arguments']='{"text":"国策写到一半'
+        class LengthOnce(FakeBackend):
+            def __init__(self,responses):
+                super().__init__(responses);self.calls=0
+            def chat_turn(self,messages,tools,cfg,on_retry=None):
+                message,stats=super().chat_turn(messages,tools,cfg,on_retry=on_retry)
+                self.calls+=1
+                if self.calls==1:stats={**stats,'stop_reason':'length','out_tokens':16384}
+                return message,stats
+        backend=LengthOnce([{'tool_calls':[truncated]},
+            {'tool_calls':[call('p2','plan',text='精简后的国策'),
+                           call('e','end_turn',summary='本期已按国策完成经营')]}])
+        client=LLMClient({},backend=backend)
+        receipts=client.play(player)
+        self.assertEqual(receipts[0]['code'],'invalid_arguments')
+        self.assertIn('输出上限',receipts[0]['message']);self.assertIn('截断',receipts[0]['message'])
+        self.assertTrue(receipts[-1]['ok'])
+        retry=next(m['content'] for m in backend.requests[1] if m.get('tool_call_id')=='p')
+        self.assertIn('输出上限',retry)
+
+    def test_truncated_text_only_reply_asks_to_shorten_before_continuing(self):
+        w=self.world();player=w.runtime.player(w,Q)
+        class LengthOnce(FakeBackend):
+            def __init__(self,responses):
+                super().__init__(responses);self.calls=0
+            def chat_turn(self,messages,tools,cfg,on_retry=None):
+                message,stats=super().chat_turn(messages,tools,cfg,on_retry=on_retry)
+                self.calls+=1
+                if self.calls==1:stats={**stats,'stop_reason':'length','out_tokens':16384}
+                return message,stats
+        backend=LengthOnce([{'content':'长篇正文写到一半','tool_calls':[]},
+            {'tool_calls':[call('p','plan',text='精简后的国策'),
+                           call('e','end_turn',summary='本期已按国策完成经营')]}])
+        client=LLMClient({},backend=backend)
+        receipts=client.play(player)
+        self.assertTrue(receipts[-1]['ok'])
+        note=backend.requests[1][-1]
+        self.assertEqual(note['role'],'user')
+        self.assertIn('输出上限',note['content']);self.assertIn('精简',note['content'])
+
     def test_tool_wrappers_and_duplicate_fields_at_the_action_boundary(self):
         world = self.world()
         player = world.runtime.player(world, Q)
