@@ -143,7 +143,7 @@ python3 settlement.py --save mp_save.json --table
 | --- | --- | --- |
 | 发行版 | `mods` | 选择整套基础规则；桌面提供 native 和 experimental |
 | 实验功能 | `experimental_features` | 按布尔值改变所选发行版的装配；原生版和实验版的建筑队列、移动队列默认关闭 |
-| DLC | `dlc` | 用 ID 列表添加玩法，两款 DLC 均默认关闭；原生版和实验版可同时启用两款 |
+| DLC | `dlc` | 用 ID 列表添加玩法，三款 DLC 均默认关闭；原生版和实验版均可启用，《纵横家：特许经营》需同时启用《纵横家》 |
 
 | 发行版 | 入口 | 内容 |
 | --- | --- | --- |
@@ -152,8 +152,9 @@ python3 settlement.py --save mp_save.json --table
 | [stock](mods/stock/README.md) | `mods.stock.toml` | 独立的模拟股市玩法，从源码终端运行，先安装 `requirements/stock.txt` |
 | minigame / playable_min | `mods.minigame.toml` / `mods.playable.toml` | 零依赖小游戏和精简的战国规则，用作 Mod 示例 |
 
-- **君主与首辅**（`model_orchestration`）为选配 `monarch` 的模型国家增加独立君主，负责颁布国策并可经首辅同意接管五回合。这些席位免议会审核，其余席位沿用所选发行版规则。[玩法与配置](mods/native/docs/附录-君主与首辅.md)
-- **纵横家**（`diplomats`）增加无地的独立模型角色。至少四国开局，有访客时须由周王室开场接待。访客周游诸国，凭谍报在密谈中提出建言、争取资助。[玩法与配置](docs/design/纵横家DLC.md)
+- **君主与首辅**（`model_orchestration`）为选配 `monarch` 的模型国家增加独立君主，负责颁布国策并可经首辅同意接管五回合。这些席位免议会审核，其余席位沿用所选发行版规则。[玩法与配置](mods/native/docs/附录-君主与首辅.md) · [DLC 图鉴](docs/dlc/君主与首辅.md)
+- **纵横家**（`diplomats`）增加无地的独立模型角色。至少四国开局，有访客时须由周王室开场接待。访客周游诸国，凭谍报在密谈中提出建言、争取资助。[玩法与配置](docs/design/纵横家DLC.md) · [DLC 图鉴](docs/dlc/纵横家.md)
+- **纵横家：特许经营**（`franchise`）让纵横家在驻在国申请特许、押金入场，建设并经营七种私人产业，按属地规则取得收入、交税与供货。需同时启用《纵横家》。[玩法与配置](mods/native/docs/附录-特许经营.md) · [DLC 图鉴](docs/dlc/特许经营.md)
 
 每局存档记录实际装配。续局使用匹配的发行版、实验开关和 DLC；更换组合用于新局。[配置与启动](docs/site/content/开始/03-配置与启动.md)
 
