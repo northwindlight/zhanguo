@@ -125,6 +125,7 @@ STRATEGY_TOOL = Tool('revise_strategy', revise_strategy, description=(
 
 class DiplomatClient(LLMClient):
     kind = 'diplomat'
+    strict_model_requests = True
     version = '3'
     persist_opening_notes = True
 

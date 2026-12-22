@@ -38,6 +38,8 @@ def _model_choice(client, tool, system, facts, validate, *, period, on_fault, on
             return args
         except (EndpointError, TimeoutError, ValueError, TypeError) as exc:
             on_fault(exc, attempt)
+            if tool is SELECTION and isinstance(exc, (EndpointError, TimeoutError)):
+                raise
             error = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
     return None
 

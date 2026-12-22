@@ -1,6 +1,6 @@
 """Offline careers and court audiences through the released host entry points."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -108,6 +108,92 @@ class TestDiplomats(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
+
+    def test_failed_diplomat_aborts_before_settlement_and_resumes_from_save(self):
+        for count, error in ((1, TimeoutError('timeout')), (2, EndpointError('quota', status_code=429))):
+            with self.subTest(count=count), TemporaryDirectory() as directory:
+                cfg = config()
+                cfg['diplomats'] = cfg['diplomats'][:count]
+                handlers = idle_handlers()
+                handlers['su' if count == 1 else 'zhang'] = Mock(side_effect=error)
+                host = self.start(cfg, handlers)
+                path = Path(directory) / 'session.json'
+                host.save(path)
+                previous = path.read_bytes()
+                period = host.clock()
+                with patch.object(host.session.world, 'resolve_turn') as settle:
+                    with self.assertRaises(type(error)) as caught:
+                        host.cycle()
+                    self.assertIs(caught.exception, error)
+                    settle.assert_not_called()
+                self.assertEqual(host.clock(), period)
+                with self.assertRaises(SaveFormatError):
+                    host.save(path)
+                self.assertEqual(path.read_bytes(), previous)
+                handlers.update(idle_handlers())
+                restored = GameHost.load(path, cfg)
+                self.assertEqual(restored.clock(), period)
+                restored.cycle()
+                self.assertEqual(restored.clock(), period + 1)
+
+    def test_agy_failure_during_activity_or_invitation_aborts_cycle(self):
+        import sys
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+
+        for invited in (False, True):
+            with self.subTest(invited=invited):
+                cfg = config()
+                cfg['diplomats'][0].update(client='external_agent', agent='agy', agent_executable=sys.executable)
+                handlers = idle_handlers()
+                if invited:
+                    handlers['zhou'] = lambda *_: reply(call('invite', 'court', action='invite', diplomat=SU))
+                host = self.start(cfg, handlers)
+                failure = RuntimeError('agy quota exhausted')
+                with (patch.object(ExternalDiplomatAgent, '_run', side_effect=failure) as run,
+                      patch.object(host.session.world, 'resolve_turn') as settle,
+                      self.assertRaises(EndpointError) as caught):
+                    host.cycle()
+                self.assertIs(caught.exception.__cause__, failure)
+                run.assert_called_once()
+                settle.assert_not_called()
+                self.assertEqual('decide_invitation' in run.call_args.args[-1], invited)
+
+    def test_monarch_consultation_cannot_swallow_diplomat_failure(self):
+        def minister(*_):
+            return reply(call('ask', 'ask_monarch', reason='商议国策'),
+                         call('end', 'end_turn', summary='已经完成本期需要的国事。'))
+
+        def monarch(*_):
+            return reply(call('summon', 'court', action='invite', diplomat=SU, text='请苏秦面谈'),
+                         call('policy', 'plan', **POLICY), call('delegate', 'hand_back', summary='请按国策执行'))
+
+        def su(messages, tools):
+            if 'decide_invitation' in tools:
+                return reply(call('consent', 'decide_invitation', accept=True))
+            if 'end_audience' in tools:
+                raise EndpointError('guest unavailable')
+            return idle_diplomat()
+
+        host = self.start(config(ministers=True), {**idle_handlers(), 'zhou': minister, 'king': monarch, 'su': su})
+        with patch.object(host.session.world, 'resolve_turn') as settle:
+            with self.assertRaisesRegex(EndpointError, 'guest unavailable'):
+                host.cycle()
+            settle.assert_not_called()
+
+    def test_peer_invitation_failure_is_not_a_refusal(self):
+        def su(*_):
+            return reply(call('ask', 'request_meeting', target=ZHANG, text='谈连横'), call('end', 'end_turn'))
+
+        def zhang(messages, tools):
+            if 'decide_invitation' in tools:
+                raise TimeoutError('peer invitation')
+            return idle_diplomat()
+
+        host = self.start(config(), {**idle_handlers(), 'su': su, 'zhang': zhang})
+        with patch.object(host.session.world, 'resolve_turn') as settle:
+            with self.assertRaisesRegex(TimeoutError, 'peer invitation'):
+                host.cycle()
+            settle.assert_not_called()
 
     def test_request_requires_explicit_role_and_pending_monarch_blocks_end(self):
         for dual in (False, True):
@@ -1369,20 +1455,27 @@ class TestDiplomats(TestCase):
                 with (patch('mp_run.CONSOLE', console), patch('mods.dlc.diplomats.session.sleep'),
                       patch.object(client, '_chat_turn', side_effect=chat_turn)):
                     observer = Observer(host, path, ordered_turns=ordered)
-                    receipts = host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
-                                          on_call=observer.on_call, on_model=observer.model_event,
-                                          **({'on_actor_done': observer.end_ordered_actor} if ordered else {}))
+                    with self.assertRaises(EndpointError) if ordered else nullcontext():
+                        receipts = host.cycle(watch_diplomats=True, on_result=observer.result, emit=observer.model_output,
+                                              on_call=observer.on_call, on_model=observer.model_event,
+                                              **({'on_actor_done': observer.end_ordered_actor} if ordered else {}))
                     observer.report_faults()
-                self.assertEqual(calls, [1] + [2] * 6)
+                log = path.read_text()
+                self.assertIn(expected, log)
+                self.assertIn('Traceback (most recent call last)', log)
+                self.assertNotIn(secret, log)
                 self.assertEqual(len(court_requests), 1)
                 self.assertNotIn('retry', court_requests[0])
-                self.assertEqual(len(retry_reasons), 5)
                 if ordered:
-                    self.assertTrue(all('HTTP 403 EndpointError' in reason for reason in retry_reasons))
-                    self.assertNotIn(secret, str(retry_reasons))
-                else:
-                    self.assertIn('模型输出达到长度上限', retry_reasons[0])
-                    self.assertIn('模型未返回发言正文', retry_reasons[1])
+                    self.assertEqual(calls, [1, 2])
+                    self.assertFalse(retry_reasons)
+                    self.assertIn('上游拒绝请求 [REDACTED]', log)
+                    self.assertIn('未取得完整模型响应，正文、推理和工具调用未知', log)
+                    continue
+                self.assertEqual(calls, [1] + [2] * 6)
+                self.assertEqual(len(retry_reasons), 5)
+                self.assertIn('模型输出达到长度上限', retry_reasons[0])
+                self.assertIn('模型未返回发言正文', retry_reasons[1])
                 record = next(row for row in host.diplomat_call('read', SU)['history'] if row['action']=='audience')
                 self.assertTrue(record['interrupted'])
                 self.assertEqual(len(record['turns']), 2)
@@ -1390,24 +1483,17 @@ class TestDiplomats(TestCase):
                 self.assertEqual(action['data']['meeting'], 'interrupted')
                 self.assertNotIn('_private_dialogue', action)
                 self.assertTrue(any(r['actor']==ZHOU and r['action']=='end_turn' and r['ok'] for r in receipts))
-                log = path.read_text()
                 self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 6)
                 self.assertIn('密谈发言重试 5/5', log)
-                self.assertIn(expected, log)
-                self.assertIn('上游拒绝请求 [REDACTED]' if ordered else '模型未返回发言正文', log)
-                self.assertIn('Traceback (most recent call last)', log)
-                self.assertNotIn(secret, log)
-                if ordered:
-                    self.assertEqual(log.count('未取得完整模型响应，正文、推理和工具调用未知'), 6)
-                else:
-                    self.assertIn('模型输出达到长度上限，仍未说出发言正文', log)
-                    self.assertIn('结束原因=length，正文字符数=0，推理字符数=9，工具调用数=0', log)
-                    self.assertIn('结束原因=stop，正文字符数=0，推理字符数=0，工具调用数=0', log)
-                    self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=0'), 4)
-                    self.assertNotIn('仅供诊断的私密推理', log)
-                    self.assertIn('仅供诊断的私密推理', observer.thoughts.read_text())
-                    visible = '\n'.join(item.args[0] for item in console.write.call_args_list)
-                    self.assertNotIn('仅供诊断的私密推理', visible)
+                self.assertIn('模型未返回发言正文', log)
+                self.assertIn('模型输出达到长度上限，仍未说出发言正文', log)
+                self.assertIn('结束原因=length，正文字符数=0，推理字符数=9，工具调用数=0', log)
+                self.assertIn('结束原因=stop，正文字符数=0，推理字符数=0，工具调用数=0', log)
+                self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=0'), 4)
+                self.assertNotIn('仅供诊断的私密推理', log)
+                self.assertIn('仅供诊断的私密推理', observer.thoughts.read_text())
+                visible = '\n'.join(item.args[0] for item in console.write.call_args_list)
+                self.assertNotIn('仅供诊断的私密推理', visible)
 
     def test_spy_is_local_delayed_and_survives_departure(self):
         def court(*_):

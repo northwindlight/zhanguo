@@ -9,7 +9,7 @@ from clients import context as ctx
 from clients import memory
 from clients.tool_io import tool_arguments
 from clients.model_view import ModelView
-from clients.provider import make_backend,REPLAY_KEY,NO_OUTPUT_LIMIT
+from clients.provider import EndpointError,make_backend,REPLAY_KEY,NO_OUTPUT_LIMIT
 
 
 @dataclass
@@ -77,6 +77,7 @@ class LLMClient:
     kind='llm';version='2'
     persist_opening_notes=False
     trace_cache_prefix=False
+    strict_model_requests=False
     def __init__(self,cfg,state=None,backend=None,ui=None,record=None,services=None,role='player'):
         """接受宿主的客户端工厂契约（cfg / record / services）。
 
@@ -180,7 +181,11 @@ class LLMClient:
                    sent_messages=None, **kwargs):
         config=self._request_config()
         if request_overrides:config.update(request_overrides)
-        if on_continuation_error:config['_on_continuation_error']=on_continuation_error
+        if self.strict_model_requests:
+            def fail_continuation(exc):
+                raise exc
+            config['_on_continuation_error']=fail_continuation
+        elif on_continuation_error:config['_on_continuation_error']=on_continuation_error
         # Add to a request copy so observers and shared dialogue never receive private notes.
         if private_context is None and period is not None:
             notes=self._thought_context(include_actions=True)
@@ -418,6 +423,7 @@ class LLMClient:
                 # long-term memory and archive these turns using their summaries.
                 diagnostic=getattr(player,'report_fault',None)
                 if diagnostic:diagnostic('记忆压缩',exc,stage=self.cfg.get('model'))
+                if self.strict_model_requests and isinstance(exc,(EndpointError,TimeoutError)):raise
                 if emit:emit(self.ui.text('llm.compact_failed',actor=player.actor,error=type(exc).__name__))
             else:
                 summary=compressed.strip();self.state.long_memory=summary;snapshot=True

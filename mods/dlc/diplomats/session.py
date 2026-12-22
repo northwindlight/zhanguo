@@ -330,6 +330,10 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                     f"推理字符数={len(reasoning) if isinstance(reasoning, str) else 0}，"
                     f"工具调用数={len(calls) if isinstance(calls, list) else 0}"
                 )
+            if not court and isinstance(exc, (EndpointError, TimeoutError)):
+                # A guest may be speaking inside a monarch consultation.
+                exc.abort_turn = True
+                raise
             if applying_award or attempt == AUDIENCE_RETRIES:
                 raise
             report_retry(exc, attempt + 1)
@@ -772,7 +776,8 @@ class DiplomatSession(NativeSession):
                  'limit': INVITATION_LIMIT}, schemas, submit)
         except (EndpointError, TimeoutError) as exc:
             turn.report_fault(phase, exc, stage=party)
-            return accepted
+            exc.abort_turn = True
+            raise
         report('usage', speaking='diplomat', **turn.client.request_usage(
             stats, period=turn.period, phase='invitation' if initiator is None else 'peer_invitation',
             step=max(1, number)))
@@ -831,7 +836,8 @@ class DiplomatSession(NativeSession):
                     stats,period=turn.period,phase='invitation' if initiator is None else 'peer_invitation',step=number))
             except (EndpointError, TimeoutError) as exc:
                 turn.report_fault('答复召见' if initiator is None else phase, exc, stage=f'{stage} · 第 {number} 轮')
-                return None
+                exc.abort_turn = True
+                raise
 
             try:
                 calls = msg.get('tool_calls') or []
@@ -899,13 +905,15 @@ class DiplomatSession(NativeSession):
                 recipient = DiplomatTurn(self, self.diplomat_clients[target], target, host)
             consent = self._invite_consent(recipient, meeting, lambda stage, *, speaking=None, **fields:
                                            report(stage, speaking=target, **fields), initiator=source)
+        except (EndpointError, TimeoutError):
+            raise
         except Exception as exc:
             self.record_fault('同行密谈邀约答复', exc, actor=target, stage=f'邀请人 {source}')
         finally:
-            with self.lock:
-                result = self.diplomat_call('answer_meeting', meeting['participants'], consent)
-                self._peer_replies.add(target)
             report('close')
+        with self.lock:
+            result = self.diplomat_call('answer_meeting', meeting['participants'], consent)
+            self._peer_replies.add(target)
         return result
 
     def before_actions(self):
@@ -972,6 +980,8 @@ class DiplomatSession(NativeSession):
         except Exception as exc:
             interrupted = True
             diagnostic(exc, '同行密谈')
+            if getattr(exc, 'abort_turn', False):
+                raise
         finally:
             report('close')
         self.diplomat_call('finish_peer_meeting', meeting, transcript, interrupted=interrupted)
@@ -1053,11 +1063,7 @@ class DiplomatSession(NativeSession):
             client.play(turn, **options)
         except (EndpointError, TimeoutError) as exc:
             turn.report_fault('纵横家活动', exc, stage=f'{location} · {client.cfg["model"]}')
-            text = f'【纵横家】{client.cfg["name"]} 的模型请求失败，本期结束。'
-            if watch:
-                report('text', text=text)
-            elif emit:
-                emit(text)
+            raise
         finally:
             turn.ended = True
             if watch:
@@ -1150,6 +1156,9 @@ class DiplomatSession(NativeSession):
                 stats, period=turn.period, phase='audience_close', step=round_number))
         except Exception as exc:
             turn.report_fault('密谈结束通知', exc, stage=f'{host}{ROLE_NAMES[role]}')
+            if isinstance(exc, (EndpointError, TimeoutError)):
+                exc.abort_turn = True
+                raise
 
     def _audience(self, turn, meeting, *, report):
         role = meeting['role']
@@ -1270,6 +1279,8 @@ class DiplomatSession(NativeSession):
         except Exception as exc:
             interrupted = True
             diagnostic(exc, action='密谈')
+            if getattr(exc, 'abort_turn', False):
+                raise
         finally:
             report('close')
         if minister:

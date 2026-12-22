@@ -576,6 +576,8 @@ class OrchestratedClient(LLMClient):
             receipt, mandate = self.monarch.decide(player, reason, emit=self._emit,
                                                     on_stream=self._stream, private_meeting=private_meeting)
         except (EndpointError,TimeoutError) as exc:
+            if getattr(exc, 'abort_turn', False):
+                raise
             diagnostic=getattr(player,'report_fault',None)
             if diagnostic:diagnostic('君主议事',exc,stage=self.monarch.cfg['model'])
             message = self.ui.text('orchestration.endpoint',error=getattr(exc,'status_code',None) or type(exc).__name__)
