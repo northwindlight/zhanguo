@@ -167,7 +167,11 @@ def _diplomacy(data, args, actor, ctx):
                           'submission':'submit_vassalage'}.get(row['action'], row['action'])
                 head = ctx.text('tool.diplomacy.offer', id=row['id'], actor=name(row['actor']), action=ctx.label('action', action))
                 if key == 'offers':
-                    head += ctx.text('tool.diplomacy.offer_target', target=name(row['target']), accepted=names(row['accepted']) or ctx.text('tool.diplomacy.none'))
+                    target = name(row['target'])
+                    if row['accepted']:
+                        head += ctx.text('tool.diplomacy.offer_target', target=target, accepted=names(row['accepted']))
+                    else:
+                        head += ctx.text('tool.diplomacy.offer_unaccepted', target=target)
                     if 'can_accept' in row:
                         head += ctx.text('tool.diplomacy.offer_permissions',representative=name(row['response_actor']) if row.get('response_actor') else ctx.text('tool.diplomacy.none'),
                                          accept=ctx.text('tool.diplomacy.allowed' if row['can_accept'] else 'tool.diplomacy.readonly'),

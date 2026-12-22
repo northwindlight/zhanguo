@@ -255,6 +255,7 @@
   "tool.diplomacy.war": "战争#{id}｜主导{a} 对 {b}｜攻方{attackers}｜守方{defenders}",
   "tool.diplomacy.truce": "{a} 与 {b}｜休战至第{until}期",
   "tool.diplomacy.offer": "#{id} {actor}｜{action}",
+  "tool.diplomacy.offer_unaccepted": " → {target}｜暂时未接受",
   "tool.diplomacy.offer_target": " → {target}｜已接受 {accepted}",
   "tool.diplomacy.vote_line": "｜截止第{deadline}期｜选民{voters}｜本国票：{ballots}｜他国选票开票前保密",
   "tool.diplomacy.no_ballots": "本国尚未投票",

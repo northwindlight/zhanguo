@@ -255,6 +255,7 @@
   "tool.diplomacy.war": "War #{id} | leaders {a} vs {b} | attackers {attackers} | defenders {defenders}",
   "tool.diplomacy.truce": "{a} and {b} | truce through turn {until}",
   "tool.diplomacy.offer": "#{id} {actor} | {action}",
+  "tool.diplomacy.offer_unaccepted": " → {target} | not yet accepted",
   "tool.diplomacy.offer_target": " → {target} | accepted {accepted}",
   "tool.diplomacy.vote_line": " | deadline turn {deadline} | electorate {voters} | own ballot: {ballots} | other ballots sealed until tally",
   "tool.diplomacy.no_ballots": "you have not voted",
