@@ -547,8 +547,12 @@ class TestOrchestration(unittest.TestCase):
         self.monarch.responses=[reply(call('request','request_control',reason='亲自推进建设和采购')),
                                 reply(call('plan','plan',**dict(POLICY)))]
         for period in range(5):
-            self.monarch.responses.append(reply(call('buy','economy',action='buy',resource='wood',quantity=period+1),
-                                               call('end','end_turn',summary=f'君主任内第 {period} 回合买木'),
+            if period==4:
+                self.monarch.responses.append(reply(call('no-plan','end_turn',summary='未制定新国策不能结束')))
+            calls=[call('buy','economy',action='buy',resource='wood',quantity=period+1),
+                   call('end','end_turn',summary=f'君主任内第 {period} 回合买木')]
+            if period==4: calls.insert(0,call('renew','plan',**dict(POLICY)))
+            self.monarch.responses.append(reply(*calls,
                                                content='只给君主重播的正文',reasoning='只给君主重播的思考'))
         with TemporaryDirectory() as tmp:
             path=Path(tmp)/'session.json'
@@ -556,6 +560,9 @@ class TestOrchestration(unittest.TestCase):
                 self.assertEqual(host.clock(),period)
                 receipts=host.cycle()
                 self.assertTrue(any(r['actor']==QIN and r['action']=='end_turn' and r['ok'] for r in receipts))
+                if period==4:
+                    rejected=next(r for r in receipts if r['action']=='end_turn' and not r['ok'])
+                    self.assertIn('亲政最后一回合',rejected['message'])
                 if period==0:
                     self.assertNotIn('decide_control',self.minister.tools[0])
                     self.assertFalse(next(r for r in receipts if r['action']=='decide_control')['ok'])
@@ -569,7 +576,7 @@ class TestOrchestration(unittest.TestCase):
             host=GameHost.load(path,options)
         self.assertEqual(host.clock(),5)
         self.assertEqual(len(self.minister.requests),1)
-        self.assertEqual(len(self.monarch.requests),7)
+        self.assertEqual(len(self.monarch.requests),8)
         self.assertIn('economy',self.monarch.tools[-1]);self.assertNotIn('decide_control',self.monarch.tools[-1])
         self.assertNotIn('request_control',self.monarch.tools[-1]);self.assertNotIn('ask_monarch',self.monarch.tools[-1])
         self.assertEqual(host.clients[QIN].requests,[0,None,None])
@@ -612,6 +619,37 @@ class TestOrchestration(unittest.TestCase):
                           if r['actor']==QIN and r['action'] in ('plan','economy','end_turn')],
                          [('plan','monarch-b'),('economy','monarch-b'),('end_turn','minister-a')])
         self.assertIsNone(host.clients[QIN].control_term)
+
+    def test_handback_requires_new_policy_even_with_valid_old_policy_and_after_exhaustion(self):
+        host=GameHost.new(cfg())
+        # First consultation establishes a policy valid through turn 9.
+        self.minister.responses=[reply(call('ask0','ask_monarch',reason='首次定策')),
+                                 reply(call('end0','end_turn',summary='完成开局'))]
+        self.monarch.responses=[reply(call('plan0','plan',**POLICY),
+                                       call('back0','hand_back',summary='请按国策执行'))]
+        host.cycle()
+        self.assertEqual(host.player(QIN).query('government')['plan']['period'],0)
+        # On turn 1 the old policy is still valid, but a fresh handback needs a new policy.
+        self.minister.responses=[reply(call('ask1','ask_monarch',reason='阶段复盘')),
+                                 reply(call('end1','end_turn',summary='继续执行'))]
+        self.monarch.responses=[reply(call('tryback','hand_back',summary='只想交还，没有新国策')),
+                                reply(call('newplan','plan',**{**POLICY,'direction':'新路线'}),
+                                      call('back1','hand_back',summary='已颁布新国策'))]
+        host.cycle()
+        refusal=next(m['content'] for m in self.monarch.requests[-1] if m.get('tool_call_id')=='tryback')
+        self.assertIn('须先在本次议事中制定并颁布新国策',refusal)
+        plan=host.player(QIN).query('government')['plan']
+        self.assertEqual((plan['period'],plan['valid_until']),(1,10))
+        self.assertIn('新路线',plan['text'])
+        # Exhausting 20 exchanges without a new policy is not accepted as a handback
+        # merely because the old policy is still valid.
+        self.minister.responses=[reply(call('ask2','ask_monarch',reason='再次议事')),
+                                 reply(call('end2','end_turn',summary='按新国策继续'))]
+        self.monarch.responses=[reply() for _ in range(20)]
+        receipts=host.cycle()
+        ask=next(r for r in receipts if r['action']=='ask_monarch')
+        self.assertFalse(ask['ok'])
+        self.assertEqual(ask['code'],'monarch_no_plan')
 
     def test_previous_orchestration_save_loads_without_a_control_term(self):
         options=cfg();data=GameHost.new(options).to_save()

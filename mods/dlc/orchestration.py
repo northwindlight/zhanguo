@@ -151,8 +151,6 @@ class MonarchClient(LLMClient):
         self.handoff = None
         observation = player.observe()
         self.period = observation['period']
-        policy = observation['facts']['government'].get('plan')
-        self.had_valid_plan = bool(policy and policy['valid_until']>=self.period)
         self.published = None
         self.mandate = None
         self._submitted_receipt = None
@@ -319,6 +317,8 @@ class MonarchClient(LLMClient):
                 and arguments.get('action') == 'invite' and hasattr(player, 'court_as_monarch')):
             self._submitted_receipt = player.court_as_monarch(self._arguments(arguments))
             return self._submitted_receipt
+        if action == 'end_turn' and self.term and self.period == self.term.end and not self.published:
+            return reject('亲政最后一回合须先制定并颁布新国策，才能用 end_turn 结束回合并自动交还首辅。')
         if not isinstance(action, str) or action not in self._allowed_actions or action not in (
                 'plan', 'action_log', 'monarch_history', 'hand_back', 'request_control'):
             receipt = super()._submit(player, action, arguments)
@@ -332,8 +332,8 @@ class MonarchClient(LLMClient):
             if (not isinstance(arguments, dict) or arguments.keys() != {'summary'}
                     or not isinstance(arguments['summary'], str) or not arguments['summary'].strip()):
                 return reject('请用 summary 说明交接事项。')
-            if not (self.published or self.had_valid_plan):
-                return reject('须先发布有效国策。')
+            if not self.published:
+                return reject('须先在本次议事中制定并颁布新国策，才能交还首辅。')
             self.handoff = arguments['summary'].strip()
             return local_receipt(player, self.period, action, '已交还首辅。', data={'text': self.handoff})
         if not isinstance(arguments, dict) or arguments.keys() != {'reason'} or not valid_reason(arguments['reason']):
@@ -593,8 +593,8 @@ class OrchestratedClient(LLMClient):
             message = f'君主已亲政，第 {period} 至 {mandate.end} 回合由君主执行并结束。'
         elif self.monarch.handoff:
             message = '君主已交还本回合。' + self.monarch.handoff
-        elif receipt or self.monarch.had_valid_plan:
-            message = '君主本次调用额度已用完，首辅接手。请先核实已经执行的行动。'
+        elif receipt:
+            message = '君主已制定新国策，本次调用额度已用完，首辅接手。请先核实已经执行的行动。'
         else:
             message = self.ui.text('orchestration.no_plan') + ' ' + self._budget_text(budget)
             return local_receipt(player, period, 'ask_monarch', message + self._action_handoff(start),
