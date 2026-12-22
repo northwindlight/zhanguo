@@ -362,6 +362,54 @@ class TestDiplomatFranchise(TestCase):
         self.assertEqual([row['id'] for row in host2.world.buildings.private_holdings(SU)], [building2])
         self.assertEqual(host2.world.buildings.private_holdings(SU)[0]['host'], QIN)
 
+    def test_active_franchise_grants_host_tile_and_roi_query_same_view(self):
+        host = self.start()
+        turn = self.turn(host)
+        site = next(s for s in self.zhou_sites(host, 'native:wood') if self.empty(s, host))
+        x, y = site.position
+        args = {'x': x, 'y': y}
+        self.assertNotIn('tile', turn.query('panels'))
+        self.assertNotIn('building_economics', turn.query('panels'))
+        with self.assertRaisesRegex(ValueError, '有效特许经营'):
+            turn.query('tile', args)
+        with self.assertRaisesRegex(ValueError, '有效特许经营'):
+            turn.query('building_economics', {})
+        self.assertTrue(turn.submit('request_franchise', {'deposit': 0})['ok'])
+        self.assertNotIn('tile', turn.query('panels'))
+        self.assertNotIn('building_economics', turn.query('panels'))
+        with self.assertRaisesRegex(ValueError, '有效特许经营'):
+            turn.query('tile', args)
+        granted = host.player(ZHOU).submit('court', {'action': 'accept_franchise', 'diplomat': SU})
+        self.assertTrue(granted['ok'], granted)
+        self.assertIn('tile', turn.query('panels'))
+        self.assertIn('building_economics', turn.query('panels'))
+        expected = host.player(ZHOU).query('tile', args)
+        got = turn.query('tile', args)
+        self.assertEqual(got, expected)
+        self.assertIn('resources', got)
+        self.assertIn('capacity', got)
+        receipt = turn.submit('query', {'panel': 'tile', 'arguments': args})
+        self.assertTrue(receipt['ok'], receipt)
+        self.assertEqual(receipt['data'], expected)
+        rendered = host.runtime.tool_layer.panel('tile', got, args, SU, host.ui.console)
+        self.assertIn('资源容量', rendered)
+        roi_args = {'kind': 'farm'}
+        expected_roi = host.player(ZHOU).query('building_economics', roi_args)
+        self.assertEqual(turn.query('building_economics', roi_args), expected_roi)
+        roi_receipt = turn.submit('query', {'panel': 'building_economics', 'arguments': roi_args})
+        self.assertTrue(roi_receipt['ok'], roi_receipt)
+        self.assertEqual(roi_receipt['data'], expected_roi)
+        rendered_roi = host.runtime.tool_layer.receipt('building_economics', roi_args, roi_receipt, SU, host.ui.console)
+        self.assertIn('回本', rendered_roi)
+        revoked = host.player(ZHOU).submit('court', {'action': 'revoke_franchise', 'diplomat': SU})
+        self.assertTrue(revoked['ok'], revoked)
+        self.assertNotIn('tile', turn.query('panels'))
+        self.assertNotIn('building_economics', turn.query('panels'))
+        with self.assertRaisesRegex(ValueError, '有效特许经营'):
+            turn.query('tile', args)
+        with self.assertRaisesRegex(ValueError, '有效特许经营'):
+            turn.query('building_economics', roi_args)
+
     def build(self, host, kind, resource=None, ident=SU):
         site = next(s for s in self.zhou_sites(host, resource) if self.empty(s, host))
         return host.diplomat_call('build_industry', ident, 'native:' + kind, site.id)

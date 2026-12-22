@@ -81,7 +81,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。tile、building_economics 须持当前驻在国有效特许：tile 的 arguments 传 place（地名或坐标串）或 x、y，按驻在国同款视野查看单格详情与资源容量；building_economics 的 arguments 可传 kind、level、other_slots（省略 kind 看全部），按驻在国同款口径查建筑净收益与回本 ROI。'
 
 
 AUDIENCE_PARAMETERS = {
@@ -269,7 +269,8 @@ class DiplomatClient(LLMClient):
             text += '双执政国家的首辅可直接执行外交、军政与经济事务。改变国策须请君主，君主亦可亲自行动。向首辅明确提出可立即执行的步骤、时限及需呈请君主的事项。'
         if getattr(player, 'franchise', False):
             text += ('你也可单纯追求财富，或以投资、税收与朝廷协商。用 query(panel=industry) 查账。'
-                     '采集实售七三分，工厂由属地账户买料、当地供电，半数交国库，半数出售。离境继续经营，只能在当地管理、补资和领取。')
+                     '采集实售七三分，工厂由属地账户买料、当地供电，半数交国库，半数出售。离境继续经营，只能在当地管理、补资和领取。'
+                     '获当前驻在国有效特许后，可用 query(panel=tile, arguments={"x":横坐标,"y":纵坐标}) 或 arguments.place 查地块资源、容量、施工与建筑，也可用 query(panel=building_economics) 查建筑净收益与回本 ROI（arguments 可传 kind、level、other_slots，同驻在国口径）；待批、被拒或已撤销时不能查。')
         if player.strategy_enabled:
             text += ('可用 query(panel=strategy) 查私人纵横战略书。首个个人回合及每五回合到期，先用 revise_strategy 修订，'
                      '再出行或结束回合。' + STRATEGY_PROMPT)
@@ -419,10 +420,21 @@ class DiplomatTurn:
     def rules(self, topic=''):
         return []
 
+    def _has_active_franchise(self):
+        if not self.franchise or self.host is None:
+            return False
+        info = self._office('read')
+        record = ((info.get('industry') or {}).get('franchises') or {}).get(self.host)
+        return bool(record and record.get('status') == 'active')
+
     def query(self, panel, arguments=None):
         args = {} if arguments is None else arguments
         if not isinstance(args, dict):
             raise ValueError('arguments 须为对象')
+        if panel in ('tile', 'building_economics') and self.franchise:
+            if not self._has_active_franchise():
+                raise ValueError(f'{panel} 需要当前驻在国的有效特许经营：获批准后才能查询')
+            return self.session.raw_player(self.host).query(panel, args)
         if panel == 'state':
             return self.observe()['facts']
         if panel == 'guide':
@@ -468,7 +480,9 @@ class DiplomatTurn:
             return self._office('industry_status', args.get('building'))
         if panel == 'panels':
             panels = ['state', 'host', 'contacts', 'meetings', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
-            if self.franchise: panels.append('industry')
+            if self.franchise:
+                panels.append('industry')
+                if self._has_active_franchise(): panels.extend(('tile', 'building_economics'))
             if self.host is None:
                 panels.remove('host')
                 panels.remove('travel_quote')
