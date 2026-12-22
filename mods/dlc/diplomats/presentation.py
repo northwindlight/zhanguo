@@ -241,6 +241,7 @@ HISTORY_ACTIONS = {
     'peer_meeting':'同行密谈','peer_meeting_reply':'密谈邀约答复','peer_meeting_cancelled':'同行密谈取消',
     'franchise_request':'申请特许经营','franchise_granted':'获得特许经营','franchise_rejected':'特许经营被拒',
     'franchise_revoked':'特许经营被废除','franchise_withdrawn':'撤回特许经营申请','franchise_ended':'特许经营终止',
+    'industry_collect':'领取属地资金','industry_fund':'补充属地资金','industry_succession':'亡国属地结算',
     'industry_build':'建设私人产业','industry_demolished':'拆除私人产业','industry_sale_request':'申请出售私人产业',
     'industry_sold':'售出私人产业','industry_sale_declined':'出售申请被拒','industry_confiscated':'私人产业被没收',
 }
@@ -365,7 +366,8 @@ def _industry_pairs(pairs, ctx):
 
 
 def _industry_status_text(status):
-    return {'running': '运行', 'idle': '无产出', 'missing-input': '缺原料停产',
+    return {'insufficient-funds':'属地资金不足停产', 'market-unavailable':'市场无法成交停产',
+            'running': '运行', 'idle': '无产出', 'missing-input': '缺原料停产',
             'energy-shortage': '电力不足停产', 'unowned': '无主停工'}.get(status, status)
 
 
@@ -373,32 +375,34 @@ def _industry_building_lines(view, ctx):
     name = ctx.label('content', view['kind'])
     status = '已落成' if view['completed'] else '施工中'
     lines = [f'#{view["id"]} {name} · {view["site"]}（{view["position"][0]},{view["position"][1]}） · {status} · '
-             f'建造成本 {ctx.money(view.get("capital", 0))}']
+             f'所在国 {view["host"] or "无主"} · 建造成本 {ctx.money(view.get("capital", 0))} · 重造估值 {ctx.money(view["valuation"])}' ]
     if view['completed'] and view.get('sale_price') is not None:
         request = view.get('sale_requested')
         if request:
             lines.append(f'   折价出售：{ctx.money(request["price"])}（已向首辅申请，待答复）。')
         else:
-            lines.append(f'   折价出售：{ctx.money(view["sale_price"])}；可申请 request_industry_sale(building={view["id"]})。')
+            lines.append(f'   折价出售：{ctx.money(view["sale_price"])}。')
     last = view.get('last')
     if last:
         if last['status'] == 'running':
             detail = f'   上期（第{last["period"]}回合）：产出 {_industry_pairs(last["outputs"], ctx)}'
             if last['phase'] == 'industry':
                 detail += f'，其中入国库 {_industry_pairs(last["state_outputs"], ctx)}、出售 {_industry_pairs(last["sold_outputs"], ctx)}'
-            else:
+            elif view["kind"] != "native:gold-mine":
                 detail += f'，按市价出售 {_industry_pairs(last["sold_outputs"], ctx)}'
             detail += f'；产出市值约 {_industry_num(last["output_value"])} 金'
-            detail += f'；你实得 {ctx.money(last["income"])}'
+            detail += f'；投资者收入 {ctx.money(last["income"])}'
             if last['tax']:detail += f'，税 {ctx.money(last["tax"])}'
             if last['inputs']:
-                detail += f'；驻在国投入 {_industry_pairs(last["inputs"], ctx)}（约 {_industry_num(last["input_value"])} 金）'
+                detail += f'；原料 {_industry_pairs(last["inputs"], ctx)}，私人采购 {ctx.money(last["cost"])}，经营利润 {ctx.money(last["profit"])}'
             lines.append(detail + '。')
         else:
             lines.append(f'   上期（第{last["period"]}回合）：{_industry_status_text(last["status"])}。')
+    if totals := view.get('cumulative'):
+        lines.append(f'   累计收入 {ctx.money(totals["income"])}，购料 {ctx.money(totals["cost"])}，利润 {ctx.money(totals["profit"])}。')
     history = view.get('history')
     if history and len(history) > 1:
-        older = '；'.join(f'第{row["period"]}回合 {ctx.money(row["income"])}' +
+        older = '；'.join(f'第{row["period"]}回合 收入 {ctx.money(row["income"])} 成本 {ctx.money(row["cost"])} 利润 {ctx.money(row["profit"])}'  +
                           (f'（税 {ctx.money(row["tax"])}）' if row['tax'] else '') for row in history[:-1])
         lines.append(f'   更早记录：{older}。')
     return lines
@@ -407,10 +411,18 @@ def _industry_building_lines(view, ctx):
 def _industry_panel(data, args, actor, ctx):
     if not isinstance(data, dict) or 'franchises' not in data or 'buildings' not in data:return None
     lines = ['【产业面板】', f'个人钱袋：{ctx.money(data["gold"])}。']
+    for host, amount in data['accounts'].items():
+        access = '可补资或领取' if data['host'] == host else '须到场领取'
+        lines.append(f'{host} 属地余额 {ctx.money(amount)}（{access}）。')
+    for host, amount in data['deposit_losses'].items():
+        lines.append(f'{host} 亡国押金损失 {ctx.money(amount)}。')
+    history = data['cumulative']
+    lines.append(f'累计收入 {ctx.money(history["income"])}，购料 {ctx.money(history["cost"])}，经营利润 {ctx.money(history["profit"])}，'
+                 f'押金债权 {ctx.money(data["deposits"])}。')
     if data.get('last_period') is not None:
         totals = data['totals']
         lines.append(f'上期（第{data["last_period"]}回合）合计：实得 {ctx.money(totals["income"])}，'
-                     f'支出（税）{ctx.money(totals["tax"])}，净入账 {ctx.money(totals["net"])}。')
+                     f'税 {ctx.money(totals["tax"])}，购料 {ctx.money(totals["cost"])}，经营利润 {ctx.money(totals["net"])}。')
         lines.append(f'现有产业累计建造成本：{ctx.money(totals.get("capital", 0))}。')
     else:
         lines.append('尚无产业结算记录。')
@@ -440,6 +452,8 @@ def _industry_panel(data, args, actor, ctx):
 def _private_industry_panel(data, args, actor, ctx):
     if not isinstance(data, dict) or 'investors' not in data:return None
     lines = ['【私人产业收入】', f'第 {data["period"]} 回合。']
+    totals = data['totals']
+    lines.append(f'共 {totals["count"]} 栋，重造估值 {ctx.money(totals["valuation"])}，押金负债 {ctx.money(data["deposits"])}，上期税收 {ctx.money(totals["tax"])}。')
     if not data['investors']:
         lines.append('本国暂无特许经营申请或私人产业。')
         return '\n'.join(lines)
@@ -463,5 +477,6 @@ RECEIPTS = {'court': court_receipt, 'request_audience': request_audience_receipt
             'revise_strategy': lambda args, receipt, actor, ctx: strategy_panel(receipt.get('data'), args, actor, ctx)}
 PANELS = {'state': state_panel, 'strategy': strategy_panel, 'diplomat_status': _diplomat_status,
           'inbox': _inbox, 'history': _personal_history, 'contacts': _contacts,
-          'industry': _industry_panel, 'private_industry': _private_industry_panel,
           'library': _library, 'book': _book}
+
+INDUSTRY_PANELS = {'industry': _industry_panel, 'private_industry': _private_industry_panel}

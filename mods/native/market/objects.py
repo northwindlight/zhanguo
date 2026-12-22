@@ -189,6 +189,9 @@ class Market(AutomaticTrading):
         return self._inventory[key] + min(math.ceil(gap), math.ceil(gap * self._policy.refill))
 
     def quote(self, resource, quantity, side, owner=None):
+        return self._quote(resource, quantity, side, owner, self._volume, self._carry)
+
+    def _quote(self, resource, quantity, side, owner, volumes, carries):
         listing = self._listing(resource)
         integer(quantity, 1)
         if side not in ('buy', 'sell'):
@@ -197,13 +200,13 @@ class Market(AutomaticTrading):
         # The period's quote is the same for everyone; only the size of this
         # order moves its own average price.
         price = self._prices[resource]
-        volume = self._volume.get((owner, side, resource), 0) if owner is not None else 0
+        volume = volumes.get((owner, side, resource), 0) if owner is not None else 0
         path = self._pricing('walk', listing, price, quantity, side, volume, self._reference[resource], self._policy)
         if not isinstance(path, PricePath):
             raise ValueError('Invalid pricing engine walk result')
         # Validate even if a provider constructed an object without __init__.
         number(path.next_price, positive=True);number(path.exact_total)
-        carry = self._carry.get(owner, 0.0) if owner is not None else 0.0
+        carry = carries.get(owner, 0.0) if owner is not None else 0.0
         gold, remainder = self._settlement_cash(path.exact_total, carry, side)
         return Quote(owner, resource, side, quantity, gold, path.exact_total,
                      price, path.next_price, carry, remainder)
@@ -248,11 +251,42 @@ class Market(AutomaticTrading):
         # The order moves the two accounts now; the market's own book only moves
         # at the turn boundary (see settle()), so a period's orders never wait
         # for each other and the buffer may end the period short.
-        key = (owner, side, resource)
-        self._volume[key] = self._volume.get(key, 0) + quantity
-        self._carry[owner] = quote.carry_after
-        self._trades.append(trade)
+        self._post(trade, self._volume, self._carry, self._trades)
         return trade
+
+    @staticmethod
+    def _post(trade, volumes, carries, trades):
+        key = (trade.owner, trade.side, trade.resource)
+        volumes[key] = volumes.get(key, 0) + trade.quantity
+        carries[trade.owner] = trade.carry_after
+        trades.append(trade)
+
+    def quote_external(self, owner, orders, budget, pending):
+        """Stage a complete external-account recipe. Purchases must clear before sales.
+
+        The caller owns goods and cash. Only accepted recipes advance the shadow
+        book. Actual trades post after the resource batch succeeds.
+        """
+        self._owner(owner)
+        integer(budget)
+        volumes = dict(pending.get('volumes', self._volume))
+        carries = dict(pending.get('carries', self._carry))
+        trades = []
+        for resource, quantity, side in orders:
+            quote = self._quote(resource, quantity, side, owner, volumes, carries)
+            if side == 'buy':
+                if quote.gold > budget:
+                    return None
+                budget -= quote.gold
+            self._post(Trade(**asdict(quote), period=self.period), volumes, carries, trades)
+        pending.update(volumes=volumes, carries=carries)
+        pending.setdefault('trades', []).extend(trades)
+        return tuple(trades)
+
+    def commit_external(self, pending):
+        self._write()
+        for trade in pending.pop('trades', ()):
+            self._post(trade, self._volume, self._carry, self._trades)
 
     def _receipt(self, trade):
         """成交回执：内部只存纯 Trade，回执另外带本期同商品的倒手量。

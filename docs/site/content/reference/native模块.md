@@ -359,8 +359,16 @@ query(panel=map_offers) 查询各国地图商在开局及最近完整回合边�
 | 入口 | `mods.native.succession.mod:SuccessionMod` |
 | 状态键 | succession |
 | 提供能力 | native:succession |
-| 需要能力 | native:nation-inspection、native:nations、native:buildings、native:diplomacy、native:army |
+| 需要能力 | native:nation-inspection、native:nations、native:buildings、native:diplomacy、native:army、native:resource-exchange、native:intelligence |
 | 依赖模块 | native:nations、native:army、native:diplomacy、native:buildings |
+
+
+规则正文：
+
+
+**灭国缴获**
+
+夺取最后一座已完工市政厅使对方灭国，下一回合开始时缴获其余下的正数金币和实物库存。负余额和贷款不转移。缴获直接入库，收款国收到明细，不计产出、税收或贸易。
 
 
 ## `scenario:eight-nations`

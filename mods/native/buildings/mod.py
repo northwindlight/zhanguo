@@ -22,6 +22,8 @@ class BuildingsMod(GameMod):
     def load_state(self, world, state):
         if isinstance(state,dict) and state.get('queued') and not self.runtime.feature_enabled('construction_queue'):
             raise ValueError('存档含待建订单，必须启用建筑队列')
+        if isinstance(state,dict) and state.get('investors') and not self.runtime.dlc_enabled('franchise'):
+            raise ValueError('存档含私人产权，须启用《纵横家：特许经营》')
         world.buildings.restore(state)
     def player_api(self, world):return BuildingsAPI(world)
 
@@ -49,7 +51,10 @@ class BuildingsMod(GameMod):
 
     @staticmethod
     def _produce(world, context):
-        report = world.buildings.produce(external_energy=context.get('building_energy',{}),
+        batch = context.get('external_production')
+        def quote(*args):
+            return world.runtime.object_call(world, 'native:market', 'quote_external', *args)
+        report = world.buildings.produce(external_batch=batch, quote=quote, external_energy=context.get('building_energy',{}),
                                         production_shares=context.get('production_shares',{}))
         context['building_production'] = report
 

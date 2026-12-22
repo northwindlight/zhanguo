@@ -248,6 +248,10 @@ def _reports(data, args, actor, ctx):
         lines.append(ctx.text('tool.report.row2', inventory=ctx.money(row['inventory_assets']), buildings=ctx.money(row['building_assets']),
                               total=ctx.money(row['total_assets']), liabilities=_num(row['liabilities']),
                               net=ctx.money(row['net_assets']), imports=_num(row['imports']), exports=_num(row['exports'])))
+        if 'private_assets' in row:
+            lines.append(f'私人投资 {ctx.money(row["private_investment"])}，私人建筑 {ctx.money(row["private_assets"])}，'
+                         f'属地现金 {row["private_cash"]} 金，境内净财富 {ctx.money(row["domestic_assets"])}，负债含押金 {row["franchise_deposits"]} 金，'
+                         f'产业税收 {row["industry_tax"]} 金，私人购料 {row["private_purchases"]} 金。')
         if row.get('tribute_paid') or row.get('tribute_received'):
             lines.append(ctx.text('tool.report.tribute',paid=ctx.money(row['tribute_paid']),received=ctx.money(row['tribute_received'])))
         percent = lambda value: '—' if value is None else _num(value * 100) + '%'

@@ -49,23 +49,6 @@ def request_audience(turn, actor, text: str, role: str):
     return turn.call('request_audience', actor, role, text)
 
 
-def request_franchise(turn, actor, deposit: int, text: str = ''):
-    return turn.call('request_franchise', actor, deposit, text)
-
-
-def build_industry(turn, actor, kind: str, site: str | None = None, x: int | None = None, y: int | None = None):
-    kind = turn.session.runtime.content.resolve(kind)
-    return turn.call('build_industry', actor, kind, site, x, y)
-
-
-def demolish_industry(turn, actor, id: int):
-    return turn.call('demolish_industry', actor, id)
-
-
-def request_industry_sale(turn, actor, building: int):
-    return turn.call('request_industry_sale', actor, building)
-
-
 def request_meeting(turn, actor, target: str, text: str):
     return turn.call('propose_meeting', actor, target, text)
 
@@ -98,7 +81,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，industry 查产业面板（特许经营、逐栋建筑收入与支出、折价出售；可传 arguments.building 只看一栋），guide 查《纵横家指南》，manual 查本局游戏说明书。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。'
 
 
 AUDIENCE_PARAMETERS = {
@@ -125,10 +108,6 @@ TOOLS = {tool.name: tool for tool in (
     Tool('buy_report', buy_report,
          description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
     Tool('travel', travel, description='选定存续异国，免费出发并结束本期活动。每回合走 2 格，途中自动跳过个人回合，抵达后可处理积存的来信。'),
-    Tool('request_franchise', request_franchise, description='向当前驻在国首辅申请特许经营，附上 deposit 金押金（非负整数，申请时从个人钱袋冻结；被拒、离境或废除时退还）。首辅可用 court 同意或拒绝。获批后可在该国建设经济建筑。'),
-    Tool('build_industry', build_industry, description='在已获特许经营的国家建设一座私人采集类或工厂类经济建筑。kind 填建筑名或 ID（林场、农场、矿场、油井、金矿、补给厂、装备厂），用 x y 或 site 指定地块。只收金币：按当前市价把金、木建造成本折成金币，并受地形和本格已落成工程院影响；占建筑位和资源位，一回合后落成。采集产出自动按市价出售（你得70%，所在国得30%税）；工厂耗所在国原料和电力，半份产出入国库、半份售出现金归你。'),
-    Tool('demolish_industry', demolish_industry, description='拆除自己的一处私人产业（id 见 query(panel=industry)）。已完工不退款；在建退一半已付金币。'),
-    Tool('request_industry_sale', request_industry_sale, description='就自己一处已完工的私人产业（building 为建筑 id）向所在国首辅申请按当前市价折价一半出售。报价见 query(panel=industry) 的 sale_price；首辅用 court(action=accept_sale/decline_sale, building=...) 批复。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
 
@@ -286,6 +265,9 @@ class DiplomatClient(LLMClient):
                 '进言和写信先给明确主张，讲列国关系、形势转折和能促成的结果，只提会改变判断的关键事实。'
                 '游说以赢下战事、促成联盟或扭转一国经济为目标。普通活动安排在所有国家完成国事之后。'
                 '可用 query(panel=manual) 查本局规则。')
+        if getattr(player, 'franchise', False):
+            text += ('你也可单纯追求财富，或以投资、税收与朝廷协商。用 query(panel=industry) 查账。'
+                     '采集实售七三分，工厂由属地账户买料、当地供电，半数交国库，半数出售。离境继续经营，只能在当地管理、补资和领取。')
         if player.strategy_enabled:
             text += ('可用 query(panel=strategy) 查私人纵横战略书。首个个人回合及每五回合到期，先用 revise_strategy 修订，'
                      '再出行或结束回合。' + STRATEGY_PROMPT)
@@ -351,6 +333,10 @@ class DiplomatTurn:
         self.library_enabled = self.call('has_library')
         self.strategy_enabled = self._office('strategy_status') is not None
         tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
+        self.franchise = session.runtime.dlc_enabled('franchise')
+        if self.franchise:
+            from ..franchise.tools import extend
+            tools = extend(tools)
         self.tools = tools if host is not None else {}
         if host is not None and self.strategy_enabled:
             self.tools = {**self.tools, STRATEGY_TOOL.name: STRATEGY_TOOL}
@@ -386,7 +372,7 @@ class DiplomatTurn:
         facts = {key: p[key] for key in ('name', 'host', 'gold', 'funds', 'audience')}
         facts['period'] = self.period
         facts['library_enabled'] = self.library_enabled
-        facts['industry_active'] = bool(p['industry']['franchises'] or p['industry']['ledger'] or p['industry']['capital'])
+        if self.franchise: facts['industry_active'] = True
         facts['host_name'] = self.session.roster[p['host']]['name'] if p['host'] is not None else '徒步途中'
         facts['names'] = {**{ident: row['name'] for ident, row in self.session.roster.items()},
                           **{ident: row['name'] for ident, row in self.session.diplomat_configs.items()}}
@@ -437,6 +423,8 @@ class DiplomatTurn:
         if panel == 'state':
             return self.observe()['facts']
         if panel == 'guide':
+            if self.franchise:
+                return GUIDE + '\n\n' + (Path(__file__).parents[2] / 'native/docs/附录-特许经营.md').read_text(encoding='utf8')
             return GUIDE
         if panel == 'strategy' and self.strategy_enabled:
             if args:
@@ -471,12 +459,13 @@ class DiplomatTurn:
             if args.keys() - {'target', 'turn'}:
                 raise ValueError('reports 只接受 arguments.target 和 arguments.turn')
             return self._office('purchased_reports', args.get('target'), args.get('turn'))
-        if panel == 'industry':
+        if panel == 'industry' and self.franchise:
             if args.keys() - {'building'}:
                 raise ValueError('industry 只接受 arguments.building')
             return self._office('industry_status', args.get('building'))
         if panel == 'panels':
-            panels = ['state', 'host', 'contacts', 'meetings', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports', 'industry']
+            panels = ['state', 'host', 'contacts', 'meetings', 'inbox', 'notices', 'history', 'memory', 'guide', 'manual', 'travel_quote', 'letter_quote', 'reports']
+            if self.franchise: panels.append('industry')
             if self.host is None:
                 panels.remove('host')
                 panels.remove('travel_quote')

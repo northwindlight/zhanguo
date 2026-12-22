@@ -44,16 +44,37 @@ class EconomyMod(GameMod):
             if row.inputs or row.outputs:
                 facts.append(EconomicFact(f'native:building-production/{production.period}/{row.id}',row.owner,
                                           production.period,'production',row.inputs,row.outputs))
+        currency = world.economy.currency
+        liabilities = dict(context.get('bank_liabilities', {}))
+        for owner, (value, local_cash, deposit) in context.get('private_assets', {}).items():
+            liabilities[owner] = liabilities.get(owner, 0) + deposit
+            facts.append(EconomicFact(f'native:private-capital/{production.period}/{owner.replace(":", "/")}',
+                                      owner, production.period, 'private-capital',
+                                      ((currency, deposit),), ((currency, value),)))
+            if local_cash:
+                facts.append(EconomicFact(f'native:private-cash/{production.period}/{owner.replace(":", "/")}',
+                                          owner, production.period, 'private-cash', outputs=((currency, local_cash),)))
+        for owner, tax in context.get('industry_taxes', {}).items():
+            if tax:
+                facts.append(EconomicFact(f'native:industry-tax/{production.period}/{owner.replace(":", "/")}',
+                                          owner, production.period, 'industry-tax', outputs=((currency, tax),)))
+        for row in production.private:
+            cost = context.get('factory_costs', {}).get(row.id)
+            if cost:
+                facts.append(EconomicFact(f'native:private-purchases/{production.period}/{row.id}',
+                                          row.owner, production.period, 'private-purchases', ((currency, cost),)))
         for row in production.construction:
             if row.investor is not None:
+                facts.append(EconomicFact(f'native:private-investment/{row.id}',row.host,row.period,
+                                          'private-investment',row.costs))
                 continue
             facts.append(EconomicFact(f'native:building-construction/{row.id}',row.owner,row.period,'construction',row.costs))
-        currency = world.economy.currency
+        trade_hosts = context.get('trade_hosts', {})
         for index,row in enumerate(context['market_trades']):
             if row.period!=production.period:raise ValueError('Market and building report periods differ')
             inputs = ((currency,row.gold),) if row.side=='buy' else ((row.resource,row.quantity),)
             outputs = ((row.resource,row.quantity),) if row.side=='buy' else ((currency,row.gold),)
-            facts.append(EconomicFact(f'native:market-trade/{row.period}/{index}',row.owner,row.period,
+            facts.append(EconomicFact(f'native:market-trade/{row.period}/{index}',trade_hosts.get(row.owner, row.owner),row.period,
                                       'import' if row.side=='buy' else 'export',inputs,outputs,row.gold))
         facts.extend(context.get('economic_facts',()))
         for index,(source,target,resource,amount) in enumerate(production.transfers):
@@ -61,5 +82,5 @@ class EconomyMod(GameMod):
             facts.extend((EconomicFact(key+'/paid',source,production.period,'tribute',inputs=((resource,amount),)),
                           EconomicFact(key+'/received',target,production.period,'tribute',outputs=((resource,amount),))))
         facts.extend(EconomicFact(**row) for row in context.get('economic_records',()))
-        context['economy_turns'] = world.economy.settle(production.period,tuple(facts),context.get('bank_liabilities'))
+        context['economy_turns'] = world.economy.settle(production.period,tuple(facts),liabilities)
         context['economy_publications'] = tuple(row for row in world.economy.reports() if row.end==production.period)

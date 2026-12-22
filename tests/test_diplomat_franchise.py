@@ -26,7 +26,9 @@ class TestDiplomatFranchise(TestCase):
         def factory(profile):
             return Backend(handlers[profile['model']])
         self.enterContext(patch('clients.llm.make_backend', side_effect=factory))
-        return GameHost.new(config())
+        cfg = config()
+        cfg['dlc'].append('franchise')
+        return GameHost.new(cfg)
 
     def turn(self, host, ident=SU, host_id=ZHOU):
         from mods.dlc.diplomats.client import DiplomatTurn
@@ -152,7 +154,8 @@ class TestDiplomatFranchise(TestCase):
         gold_before = host.diplomat_call('read', SU)['gold']
         treasury_before = host.world.resources.balance(ZHOU, 'native:gold')
         host.cycle()
-        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before + 7)
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before)
+        self.assertEqual(host.diplomat_call('industry_status', SU)['accounts'][ZHOU], 7)
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury_before + 3)
         status = host.diplomat_call('industry_status', SU)
         last = status['buildings'][0]['last']
@@ -170,7 +173,7 @@ class TestDiplomatFranchise(TestCase):
         self.assertIn('黄金矿场', text)
         self.assertIn('税 3金', text)
 
-    def test_private_factory_uses_host_power_inputs_and_splits_output(self):
+    def test_private_factory_buys_materials_uses_host_power_and_splits_output(self):
         host = self.start()
         sites = [s for s in self.zhou_sites(host) if self.empty(s, host)]
         factory_site, power_site = sites[0], sites[1]
@@ -183,26 +186,38 @@ class TestDiplomatFranchise(TestCase):
         self.assertEqual(host.diplomat_call('read', SU)['gold'], 200 - quote['price'])
         host.cycle()
         self.assertTrue(host.world.buildings.private_holdings(SU)[0]['completed'])
-        price = host.world.market.unit_price('native:supply', 'sell')
+        host.diplomat_call('fund_industry', SU, 10)
+        inventory = host.world.market.inventory
         before = {row.id: row.amount for row in host.world.resources.snapshot(ZHOU)}
         gold_before = host.diplomat_call('read', SU)['gold']
         host.cycle()
         after = {row.id: row.amount for row in host.world.resources.snapshot(ZHOU)}
-        self.assertEqual(after['native:food'], before['native:food'] - 2)
-        self.assertEqual(after['native:ore'], before['native:ore'] - 1)
+        self.assertEqual(after['native:food'], before['native:food'])
+        self.assertEqual(after['native:ore'], before['native:ore'])
         self.assertEqual(after['native:supply'], before['native:supply'] + 1)
         self.assertEqual(after['native:wood'], before['native:wood'] - 1)
         self.assertEqual(after['native:gold'], before['native:gold'] + 5)
-        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before + floor(price + 1e-9))
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before)
+        trades = [t for t in host.world.market.snapshot().trades if t.period == 1]
+        personal = [t for t in trades if t.owner == f'{SU}@{ZHOU}']
+        self.assertEqual([(t.side, t.resource, t.quantity) for t in personal],
+                         [('buy', 'native:food', 2), ('buy', 'native:ore', 1), ('sell', 'native:supply', 1)])
+        for key, opening in inventory.items():
+            flow = sum(t.quantity if t.side == 'sell' else -t.quantity for t in trades if t.resource == key)
+            self.assertEqual(host.world.market.inventory[key], opening + flow)
         last = host.diplomat_call('industry_status', SU)['buildings'][0]['last']
         self.assertEqual((last['status'], last['phase']), ('running', 'industry'))
         self.assertEqual([tuple(row) for row in last['state_outputs']], [('native:supply', 1)])
         self.assertEqual([tuple(row) for row in last['sold_outputs']], [('native:supply', 1)])
-        self.assertEqual((last['income'], last['tax']), (floor(price + 1e-9), 0))
+        cost, income = sum(t.gold for t in personal[:2]), personal[2].gold
+        self.assertEqual((last['income'], last['tax'], last['cost'], last['profit']), (income, 0, cost, income-cost))
+        self.assertEqual(host.diplomat_call('industry_status', SU)['accounts'][ZHOU], 10+income-cost)
         report = host.world.economy.turns(ZHOU)[-1]
         facts = host.world.economy.facts(report.period)
         private_fact = next(row for row in facts if row.fact.id == f'native:building-production/{report.period}/{last["building"]}')
         self.assertEqual(dict(private_fact.fact.outputs)['native:supply'], 2)
+        self.assertEqual((report.private_purchases, report.imports, report.exports), (cost, cost, income))
+        self.assertEqual(report.gdp.total, report.production.total - report.inputs.total)
 
     def test_revoke_keeps_estate_blocks_new_build_then_confiscation_takes_it(self):
         host = self.start()
@@ -263,7 +278,8 @@ class TestDiplomatFranchise(TestCase):
         gold_before, treasury_before = host.diplomat_call('read', SU)['gold'], host.world.resources.balance(ZHOU, 'native:gold')
         accepted = host.player(ZHOU).submit('court', {'action': 'accept_sale', 'diplomat': SU, 'building': building})
         self.assertTrue(accepted['ok'], accepted)
-        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before + view['sale_price'])
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before)
+        self.assertEqual(host.diplomat_call('industry_status', SU)['accounts'][ZHOU], view['sale_price'])
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), treasury_before - view['sale_price'])
         self.assertEqual(host.world.buildings.private_holdings(SU), ())
         self.assertIsNone(host.world.buildings.investor_of(building))
@@ -297,7 +313,8 @@ class TestDiplomatFranchise(TestCase):
         demolished = turn.submit('demolish_industry', {'id': building})
         self.assertTrue(demolished['ok'], demolished)
         self.assertEqual(demolished['data']['refund'], price // 2)
-        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before + price // 2)
+        self.assertEqual(host.diplomat_call('read', SU)['gold'], gold_before)
+        self.assertEqual(host.diplomat_call('industry_status', SU)['accounts'][ZHOU], price // 2)
         self.assertEqual(host.world.buildings.private_holdings(SU), ())
         self.assertEqual(host.diplomat_call('read', SU)['industry']['capital'], {})
         host.cycle()
@@ -344,3 +361,171 @@ class TestDiplomatFranchise(TestCase):
         host2.diplomat_call('reconcile_industry')
         self.assertEqual([row['id'] for row in host2.world.buildings.private_holdings(SU)], [building2])
         self.assertEqual(host2.world.buildings.private_holdings(SU)[0]['host'], QIN)
+
+    def build(self, host, kind, resource=None, ident=SU):
+        site = next(s for s in self.zhou_sites(host, resource) if self.empty(s, host))
+        return host.diplomat_call('build_industry', ident, 'native:' + kind, site.id)
+
+    def test_opt_in_schema_guide_rules_and_strict_dependencies(self):
+        from engine.config import ConfigError
+        from engine.runtime import ModError
+        import json
+        host = self.start()
+        with self.assertRaises(ConfigError):
+            GameHost.prepare({**config(), 'dlc':['franchise']})
+        base = GameHost.new(config())
+        turn = self.turn(base)
+        self.assertNotIn('request_franchise', turn.tools)
+        self.assertNotIn('industry', turn.query('panels'))
+        with self.assertRaises(ValueError):
+            turn.query('industry')
+        for obj in (base.runtime.schemas(), turn.query('manual'), turn.query('guide'),
+                    base.runtime.rule_sections(), turn.observe()['facts']):
+            self.assertNotRegex(json.dumps(obj, ensure_ascii=False, default=str), '特许经营|私人产业|private_industry|request_franchise')
+        self.assertNotIn('private_industry', base.runtime.tool_layer._panels)
+        self.assertNotIn('industry', base.runtime.tool_layer._panels)
+        self.assertIn('特许经营', self.turn(host).query('guide'))
+        self.assertIn('private_industry', host.runtime.panel_map)
+        manifest = host.runtime.dependency_manifest()
+        self.assertIn('native:diplomats', next(m for m in manifest['mods'] if m['id']=='native:franchise')['requires'])
+        with self.assertRaises(ModError):
+            base.session.restore(host.to_save())
+        saved = host.to_save()
+        saved['dependencies']['mods'][0]['version'] = 'unknown'
+        with self.assertRaises(ModError):
+            GameHost(GameHost.prepare(host.cfg)).session.restore(saved)
+
+    def test_deposit_as_liability_and_overdraft_refund(self):
+        host = self.start()
+        res = host.world.resources
+        start = res.balance(ZHOU,'native:gold')
+        host.diplomat_call('request_franchise', SU, 40)
+        self.assertEqual(res.balance(ZHOU,'native:gold'), start)
+        host.diplomat_call('accept_franchise', ZHOU, SU)
+        self.assertEqual(res.balance(ZHOU,'native:gold'), start + 40)
+        host.cycle()
+        row = host.world.economy.turns(ZHOU)[-1]
+        self.assertEqual((row.liabilities, row.franchise_deposits, row.industry_tax, row.gdp.total), (40,40,0,0))
+        self.assertEqual(row.total_assets.total - row.net_assets.total, 40)
+        res.consume(ZHOU,'native:gold',start + 37)
+        host.diplomat_call('revoke_franchise', ZHOU, SU)
+        self.assertEqual(res.balance(ZHOU,'native:gold'), -37)
+        self.assertEqual(host.diplomat_call('read',SU)['gold'], 200)
+        host.cycle()
+        self.assertEqual(host.world.economy.turns(ZHOU)[-1].liabilities, 0)
+
+    def test_remote_management_blocked_local_reinvestment_and_collection(self):
+        host = self.start()
+        self.grant(host)
+        turn = self.turn(host)
+        self.assertTrue(turn.submit('fund_industry', {'amount': 80})['ok'])
+        built = self.build(host,'farm','native:farmland')
+        self.assertEqual(built['gold'],120)
+        host.cycle()
+        ident = built['id']
+        self.assertTrue(self.turn(host).submit('collect_industry', {'amount': 1})['ok'])
+        before = host.diplomat_call('industry_status', SU)
+        self.assertEqual(before['gold'],121)
+        self.assertEqual(before['accounts'][ZHOU],79-built['price'])
+        host.diplomat_call('request_industry_sale', SU, ident)
+        host.diplomat_call('travel', SU, QIN)
+        self.assertFalse(host.diplomat_call('industry_status', SU)['pending_sales'])
+        for method, args in [('request_franchise',(0,)), ('fund_industry',(1,)), ('collect_industry',(1,)),
+                             ('demolish_industry',(ident,)), ('request_industry_sale',(ident,)),
+                             ('build_industry',('native:farm',built['site']))]:
+            with self.subTest(method=method), self.assertRaises(ValueError):
+                host.diplomat_call(method, SU, *args)
+        host.cycle()
+        self.assertTrue(any(t.owner==f'{SU}@{ZHOU}' for t in host.world.market.snapshot().trades))
+        self.assertEqual(host.diplomat_call('read',SU)['gold'],121)
+        self.assertEqual(host.diplomat_call('industry_status',SU)['buildings'][0]['last']['status'],'running')
+
+    def test_factory_power_and_complete_recipe_are_required(self):
+        host = self.start()
+        self.grant(host)
+        self.build(host,'supply-factory')
+        host.diplomat_call('fund_industry',SU,4)
+        host.cycle()
+        before = host.world.resources.balance(ZHOU,'native:supply')
+        host.cycle()
+        def verify(status):
+            panel = host.diplomat_call('industry_status',SU)
+            self.assertEqual(panel['buildings'][0]['last']['status'],status)
+            self.assertEqual(panel['accounts'][ZHOU],4)
+            self.assertFalse(any(t.owner==f'{SU}@{ZHOU}' for t in host.world.market.snapshot().trades))
+            self.assertEqual(host.world.resources.balance(ZHOU,'native:supply'),before)
+        verify('energy-shortage')
+        power = next(s for s in self.zhou_sites(host) if self.empty(s,host))
+        host.world.buildings.seed(power.id,'native:wood-power-plant')
+        host.cycle()
+        verify('insufficient-funds')
+        real = host.world.market._quote
+        def reject_ore(resource, quantity, side, owner, *rest):
+            if resource == 'native:ore' and owner == f'{SU}@{ZHOU}':
+                raise ValueError('second leg unavailable')
+            return real(resource,quantity,side,owner,*rest)
+        with patch.object(host.world.market,'_quote',side_effect=reject_ore):
+            host.cycle()
+        verify('market-unavailable')
+
+    def test_revocation_survives_settlements_and_transfer_is_building_specific(self):
+        host = self.start()
+        self.grant(host)
+        built = self.build(host,'gold-mine','native:gold')
+        host.cycle()
+        host.diplomat_call('revoke_franchise',ZHOU,SU)
+        host.cycle()
+        self.assertEqual(host.diplomat_call('industry_status',SU)['accounts'][ZHOU],7)
+        host.world.diplomats.people[SU]['host'] = QIN
+        self.grant(host,host_id=QIN)
+        site = next(s for s in self.zhou_sites(host) if self.empty(s,host))
+        host.world.territory.transfer(site.id,QIN)
+        host.world.diplomats.people[SU]['gold'] += 300
+        second = host.diplomat_call('build_industry',SU,'native:supply-factory',site.id)
+        host.world.territory.transfer(site.id,ZHOU)
+        host.diplomat_call('reconcile_industry')
+        self.assertIsNone(host.world.buildings.investor_of(second['id']))
+        self.assertEqual(host.world.buildings.investor_of(built['id']),SU)
+
+    def test_extinction_escrow_accounts_and_private_loot_notice(self):
+        host = self.start()
+        self.grant(host,deposit=25)
+        host.diplomat_call('fund_industry',SU,40)
+        host.diplomat_call('fund_industry',ZHANG,17)
+        host.diplomat_call('request_franchise',ZHANG,15)
+        host.world.diplomats.people[SU]['host'] = QIN
+        self.grant(host,host_id=QIN)
+        for site in self.zhou_sites(host):
+            if host.world.buildings.has_role(site.id,'capital'):
+                host.world.territory.transfer(site.id,QIN)
+        # Settle the complete world without scheduling the now-displaced court.
+        result = host.world.resolve_turn()
+        self.assertEqual(result['captors'][ZHOU],QIN)
+        su = host.diplomat_call('industry_status', SU)
+        self.assertEqual((su['gold'],su['accounts'][QIN],su['deposit_losses'][ZHOU]),(135,40,25))
+        zhang = host.diplomat_call('industry_status',ZHANG)
+        self.assertEqual((zhang['gold'],zhang['accounts']), (183,{}))
+        loot = [e for e in host.world.intelligence.events(QIN) if e.kind=='conquest-loot']
+        self.assertEqual((len(loot),loot[0].period,loot[0].details['seized_cash']),(1,1,17))
+        self.assertEqual(loot[0].details['resources']['native:gold'],1525)
+        self.assertIn('没收属地余额 17 金',loot[0].text)
+        self.assertEqual(host.world.resources.balance(ZHOU,'native:gold'),0)
+
+    def test_investment_and_publication_survive_full_turns_and_reload(self):
+        host = self.start()
+        self.grant(host,deposit=10)
+        before = host.world.buildings.replacement_costs(ZHOU)
+        price = self.build(host,'gold-mine','native:gold')['price']
+        host.cycle()
+        first = host.world.economy.turns(ZHOU)[-1]
+        self.assertEqual((first.private_investment.total,first.spending.total,first.investment.total),(price,0,0))
+        self.assertEqual(host.world.buildings.replacement_costs(ZHOU),before)
+        for _ in range(9):host.cycle()
+        report = host.world.economy.reports(ZHOU)[-1]
+        self.assertEqual((report.private_investment.total,report.franchise_deposits,report.industry_tax),(price,10,27))
+        self.assertAlmostEqual(report.domestic_assets.total,report.net_assets.total+report.private_assets.total+63)
+        self.assertEqual(report.private_cash,63)
+        self.assertEqual(host.diplomat_call('industry_status',SU)['cumulative']['profit'],63)
+        loaded = GameHost(GameHost.prepare(host.cfg))
+        loaded.session.restore(host.to_save())
+        self.assertEqual(loaded.to_save(),host.to_save())

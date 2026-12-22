@@ -1,9 +1,9 @@
 """Landless careers, their gold, and formal operations of the host court."""
 from copy import deepcopy
-from math import ceil, floor, hypot, isfinite
+from math import ceil, hypot
 
 from engine.player import wire
-from engine.runtime import GameMod, RuleSection, Stage, Tool
+from engine.runtime import GameMod, RuleSection, Tool
 from mods.dlc import DIPLOMAT_COURT_DESCRIPTION
 from engine.state import active_unit
 from .config import ZHOU
@@ -23,9 +23,6 @@ LETTER_BASE_FEE = 1
 LETTER_CHARS_PER_GOLD = 50
 SPY_FEE = 50
 SPY_DELAY = 1
-INDUSTRY_TAX_PERCENT = 30
-INDUSTRY_LEDGER_LIMIT = 8
-INDUSTRY_PHASES = ('gather', 'industry')
 OBSERVER = 'observer'
 OBSERVER_SENDER = '神秘人'
 DEBUT_TURN = 10
@@ -134,7 +131,7 @@ class DiplomatOffice:
                                   'evidence': {'complete': True, 'income': [{
                                       'period': self._period(), 'source': ZHOU, 'kind': 'opening',
                                       'amount': cfg['start_gold']}], 'letters': []},
-                                  'notices': [], 'industry': self._new_industry()}
+                                  'notices': []}
                        for cfg in configs}
         for ident, person in self.people.items():
             if strategy_book:
@@ -198,45 +195,6 @@ class DiplomatOffice:
                 person['funds'] = person['audience'] = None
                 self._history(person, 'refuge', source=previous, host=target)
                 self._notice('arrival', person, target, f'{person["name"]} 避难抵达。', id=ident)
-        self.reconcile_industry(alive)
-
-    def reconcile_industry(self, alive=None):
-        """Enforce franchise ownership on territory changes and settle dead-host escrow/estates."""
-        self._write()
-        alive = set(self._alive() if alive is None else alive)
-        groups = {}
-        for holding in self.call('native:buildings', 'private_holdings'):
-            host = holding['host']
-            if host is None or host not in alive:continue
-            person = self.people.get(holding['investor'])
-            if person is None or not self._franchise_active(person, host):
-                groups.setdefault((holding['investor'], host), []).append(holding['id'])
-        for (ident, host), ids in groups.items():
-            person = self.people.get(ident)
-            if person is None:continue
-            removed = tuple(self.call('native:buildings', 'confiscate_private', ident, host))
-            industry = person['industry']
-            for identity in removed:industry['capital'].pop(str(identity), None)
-            industry['sales'] = [row for row in industry['sales'] if row['building'] not in removed]
-            if removed:
-                name = self._nation(host).name
-                self._history(person, 'industry_confiscated', host=host, buildings=list(removed),
-                              reason='no_franchise')
-                self._notice('industry-confiscated', person, host,
-                             f'{person["name"]}在{name}的 {len(removed)} 处私人产业因未持有该国特许经营被没收。',
-                             buildings=list(removed))
-        for ident, person in self.people.items():
-            industry = person['industry']
-            for host in list(industry['franchises']):
-                if host in alive:continue
-                record = industry['franchises'].pop(host)
-                person['gold'] += record['deposit']
-                self._history(person, 'franchise_ended', host=host, deposit=record['deposit'], reason='host_extinct')
-                person['notices'].append({'kind': 'franchise_ended', 'period': self._period(), 'host': host,
-                                          'deposit': record['deposit'],
-                                          'text': f'{host} 已灭亡，特许经营终止，押金 {record["deposit"]} 金已退还。'})
-            owned = {row['id'] for row in self.call('native:buildings', 'private_holdings', ident)}
-            industry['sales'] = [row for row in industry['sales'] if row['building'] in owned]
 
     def _arrival_notice(self, ident, person, host, reason):
         availability = ('可使用 court 召见。' if court_open(self._period())
@@ -304,353 +262,10 @@ class DiplomatOffice:
             raise ValueError('该国没有所选的接见角色')
         return role
 
-    @staticmethod
-    def _new_industry():
-        return {'franchises': {}, 'capital': {}, 'sales': [], 'ledger': [],
-                'carry': {'investor': 0.0, 'tax': {}}}
-
-    def _industry_value(self, amounts, side):
-        amounts = dict(amounts)
-        if not amounts:return 0.0
-        rows = self.call('economy:valuation', 'quote', amounts, side)
-        total = 0.0
-        for row in rows:
-            if getattr(row, 'value', None) is None:raise ValueError(f'资源暂无市价：{getattr(row, "resource", "?")}')
-            total += float(row.value)
-        return total
-
-    @staticmethod
-    def _take_industry_gold(amount, carry):
-        total = float(amount) + float(carry)
-        whole = floor(total + 1e-9)
-        remainder = total - whole
-        if remainder < 1e-12:remainder = 0.0
-        return int(whole), float(remainder)
-
-    def _franchise(self, person, host):
-        return person['industry']['franchises'].get(host)
-
-    def _franchise_active(self, person, host):
-        record = self._franchise(person, host)
-        return bool(record and record['status'] == 'active')
-
-    def _withdraw_pending_franchises(self, person, host):
-        record = self._franchise(person, host)
-        if record and record['status'] == 'pending':
-            person['gold'] += record['deposit']
-            person['industry']['franchises'].pop(host, None)
-            self._history(person, 'franchise_withdrawn', host=host, deposit=record['deposit'])
-
-    def request_franchise(self, ident, deposit, text=''):
-        self._write()
-        person = self._person(ident)
-        host = person['host']
-        if host is None:raise ValueError('出行途中不能申请特许经营')
-        self._nation(host)
-        if type(deposit) is not int or deposit < 0:raise ValueError('押金须为非负整数金币')
-        if deposit > person['gold']:raise ValueError(f'个人资金不足，押金需 {deposit} 金，现有 {person["gold"]} 金')
-        message = text_field(text) if text else ''
-        if self._franchise(person, host):raise ValueError('你已持有或已申请该国的特许经营')
-        person['gold'] -= deposit
-        person['industry']['franchises'][host] = {'status': 'pending', 'deposit': deposit,
-                                                   'period': self._period(), 'text': message}
-        self._history(person, 'franchise_request', host=host, deposit=deposit, text=message)
-        nation = self._nation(host)
-        self._notice('franchise-request', person, host,
-                     f'{person["name"]}申请在{nation.name}开办特许经营，押金 {deposit} 金。',
-                     deposit=deposit, text=message)
-        return {'host': host, 'deposit': deposit, 'status': 'pending', 'gold': person['gold'], 'text': message}
-
-    def accept_franchise(self, actor, ident):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        record = self._franchise(person, actor)
-        if not record or record['status'] != 'pending':raise ValueError('该纵横家没有待答复的特许经营申请')
-        record['status'] = 'active'; record['period'] = self._period()
-        self._history(person, 'franchise_granted', host=actor, deposit=record['deposit'])
-        self._notice('franchise-granted', person, actor,
-                     f'{person["name"]}已获{nat.name}特许经营；押金 {record["deposit"]} 金继续冻结。',
-                     deposit=record['deposit'])
-        return {'host': actor, 'deposit': record['deposit'], 'status': 'active', 'gold': person['gold'],
-                'text': record['text']}
-
-    def decline_franchise(self, actor, ident):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        record = self._franchise(person, actor)
-        if not record or record['status'] != 'pending':raise ValueError('该纵横家没有待答复的特许经营申请')
-        person['gold'] += record['deposit']
-        person['industry']['franchises'].pop(actor, None)
-        self._history(person, 'franchise_rejected', host=actor, deposit=record['deposit'])
-        self._notice('franchise-rejected', person, actor,
-                     f'{nat.name}拒绝{person["name"]}的特许经营申请，押金 {record["deposit"]} 金已退还。',
-                     deposit=record['deposit'])
-        return {'host': actor, 'deposit': record['deposit'], 'status': 'rejected', 'gold': person['gold']}
-
-    def revoke_franchise(self, actor, ident):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        record = self._franchise(person, actor)
-        if not record or record['status'] != 'active':raise ValueError('该纵横家没有有效的特许经营')
-        person['gold'] += record['deposit']
-        person['industry']['franchises'].pop(actor, None)
-        self._history(person, 'franchise_revoked', host=actor, deposit=record['deposit'])
-        self._notice('franchise-revoked', person, actor,
-                     f'{nat.name}废除了{person["name"]}的特许经营，押金 {record["deposit"]} 金已退还；'
-                     '现有产业仍归其所有，但不得新增建设。', deposit=record['deposit'])
-        return {'host': actor, 'deposit': record['deposit'], 'status': 'revoked', 'gold': person['gold']}
-
-    def confiscate_industry(self, actor, ident):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        record = self._franchise(person, actor)
-        if record and record['status'] == 'active':raise ValueError('必须先废除特许经营，才能没收地产')
-        if record and record['status'] == 'pending':raise ValueError('请先拒绝待答复的特许经营申请，或等对方撤回')
-        removed = tuple(self.call('native:buildings', 'confiscate_private', ident, actor))
-        industry = person['industry']
-        for identity in removed:
-            industry['capital'].pop(str(identity), None)
-        industry['sales'] = [row for row in industry['sales'] if row['building'] not in removed]
-        if removed:
-            self._history(person, 'industry_confiscated', host=actor, buildings=list(removed))
-            self._notice('industry-confiscated', person, actor,
-                         f'{person["name"]}在{nat.name}的 {len(removed)} 处私人产业已被{nat.name}没收。',
-                         buildings=list(removed))
-        return {'host': actor, 'diplomat': ident, 'buildings': list(removed), 'count': len(removed),
-                'gold': person['gold']}
-
-    def _industry_sale_price(self, ident, identity):
-        costs = self.call('native:buildings', 'private_replacement', identity)
-        value = self._industry_value(costs, 'mid')
-        return max(0, int(floor(value / 2 + 1e-9)))
-
-    def build_industry(self, ident, kind, site=None, x=None, y=None):
-        self._write(); person = self._person(ident)
-        site_id = self.call('native:buildings', 'resolve_any_site', site, x, y)
-        site_info = self.call('native:buildings', 'site', site_id)
-        host = site_info.owner
-        if host is None:raise ValueError('无主地块不能建设私人产业')
-        if not self._franchise_active(person, host):
-            raise ValueError('该地块所在国家没有你获得的特许经营；请先向首辅申请')
-        quote = self.call('native:buildings', 'private_quote', ident, site_id, kind)
-        price = quote['price']
-        if person['gold'] < price:raise ValueError(f'个人资金不足，建造需 {price} 金，现有 {person["gold"]} 金')
-        person['gold'] -= price
-        try:
-            result = self.call('native:buildings', 'build_private', ident, site_id, kind, price)
-        except Exception:
-            person['gold'] += price
-            raise
-        person['industry']['capital'][str(result['id'])] = price
-        self._history(person, 'industry_build', host=host, building=result['id'], kind=kind,
-                      site=site_id, price=price)
-        nation = self._nation(host)
-        self._notice('industry-build', person, host,
-                     f'{person["name"]}在{nation.name}动工建设私人产业 #{result["id"]}（{kind}），支付 {price} 金。',
-                     building=result['id'], kind=kind, price=price)
-        return {**result, 'host': host, 'gold': person['gold'], 'kind': kind}
-
-    def demolish_industry(self, ident, identity):
-        self._write(); person = self._person(ident)
-        if type(identity) is not int or identity < 1:raise ValueError('建筑 ID 须为正整数')
-        holding = next((row for row in self.call('native:buildings', 'private_holdings', ident)
-                        if row['id'] == identity), None)
-        if holding is None:raise ValueError('未找到你的私人产业')
-        host = holding['host']
-        receipt = self.call('native:buildings', 'demolish_private', ident, identity)
-        refund_gold = int(floor(float(dict(receipt.refunds).get(GOLD, 0)) + 1e-9))
-        if refund_gold:person['gold'] += refund_gold
-        person['industry']['capital'].pop(str(identity), None)
-        person['industry']['sales'] = [row for row in person['industry']['sales'] if row['building'] != identity]
-        self._history(person, 'industry_demolished', host=host, building=identity, refund=refund_gold)
-        if host is not None and host in self._alive():
-            nation = self._nation(host)
-            self._notice('industry-demolished', person, host,
-                         f'{person["name"]}拆除了在{nation.name}的私人产业 #{identity}。', building=identity)
-        return {'building': identity, 'host': host, 'refund': refund_gold, 'gold': person['gold']}
-
-    def request_industry_sale(self, ident, identity):
-        self._write(); person = self._person(ident)
-        if type(identity) is not int or identity < 1:raise ValueError('建筑 ID 须为正整数')
-        holding = next((row for row in self.call('native:buildings', 'private_holdings', ident)
-                        if row['id'] == identity), None)
-        if holding is None:raise ValueError('未找到你的私人产业')
-        if not holding['completed']:raise ValueError('在建私人产业不能出售')
-        host = holding['host']
-        if host is None:raise ValueError('无主地块上的产业不能出售给国家')
-        sales = person['industry']['sales']
-        if any(row['building'] == identity for row in sales):raise ValueError('该建筑已有待答复的出售申请')
-        price = self._industry_sale_price(ident, identity)
-        sales.append({'building': identity, 'price': price, 'period': self._period()})
-        self._history(person, 'industry_sale_request', host=host, building=identity, price=price)
-        nation = self._nation(host)
-        self._notice('industry-sale-request', person, host,
-                     f'{person["name"]}申请以 {price} 金将私人产业 #{identity} 折价出售给{nation.name}。',
-                     building=identity, price=price)
-        return {'building': identity, 'host': host, 'price': price, 'status': 'pending', 'gold': person['gold']}
-
-    def accept_industry_sale(self, actor, ident, building):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        if type(building) is not int or building < 1:raise ValueError('建筑 ID 须为正整数')
-        sales = person['industry']['sales']
-        offer = next((row for row in sales if row['building'] == building), None)
-        if offer is None:raise ValueError('该纵横家没有这项出售申请')
-        holding = next((row for row in self.call('native:buildings', 'private_holdings', ident)
-                        if row['id'] == building), None)
-        if holding is None or holding['host'] != actor or not holding['completed']:
-            raise ValueError('该产业已不在本国或不能出售')
-        price = offer['price']
-        if self.call(GOLD, 'balance', actor) < price:raise ValueError(f'本国国库金币不足，收购需 {price} 金')
-        self.call('native:buildings', 'sell_private', ident, building)
-        self.call(GOLD, 'consume', actor, price)
-        person['gold'] += price
-        sales.remove(offer)
-        person['industry']['capital'].pop(str(building), None)
-        self._history(person, 'industry_sold', host=actor, building=building, price=price)
-        self._notice('industry-sold', person, actor,
-                     f'{nat.name}以 {price} 金买下{person["name"]}的私人产业 #{building}。',
-                     building=building, price=price)
-        return {'diplomat': ident, 'host': actor, 'building': building, 'price': price, 'gold': person['gold']}
-
-    def decline_industry_sale(self, actor, ident, building):
-        self._write(); nat = self._nation(actor); person = self.people.get(ident)
-        if person is None:raise ValueError('请选择有效的纵横家')
-        if type(building) is not int or building < 1:raise ValueError('建筑 ID 须为正整数')
-        sales = person['industry']['sales']
-        offer = next((row for row in sales if row['building'] == building), None)
-        if offer is None:raise ValueError('该纵横家没有这项出售申请')
-        sales.remove(offer)
-        self._history(person, 'industry_sale_declined', host=actor, building=building, price=offer['price'])
-        self._notice('industry-sale-declined', person, actor,
-                     f'{nat.name}拒绝以 {offer["price"]} 金收购{person["name"]}的私人产业 #{building}。',
-                     building=building, price=offer['price'])
-        return {'diplomat': ident, 'host': actor, 'building': building, 'price': offer['price'],
-                'gold': person['gold']}
-
-    def settle_private_industry(self, records):
-        """Credit private-industry income and taxes after the building production stage."""
-        self._write()
-        period = self._period()
-        grouped = {}
-        for record in records:grouped.setdefault(record.investor, []).append(record)
-        for ident, items in grouped.items():
-            person = self.people.get(ident)
-            if person is None:raise ValueError('Unknown private industry investor')
-            industry = person['industry']; carry = industry['carry']
-            investor_carry = float(carry.get('investor', 0.0))
-            tax_carry = carry.setdefault('tax', {})
-            rows = []
-            for record in items:
-                sold = dict(record.sold_outputs); state = dict(record.state_outputs)
-                outputs = dict(record.outputs); inputs = dict(record.inputs)
-                income = tax = 0; gross = 0.0
-                if record.status == 'running' and record.owner is not None:
-                    sold_value = self._industry_value(sold, 'sell')
-                    if record.phase == 'gather':
-                        gross = sold_value
-                        income, investor_carry = self._take_industry_gold(
-                            gross * (100 - INDUSTRY_TAX_PERCENT) / 100, investor_carry)
-                        tax, tax_carry[record.owner] = self._take_industry_gold(
-                            gross * INDUSTRY_TAX_PERCENT / 100, tax_carry.get(record.owner, 0.0))
-                        if tax:self.call(GOLD, 'credit', record.owner, tax)
-                    else:
-                        gross = sold_value
-                        income, investor_carry = self._take_industry_gold(gross, investor_carry)
-                    if income:person['gold'] += income
-                rows.append({
-                    'period': period, 'building': record.id, 'host': record.owner, 'site': record.site,
-                    'kind': record.kind, 'phase': record.phase, 'status': record.status,
-                    'inputs': [[key, amount] for key, amount in record.inputs],
-                    'outputs': [[key, amount] for key, amount in record.outputs],
-                    'state_outputs': [[key, amount] for key, amount in record.state_outputs],
-                    'sold_outputs': [[key, amount] for key, amount in record.sold_outputs],
-                    'gross': round(gross, 6), 'income': income, 'tax': tax,
-                    'output_value': round(self._industry_value(outputs, 'sell'), 6) if outputs else 0.0,
-                    'state_value': round(self._industry_value(state, 'sell'), 6) if state else 0.0,
-                    'input_value': round(self._industry_value(inputs, 'buy'), 6) if inputs else 0.0,
-                })
-            carry['investor'] = float(investor_carry); carry['tax'] = tax_carry
-            ledger = industry['ledger']; ledger.append({'period': period, 'rows': rows})
-            del ledger[:-INDUSTRY_LEDGER_LIMIT]
-
-    def _industry_views(self, ident, holdings, *, detail=False, sale_prices=False):
-        industry = self.people[ident]['industry']
-        ledger = industry['ledger']
-        latest = ledger[-1] if ledger else None
-        last_rows = {row['building']: row for row in latest['rows']} if latest else {}
-        offers = {row['building']: row for row in industry['sales']}
-        views = []
-        for holding in holdings:
-            identity = holding['id']
-            last = last_rows.get(identity)
-            view = {**holding, 'capital': industry['capital'].get(str(identity), 0),
-                    'last': deepcopy(last) if last else None,
-                    'sale_requested': deepcopy(offers.get(identity)),
-                    'sale_price': (self._industry_sale_price(ident, identity)
-                                   if sale_prices and holding['completed'] and holding['host'] is not None else None)}
-            if detail:
-                view['history'] = [deepcopy(row) for snapshot in ledger for row in snapshot['rows']
-                                   if row['building'] == identity]
-            views.append(view)
-        return views
-
-    def industry_status(self, ident, building=None):
-        person = self._person(ident)
-        holdings = self.call('native:buildings', 'private_holdings', ident)
-        if building is not None:
-            if type(building) is not int:raise ValueError('建筑 ID 须为整数')
-            holdings = tuple(row for row in holdings if row['id'] == building)
-            if not holdings:raise ValueError('未找到你的私人产业')
-        views = self._industry_views(ident, holdings, detail=building is not None, sale_prices=True)
-        franchises = []
-        alive = set(self._alive())
-        for host, record in person['industry']['franchises'].items():
-            name = self._nation(host).name if host in alive else host
-            franchises.append({'host': host, 'name': name, **deepcopy(record)})
-        income = sum((view['last'] or {}).get('income', 0) for view in views)
-        tax = sum((view['last'] or {}).get('tax', 0) for view in views)
-        ledger = person['industry']['ledger']
-        return {'period': self._period(), 'gold': person['gold'], 'franchises': franchises,
-                'buildings': views, 'last_period': ledger[-1]['period'] if ledger else None,
-                'totals': {'income': income, 'tax': tax, 'expense': tax, 'net': income,
-                           'capital': sum(view.get('capital', 0) for view in views)},
-                'kinds': list(self.call('native:buildings', 'private_kinds')),
-                'pending_sales': deepcopy(person['industry']['sales'])}
-
-    def private_industry_status(self, actor, diplomat=None):
-        self._write(); self._nation(actor)
-        holdings = self.call('native:buildings', 'private_holdings')
-        if diplomat is not None:
-            diplomat = self.resolve_diplomat(diplomat)
-            holdings = tuple(row for row in holdings if row['investor'] == diplomat)
-        by_investor = {}
-        for ident, person in self.people.items():
-            record = self._franchise(person, actor)
-            if record:by_investor.setdefault(ident, [])
-        for holding in holdings:
-            if holding['host'] == actor:by_investor.setdefault(holding['investor'], []).append(holding)
-        rows = []
-        for ident, owned in by_investor.items():
-            person = self.people.get(ident)
-            if person is None:continue
-            record = self._franchise(person, actor)
-            views = self._industry_views(ident, owned, sale_prices=True)
-            income = sum((view['last'] or {}).get('income', 0) for view in views)
-            tax = sum((view['last'] or {}).get('tax', 0) for view in views)
-            rows.append({'diplomat': ident, 'name': person['name'],
-                         'franchise': None if record is None else deepcopy(record),
-                         'buildings': views,
-                         'totals': {'income': income, 'tax': tax,
-                                    'output_value': round(sum((view['last'] or {}).get('output_value', 0) for view in views), 6),
-                                    'state_value': round(sum((view['last'] or {}).get('state_value', 0) for view in views), 6)}})
-        return {'period': self._period(), 'host': actor, 'investors': rows}
-
     def status(self, actor):
         visible = self.people if diplomat_debut(self._period()) else {}
         return {'visitors': [{'id': ident, 'name': p['name'], 'audience': deepcopy(p['audience']),
-                              'funds': deepcopy(p['funds']),
-                              'franchise': deepcopy(self._franchise(p, actor))}
+                              'funds': deepcopy(p['funds'])}
                              for ident, p in visible.items() if p['host'] == actor],
                 'contacts': [{'id': ident, 'name': person['name']} for ident, person in visible.items()],
                 'roles': list(self.roles.get(actor, ())),
@@ -664,7 +279,7 @@ class DiplomatOffice:
                         vote if vote['country'] == actor else {key: value for key, value in vote.items() if key != 'reason'}
                         for vote in row['ratings']]} for row in deepcopy(self.ranking)]}
 
-    def court(self, actor, action, diplomat, *, role='', amount=0, text='', building=0):
+    def court(self, actor, action, diplomat, *, role='', amount=0, text=''):
         self._write()
         diplomat = self.resolve_diplomat(diplomat)
         person = self.people[diplomat]
@@ -676,14 +291,6 @@ class DiplomatOffice:
         if action == 'spy':
             return {**self.investigate(actor, diplomat), **name}
         self._nation(actor)
-        franchise_actions = {'accept_franchise': self.accept_franchise, 'decline_franchise': self.decline_franchise,
-                             'revoke_franchise': self.revoke_franchise, 'confiscate_industry': self.confiscate_industry}
-        if action in franchise_actions:
-            return {**franchise_actions[action](actor, diplomat), **name}
-        if action == 'accept_sale':
-            return {**self.accept_industry_sale(actor, diplomat, building), **name}
-        if action == 'decline_sale':
-            return {**self.decline_industry_sale(actor, diplomat, building), **name}
         person = self._person(diplomat, actor)
         if action == 'invite':
             period = self._period()
@@ -728,9 +335,7 @@ class DiplomatOffice:
             data = {'text': text_field(text or '本次资助请求未获同意。')}
             person['funds'] = None
         else:
-            raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds、spy、'
-                             'accept_franchise、decline_franchise、revoke_franchise、confiscate_industry、'
-                             'accept_sale 或 decline_sale')
+            raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds 或 spy')
         self._history(person, action, host=actor, **data)
         return {'diplomat': diplomat, **name, **data}
 
@@ -1052,7 +657,6 @@ class DiplomatOffice:
         self._write()
         p = self._person(ident)
         quote = self.quote(ident, target)
-        self._withdraw_pending_franchises(p, p['host'])
         p['journey'] = {'from': p['host'], 'target': quote['target'], 'departure': self._period(),
                         'arrival': quote['arrival'], 'letters_waiting': 0}
         p['host'] = p['funds'] = p['audience'] = None
@@ -1221,20 +825,17 @@ class DiplomatOffice:
         self._person(ident)['model_state'] = deepcopy(state)
 
     def to_save(self):
-        data = deepcopy({'people': self.people, 'roles': self.roles,
-                         'investigations': self.investigations, 'ranking': self.ranking})
-        for row in data['people'].values():
-            if row.get('industry') == self._new_industry():
-                row.pop('industry', None)
+        data = {'people': self.people, 'roles': self.roles,
+                'investigations': self.investigations, 'ranking': self.ranking}
         if self.library_enabled:
             data['library_enabled'] = True
         if self.invited_at:
-            data['invited_at'] = deepcopy(self.invited_at)
+            data['invited_at'] = self.invited_at
         if self.pending_letters:
-            data['pending_letters'] = deepcopy(self.pending_letters)
+            data['pending_letters'] = self.pending_letters
         if self.peer_meetings:
-            data['peer_meetings'] = deepcopy(self.peer_meetings)
-        return data
+            data['peer_meetings'] = self.peer_meetings
+        return deepcopy(data)
 
     def restore(self, data):
         self._write()
@@ -1262,15 +863,13 @@ class DiplomatOffice:
                 raise ValueError('Invalid diplomat identity')
             fields = {'host', 'name', 'gold', 'last_period', 'funds', 'audience', 'journey', 'history', 'inbox', 'model_state'}
             required = fields if legacy else fields | {'evidence', 'notices'}
-            if not required <= row.keys() <= required | {'reports', 'academic', 'strategy_book', 'travel_rank', 'reading', 'industry'}:
+            if not required <= row.keys() <= required | {'reports', 'academic', 'strategy_book', 'travel_rank', 'reading'}:
                 raise ValueError('Invalid diplomat record')
             self._validate_reports(row.get('reports', []))
             for retired in ('reading', 'academic', 'travel_rank'):
                 row.pop(retired, None)
             if row.get('strategy_book') is not None:
                 row['strategy_book'] = strategy.restore(row['strategy_book'], self._period())
-            row.setdefault('industry', self._new_industry())
-            self._validate_industry(row['industry'], ident, people, row)
             period = self._period()
             journey = row['journey']
             if journey is None:
@@ -1413,75 +1012,6 @@ class DiplomatOffice:
             booked.update(participants)
         return meetings
 
-    def _validate_industry(self, data, ident, people, row):
-        def finite(value):
-            return type(value) in (int, float) and isfinite(value)
-        period = self._period()
-        if not isinstance(data, dict) or set(data) != {'franchises', 'capital', 'sales', 'ledger', 'carry'}:
-            raise ValueError('Invalid diplomat industry state')
-        franchises = data['franchises']
-        if not isinstance(franchises, dict): raise ValueError('Invalid diplomatic franchises')
-        for host, record in franchises.items():
-            if (not isinstance(host, str) or not host or not isinstance(record, dict)
-                    or set(record) != {'status', 'deposit', 'period', 'text'}
-                    or record['status'] not in ('pending', 'active')
-                    or type(record['deposit']) is not int or record['deposit'] < 0
-                    or type(record['period']) is not int or not 0 <= record['period'] <= period
-                    or not isinstance(record['text'], str) or len(record['text']) > TEXT_LIMIT
-                    or '\x00' in record['text']):
-                raise ValueError('Invalid diplomatic franchise')
-        capital = data['capital']
-        if not isinstance(capital, dict): raise ValueError('Invalid industry capital')
-        for key, value in capital.items():
-            if not isinstance(key, str) or not key.isdigit() or type(value) is not int or value < 0:
-                raise ValueError('Invalid industry capital')
-        sales = data['sales']
-        if not isinstance(sales, list): raise ValueError('Invalid industry sale offers')
-        sale_ids = set()
-        for offer in sales:
-            if (not isinstance(offer, dict) or set(offer) != {'building', 'price', 'period'}
-                    or type(offer['building']) is not int or offer['building'] < 1
-                    or offer['building'] in sale_ids or type(offer['price']) is not int or offer['price'] < 0
-                    or type(offer['period']) is not int or not 0 <= offer['period'] <= period):
-                raise ValueError('Invalid industry sale offer')
-            sale_ids.add(offer['building'])
-        carry = data['carry']
-        if (not isinstance(carry, dict) or set(carry) != {'investor', 'tax'}
-                or not finite(carry['investor']) or not 0 <= carry['investor'] < 1
-                or not isinstance(carry['tax'], dict)):
-            raise ValueError('Invalid industry money carry')
-        for host, value in carry['tax'].items():
-            if not isinstance(host, str) or not host or not finite(value) or not 0 <= value < 1:
-                raise ValueError('Invalid industry tax carry')
-        ledger = data['ledger']
-        if not isinstance(ledger, list) or len(ledger) > INDUSTRY_LEDGER_LIMIT:
-            raise ValueError('Invalid industry ledger')
-        pair_fields = ('inputs', 'outputs', 'state_outputs', 'sold_outputs')
-        row_fields = {'period', 'building', 'host', 'site', 'kind', 'phase', 'status', *pair_fields,
-                      'gross', 'income', 'tax', 'output_value', 'state_value', 'input_value'}
-        for snapshot in ledger:
-            if (not isinstance(snapshot, dict) or set(snapshot) != {'period', 'rows'}
-                    or type(snapshot['period']) is not int or not 0 <= snapshot['period'] <= period
-                    or not isinstance(snapshot['rows'], list)):
-                raise ValueError('Invalid industry ledger period')
-            for entry in snapshot['rows']:
-                if (not isinstance(entry, dict) or set(entry) != row_fields
-                        or type(entry['period']) is not int or not 0 <= entry['period'] <= period
-                        or type(entry['building']) is not int or entry['building'] < 1
-                        or not (entry['host'] is None or isinstance(entry['host'], str))
-                        or not isinstance(entry['site'], str) or not isinstance(entry['kind'], str)
-                        or entry['phase'] not in INDUSTRY_PHASES or not isinstance(entry['status'], str)
-                        or type(entry['income']) is not int or entry['income'] < 0
-                        or type(entry['tax']) is not int or entry['tax'] < 0
-                        or any(not finite(entry[key]) or entry[key] < 0
-                               for key in ('gross', 'output_value', 'state_value', 'input_value'))):
-                    raise ValueError('Invalid industry ledger entry')
-                for key in pair_fields:
-                    if (not isinstance(entry[key], list) or any(
-                            not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
-                            or not finite(pair[1]) or pair[1] < 0 for pair in entry[key])):
-                        raise ValueError('Invalid industry ledger resources')
-
     def _validate_reports(self, entries):
         if not isinstance(entries, list):
             raise ValueError('Invalid diplomat report purchases')
@@ -1569,31 +1099,13 @@ class DiplomatMod(GameMod):
 
     def rule_sections(self, world=None):
         return (RuleSection('纵横家往来',
-            'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、特许经营待办、剩余召见额度和本国调查；query(panel=private_industry) 查本国私人产业收入与逐栋建筑。'
+            'query(panel=manual,doc=manual) 有本局纵横家附录。query(panel=diplomat_status) 查来客、请见待办、剩余召见额度和本国调查。'
             'contacts 可用于远程联系，visitors 才是本国访客。court 可用纵横家姓名、短 ID 或完整 ID；'
             f'信费可查 query(panel=quote,action=letter,target=纵横家)。朝廷给纵横家的信在本回合国事后送达，纵横家回信于次回合开场送达。指定纵横家为 intelligence 的 spy 目标，{SPY_FEE} 金调查本国访客，'
             '次回合得资金来源和真实书信。接见在国事期间进行，可与纵横家当面讨论国策或改革。'
             f'第 {COURT_OPENS} 回合起，每国每回合可主动召见一人，君主与首辅共用额度。'
-            '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。结束回合前必须逐一同意或拒绝所有请见君主或首辅的申请。'
-            '纵横家可向驻在国首辅申请特许经营并缴纳冻结押金；court 的 accept_franchise/decline_franchise 批复申请，'
-            'revoke_franchise 废除并退还押金（已有产业保留但不得增建），confiscate_industry 须在无有效特许后没收全部产业。'
-            'accept_sale/decline_sale 用 building 参数批复纵横家的折价出售申请。private_industry 面板列各国私人产业。'
-            '纵横家可在获批国建设采集类与工厂类经济建筑：只付按现价金材折算的全额金币，受地形与已落成工程院影响并占建筑位。'
-            '采集产出按市价售出，70%归投资者、30%作为税上缴驻在国；工厂消耗驻在国原料和电力，每份产出的一半入国库、一半售出现金归投资者。'
-            '产出按市价计入驻在国 GDP。土地易主时，投资者若无新领主有效特许，其产业被新领主没收；有则保留。',
-            keywords=('纵横家','court','spy','接见','特许经营','私人产业','招商引资','franchise'), system=True),)
-
-    def stages(self):
-        return (Stage('native:diplomats.private-industry', self._settle_private_industry,
-                      hook='buildings.production', after=('native:buildings.produce',),
-                      provides=('diplomats.private-industry',),
-                      description='纵横家特许经营的私人产业结算收入、税收与产业账目。'),)
-
-    @staticmethod
-    def _settle_private_industry(world, context):
-        report = context.get('building_production')
-        if report is not None and getattr(report, 'private', ()):
-            world.diplomats.settle_private_industry(report.private)
+            '对方拒绝也占额度。同意纵横家发起的请见不占召见额度。结束回合前必须逐一同意或拒绝所有请见君主或首辅的申请。',
+            keywords=('纵横家','court','spy','接见'), system=True),)
 
     def player_api(self, world):
         return world.diplomats
@@ -1606,20 +1118,15 @@ class DiplomatMod(GameMod):
 
 
 def tools(runtime):
-    def court(world, actor, action: str, diplomat: str, role: str = '', amount: int = 0, text: str = '', building: int = 0):
-        return runtime.player_api(world, CAPABILITY).court(actor, action, diplomat, role=role, amount=amount, text=text, building=building)
+    def court(world, actor, action: str, diplomat: str, role: str = '', amount: int = 0, text: str = ''):
+        return runtime.player_api(world, CAPABILITY).court(actor, action, diplomat, role=role, amount=amount, text=text)
 
     def diplomat_status(world, actor):
         return wire(runtime.player_api(world, CAPABILITY).status(actor))
-
-    def private_industry(world, actor):
-        return wire(runtime.player_api(world, CAPABILITY).private_industry_status(actor))
 
     return (
         Tool('court', court, owner=CAPABILITY, api=('court',),
              description=DIPLOMAT_COURT_DESCRIPTION),
         Tool('diplomat_status', diplomat_status, owner=CAPABILITY, api=('status',), read_only=True,
-             fact=True, panel=True, description='查询可远程联系的纵横家、本国来访者的请见与资金请求，以及特许经营申请。'),
-        Tool('private_industry', private_industry, owner=CAPABILITY, api=('private_industry_status',), read_only=True,
-             fact=True, panel=True, description='查询本国特许经营的私人产业收入、税收、逐栋建筑、折价与出售申请。'),
+             fact=True, panel=True, description='查询可远程联系的纵横家，以及本国来访者的请见与资金请求。'),
     )

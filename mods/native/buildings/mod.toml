@@ -11,10 +11,11 @@ Requests = []
 
 [Capabilities]
 Needs = ["native:resource-exchange"]
-Optional = ["native:territory", "economy:valuation"]
+Optional = ["native:territory", "economy:valuation", "native:market"]
 Provides = ["native:buildings"]
 
 [Interfaces]
+"native:market" = ["quote_external"]
 "native:resource-exchange" = ["snapshot", "exchange", "exchange_batch"]
 "native:territory" = ["resolve"]
 "economy:valuation" = ["quote"]

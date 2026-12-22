@@ -8,7 +8,7 @@ from engine.resource import Resource
 from engine.runtime import ModError
 from engine.state import active_unit
 from .contracts import (EconomicFact, Money, Valuation, ValuedFact, TurnReport,
-                        PeriodReport, EconomySnapshot, integer, owner_name)
+                        PeriodReport, IndustryTurnReport, IndustryPeriodReport, EconomySnapshot, integer, owner_name)
 
 
 def add(values):
@@ -121,10 +121,27 @@ class Economy:
         output,inputs,cash,expenses,imports,exports,cumulative = self._flow(period,owner)
         spending = add(expenses.values())
         tribute=[row for row in self._rows.get((period,owner),()) if row.fact.category=='tribute']
-        return TurnReport(owner,period,output,inputs,cash,output.plus(inputs,-1),expenses['construction'],
+        base = TurnReport(owner,period,output,inputs,cash,output.plus(inputs,-1),expenses['construction'],
                           expenses['recruit'],expenses['military'],imports,exports,inventory,buildings,
                           inventory.plus(buildings),spending,cumulative,liabilities,
                           inventory.plus(buildings).plus(Money(liabilities),-1),add(row.inputs for row in tribute),add(row.outputs for row in tribute))
+
+        rows = self._rows.get((period, owner), ())
+        stock = next((r for r in rows if r.fact.category == 'private-capital'), None)
+        if stock is None:
+            return base
+        def cash(category, field):
+            return sum(dict(getattr(r.fact, field)).get(self._currency, 0)
+                       for r in rows if r.fact.category == category)
+        deposits = cash('private-capital', 'inputs')
+        local_cash = cash('private-cash', 'outputs')
+        if deposits > liabilities:raise ValueError('Missing franchise liability')
+        return IndustryTurnReport(**vars(base),
+            private_investment=add(r.inputs for r in rows if r.fact.category == 'private-investment'),
+            private_assets=stock.outputs, private_cash=local_cash,
+            domestic_assets=base.net_assets.plus(stock.outputs).plus(Money(local_cash)),
+            franchise_deposits=deposits, industry_tax=cash('industry-tax', 'outputs'),
+            private_purchases=cash('private-purchases', 'inputs'))
 
     def _publication(self, owner, period, turns, prior):
         window = [turns[(p,owner)] for p in range(max(0,period+1-self._every),period+1) if (p,owner) in turns]
@@ -140,12 +157,21 @@ class Economy:
                           if last.military.complete and last.gdp.complete and last.gdp.total>0 else None)
         if military_ratio is not None:Resource.finite_number(military_ratio)
         previous = next((row for row in reversed(prior) if row.owner==owner),None)
-        return PeriodReport(owner,min(row.period for row in window),period,len(window),last.gdp,invest,recruit,
+        base = PeriodReport(owner,min(row.period for row in window),period,len(window),last.gdp,invest,recruit,
                             last.military,imports,exports,ratio,last.inventory_assets,last.building_assets,last.total_assets,
                             growth(last.gdp.total,previous.gdp.total if previous else None),
                             growth(invest.total,previous.investment.total if previous else None),
                             growth(last.total_assets.total,previous.total_assets.total if previous else None),military_ratio,last.liabilities,last.net_assets,
                             add(row.tribute_paid for row in window),add(row.tribute_received for row in window))
+
+        if not isinstance(last, IndustryTurnReport):
+            return base
+        private = [row for row in window if isinstance(row, IndustryTurnReport)]
+        return IndustryPeriodReport(**vars(base),
+            private_investment=add(r.private_investment for r in private),
+            private_assets=last.private_assets, private_cash=last.private_cash, domestic_assets=last.domestic_assets,
+            franchise_deposits=last.franchise_deposits, industry_tax=sum(r.industry_tax for r in private),
+            private_purchases=sum(r.private_purchases for r in private))
 
     def close(self, period, liabilities=None):
         self._write();integer(period)
@@ -282,17 +308,25 @@ class Economy:
 
     @classmethod
     def _report(cls, kind, data):
+        turn = kind is TurnReport
+        extended = isinstance(data,dict) and 'private_assets' in data
+        if extended:
+            kind = IndustryTurnReport if turn else IndustryPeriodReport
         if not isinstance(data,dict) or set(data)!=set(kind.__dataclass_fields__):raise ValueError('Invalid saved report')
         values = dict(data)
         fields = ('production','inputs','gdp','investment','recruitment','military','inventory_assets',
-                  'building_assets','total_assets','spending','cumulative_spending','net_assets') if kind is TurnReport else (
+                  'building_assets','total_assets','spending','cumulative_spending','net_assets') if turn else (
                   'gdp','investment','recruitment','military','inventory_assets','building_assets','total_assets','net_assets')
+        if extended:
+            fields += ('private_assets', 'domestic_assets', 'private_investment')
+            for field in ('industry_tax', 'private_purchases', 'franchise_deposits', 'private_cash'):
+                integer(values[field])
         for field in (*fields,'tribute_paid','tribute_received'):values[field] = cls._money(values[field])
         owner_name(values['owner']);integer(values['liabilities'])
         for field in ('imports','exports'):
             Resource.finite_number(values[field])
             if values[field]<0:raise ValueError('Negative trade settlement')
-        if kind is TurnReport:
+        if turn:
             integer(values['period']);Resource.finite_number(values['cash_production'])
         else:
             integer(values['start']);integer(values['end']);integer(values['span'],1)

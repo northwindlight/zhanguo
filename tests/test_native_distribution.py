@@ -40,7 +40,7 @@ class TestNativeDistribution(unittest.TestCase):
         self.assertEqual(runtime.hooks,('cycle.start','buildings.production','relations','military.supply',
             'military.battle','military.withdraw','military.claims','succession','military.repatriate',
             'market.settlement','buildings.completion','bank.settlement','economy.reports','cycle.end'))
-        self.assertEqual(len(runtime.stage_order),18)
+        self.assertEqual(len(runtime.stage_order),19)
         self.assertTrue({'build','market','econ','bank','foreign','plan','end_turn',
             'land','view','army','news','intel','query','military','economy','relations',
             'intelligence'} <= set(runtime.tools))

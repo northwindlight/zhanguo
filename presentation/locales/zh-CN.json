@@ -680,7 +680,7 @@
   "diplomat.court.confiscate_industry": "没收私人产业",
   "diplomat.court.accept_sale": "同意收购私人产业",
   "diplomat.court.decline_sale": "拒绝收购私人产业",
-  "diplomat.result.accept_franchise": "已同意{name}的特许经营，押金{deposit}继续冻结；现在可在该国建设经济建筑。",
+  "diplomat.result.accept_franchise": "已同意{name}的特许经营，押金{deposit}已入库并计为负债；现在可在该国建设经济建筑。",
   "diplomat.result.decline_franchise": "已拒绝{name}的特许经营申请，押金{deposit}已退还。",
   "diplomat.result.revoke_franchise": "已废除{name}的特许经营，押金{deposit}已退还；现有产业仍归其所有，但禁止新增建设。",
   "diplomat.result.confiscate_industry": "已没收{name}在本国的{count}处私人产业。",

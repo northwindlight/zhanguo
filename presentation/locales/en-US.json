@@ -680,7 +680,7 @@
   "diplomat.court.confiscate_industry": "Confiscate private industry",
   "diplomat.court.accept_sale": "Accept industry purchase",
   "diplomat.court.decline_sale": "Decline industry purchase",
-  "diplomat.result.accept_franchise": "Granted {name} a franchise. The {deposit} deposit remains held; they may now build economic buildings there.",
+  "diplomat.result.accept_franchise": "Granted {name} a franchise. The treasury received {deposit} as a refundable liability; they may now build economic buildings there.",
   "diplomat.result.decline_franchise": "Declined {name}’s franchise request. The {deposit} deposit was refunded.",
   "diplomat.result.revoke_franchise": "Revoked {name}’s franchise and refunded the {deposit} deposit. Existing industry remains theirs, but no new construction is allowed.",
   "diplomat.result.confiscate_industry": "Confiscated {count} private building(s) from {name} in this country.",

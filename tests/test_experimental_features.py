@@ -31,7 +31,7 @@ class TestExperimentalFeatures(unittest.TestCase):
             with self.subTest(values=values):
                 cfg=config('mods.experimental.toml');flags=dict(zip(('council','scripts','combat_research'),values));cfg['experimental_features']=flags
                 h=GameHost.new(cfg);r=h.runtime
-                self.assertEqual(len(r.stage_order),18)
+                self.assertEqual(len(r.stage_order),19)
                 self.assertEqual('experimental:python' in r.units,flags['scripts'])
                 self.assertEqual('experimental:combat-research' in r.units,flags['combat_research'])
                 self.assertEqual('script' in r.tools,flags['scripts'])

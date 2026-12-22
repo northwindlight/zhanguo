@@ -627,6 +627,10 @@ class DiplomatSession(NativeSession):
                     return self._rejection(player, action, str(exc), 'invalid_diplomat')
             minister = self._chief_marshal(player.actor)
             as_monarch = getattr(player, 'summoning_as_monarch', False)
+            if self.runtime.dlc_enabled('franchise'):
+                from ..franchise.office import COURT_ACTIONS
+                if verb in COURT_ACTIONS and (as_monarch or hasattr(client, 'monarch') and not minister):
+                    return self._rejection(player, action, '特许经营与收购须由首辅批复。', 'minister_required')
             if verb == 'invite':
                 role = 'minister' if minister and not as_monarch else 'monarch'
                 if arguments.get('role') not in ('', None, role):
@@ -1082,7 +1086,7 @@ class DiplomatSession(NativeSession):
 
     def _host_panel(self, view, observation, host_name, *, court_audience=False, sections=None):
         facts = dict(observation['facts'])
-        for key in ('intel', 'dispatches', 'news', 'diplomat_status'):
+        for key in ('intel', 'dispatches', 'news', 'diplomat_status', 'private_industry'):
             facts.pop(key, None)
         government = facts.pop('government', None)
         if court_audience and government:

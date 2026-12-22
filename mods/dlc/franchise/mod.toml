@@ -1,0 +1,13 @@
+[Mod]
+Id = "native:franchise"
+Version = "1.0.0"
+Entry = "mods.dlc.franchise.mod:FranchiseMod"
+Requires = ["native:diplomats", "native:buildings", "native:market", "native:economy", "native:succession"]
+After = ["native:diplomats"]
+
+[Capabilities]
+Needs = ["native:diplomats", "native:nation-inspection"]
+
+[Interfaces]
+"native:diplomats" = ["prepare_industry", "settle_private_industry", "reconcile_industry", "private_industry_status"]
+"native:nation-inspection" = ["ids"]

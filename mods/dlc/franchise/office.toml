@@ -1,0 +1,29 @@
+[Mod]
+Id = "native:diplomats"
+Version = "1.2.0"
+Entry = "mods.dlc.franchise.mod:ExtendedDiplomats"
+Requires = ["native:nations", "native:buildings", "native:resources", "native:intelligence"]
+
+After = ["native:nations", "native:government", "native:intelligence", "native:economy", "native:economy-valuation"]
+
+[State]
+Owns = ["diplomats"]
+
+[Capabilities]
+Provides = ["native:diplomats"]
+Needs = ["native:nation-inspection", "native:buildings", "native:gold", "native:government", "native:intelligence", "native:economy", "economy:valuation", "native:market", "native:bank-cash"]
+
+[Interfaces]
+"native:bank-cash" = ["adjust"]
+"native:market" = ["commit_external"]
+"native:economy" = ["reports"]
+"economy:valuation" = ["quote"]
+"native:nation-inspection" = ["ids", "get"]
+"native:buildings" = ["snapshot", "resolve_site", "private_transfers", "private_holdings", "private_kinds", "private_quote", "build_private", "demolish_private", "confiscate_private", "sell_private", "private_replacement"]
+"native:gold" = ["balance", "credit", "consume"]
+"native:government" = ["period"]
+"native:intelligence" = ["emit", "receive_diplomat_letter", "spy_snapshot"]
+
+[PlayerAPI]
+Methods = ["court", "status", "private_industry_status"]
+ReadOnly = ["status", "private_industry_status"]

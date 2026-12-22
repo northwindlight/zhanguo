@@ -459,6 +459,31 @@ class TestWorldDomains(unittest.TestCase):
         self.assertEqual(w.resources.balance(C,'native:food'),before)
         self.restore(w)
 
+    def test_loot_after_clock_advance_is_private_conserved_and_not_repeated(self):
+        w=self.world()
+        self.site(w,'scenario:q',Q,1,1)
+        self.site(w,'scenario:c',C,2,1)
+        self.site(w,'scenario:c2',C,3,1)
+        w.succession.enroll(C)
+        w.territory.transfer('scenario:c',Z)
+        self.assertFalse(self.cycle(w)['conquest_loot'])
+        w.territory.transfer('scenario:c2',Q)
+        w.resources.adjust_cash('native:gold',{C:-10005})
+        before=w.resources.balance(Q,'native:wood')
+        result=self.cycle(w)
+        self.assertEqual(result['captors'],{C:Q})
+        self.assertEqual(w.resources.balance(C,'native:gold'),-5)
+        self.assertEqual(w.resources.balance(Q,'native:gold'),10000)
+        self.assertEqual(w.resources.balance(Q,'native:wood'),before+1000)
+        self.assertEqual(w.resources.balance(C,'native:wood'),0)
+        loot=[e for e in w.intelligence.records()['events'] if e.kind=='conquest-loot']
+        self.assertEqual([(e.period,e.recipients) for e in loot],[(2,(Q,))])
+        self.assertIn('木材 1000',loot[0].text)
+        self.assertEqual(w.economy.turns(Q)[-1].gdp.total,0)
+        self.restore(w)
+        self.assertFalse(self.cycle(w)['conquest_loot'])
+        self.assertEqual(w.resources.balance(Q,'native:wood'),before+1000)
+
     def test_incomplete_hall_does_not_save_enrolled_nation(self):
         w=self.world();self.site(w,'scenario:qc',Q,1,1,hall=False)
         w.buildings.seed('scenario:qc','native:town-hall',completed=False);w.succession.enroll(Q)

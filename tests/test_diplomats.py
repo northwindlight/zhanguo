@@ -461,8 +461,7 @@ class TestDiplomats(TestCase):
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertEqual(set(TOOLS),
                          {'query', 'write_letter', 'request_funds', 'request_audience', 'request_meeting',
-                          'donate', 'buy_report', 'travel', 'end_turn', 'request_franchise', 'build_industry',
-                          'demolish_industry', 'request_industry_sale'})
+                          'donate', 'buy_report', 'travel', 'end_turn'})
         stock = host.world.resources.balance(ZHOU, 'native:gold')
         self.assertTrue(turn.submit('donate', {'amount': 6})['ok'])
         self.assertEqual(host.world.resources.balance(ZHOU, 'native:gold'), stock + 6)

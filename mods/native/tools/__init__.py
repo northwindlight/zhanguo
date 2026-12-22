@@ -154,6 +154,9 @@ def build(runtime):
         _merge(panels, module.PANELS, '面板')
     if 'native:diplomats' in runtime.capabilities:
         from mods.dlc.diplomats import office, presentation
+        if runtime.dlc_enabled('franchise'):
+            from mods.dlc.franchise import mod as office
+            _merge(panels, presentation.INDUSTRY_PANELS, '面板')
         tools.extend(office.tools(runtime))
         _merge(captions, presentation.CAPTIONS, '抬头')
         _merge(receipts, presentation.RECEIPTS, '回执')

@@ -334,7 +334,7 @@ class AuditRepairs(unittest.TestCase):
             'native:army.withdraw','native:army.claims','native:succession.settle',
             'native:army.repatriate','native:market.settle','native:buildings.complete',
             'native:bank.settlement','native:economy.reports','native:intelligence.deliver',
-            'native:intelligence.events','native:government.advance'])
+            'native:intelligence.events','native:government.advance','native:succession.loot'])
 
     def test_fractional_spending_checkpoint_preserves_exact_historical_totals(self):
         from types import SimpleNamespace

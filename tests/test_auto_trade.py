@@ -125,7 +125,7 @@ class TestAutoTrading(unittest.TestCase):
         for mods in ('mods.toml','mods.experimental.toml'):
             with self.subTest(mods=mods):
                 h=GameHost.new(config(mods));api=HumanAPI(h);stages=h.runtime.stage_order[:]
-                self.assertEqual(len(stages),18)
+                self.assertEqual(len(stages),19)
                 result=api.submit(A,'auto_trade',{'resource':'food','buy_below':30,'buy_limit':10})
                 self.assertTrue(result['ok'],result)
                 self.assertEqual(h.world.resources.balance(A,'native:food'),20)

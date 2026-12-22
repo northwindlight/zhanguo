@@ -3,7 +3,8 @@ from dataclasses import dataclass
 from engine.identifiers import content_id
 from engine.resource import Resource
 
-CATEGORIES = ('production','construction','import','export','recruit','military','administration','tribute')
+CATEGORIES = ('production','construction','import','export','recruit','military','administration','tribute',
+              'private-investment','private-cash','private-capital','industry-tax','private-purchases')
 
 
 def integer(value, minimum=0):
@@ -36,6 +37,19 @@ class Valuation:
     price: int | float | None
     value: int | float | None
     source: str
+
+
+def quoted_total(values, rows):
+    """Use only a complete one-to-one market valuation of the basket."""
+    if not isinstance(rows, (tuple, list)) or len(rows) != len(values):raise ValueError('Invalid valuation result')
+    total, seen = 0.0, set()
+    for row in rows:
+        key = getattr(row, 'resource', None)
+        if key not in values or key in seen:raise ValueError('Valuation does not match resource amounts')
+        value = getattr(row, 'value', None)
+        if value is None:raise ValueError(f'资源无法按市价估值：{key}')
+        Resource.finite_number(value); total += value; seen.add(key)
+    return total
 
 
 @dataclass(frozen=True)
@@ -137,6 +151,28 @@ class PeriodReport:
     net_assets: Money = Money()
     tribute_paid: Money = Money()
     tribute_received: Money = Money()
+
+
+@dataclass(frozen=True)
+class IndustryTurnReport(TurnReport):
+    private_investment: Money = Money()
+    private_assets: Money = Money()
+    private_cash: int = 0
+    domestic_assets: Money = Money()
+    franchise_deposits: int = 0
+    industry_tax: int = 0
+    private_purchases: int = 0
+
+
+@dataclass(frozen=True)
+class IndustryPeriodReport(PeriodReport):
+    private_investment: Money = Money()
+    private_assets: Money = Money()
+    private_cash: int = 0
+    domestic_assets: Money = Money()
+    franchise_deposits: int = 0
+    industry_tax: int = 0
+    private_purchases: int = 0
 
 
 @dataclass(frozen=True)

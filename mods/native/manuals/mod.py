@@ -2,7 +2,7 @@
 from functools import cached_property
 from pathlib import Path
 
-from mods.dlc import DIPLOMATS, ORCHESTRATION
+from mods.dlc import DIPLOMATS, ORCHESTRATION, FRANCHISE
 
 from engine.runtime import GameMod
 
@@ -17,6 +17,7 @@ DOC_DIR = Path(__file__).resolve().parents[1] / 'docs'
 APPENDICES = {
     ORCHESTRATION: '附录-君主与首辅.md',
     DIPLOMATS: '附录-纵横家.md',
+    FRANCHISE: '附录-特许经营.md',
 }
 
 
