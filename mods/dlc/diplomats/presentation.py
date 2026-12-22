@@ -173,8 +173,8 @@ def personal_panel(ctx, facts, *, in_audience=False):
     if routes:
         lines.append(text('diplomat.panel.routes'))
         for route in routes.values():
-            lines.append(text('diplomat.panel.route', name=route['name'], turns=route['walk_turns'],
-                              arrival=facts['period'] + route['walk_turns']))
+            lines.append(text('diplomat.panel.route', name=route['name'], fare=ctx.money(route['fee']),
+                              turns=route['walk_turns'], arrival=facts['period'] + route['walk_turns']))
     if not in_audience and facts.get('industry_active'):
         lines.append(text('diplomat.panel.industry_help'))
     if not in_audience and journey is None:

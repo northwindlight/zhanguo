@@ -89,7 +89,7 @@ class TestDiplomatFranchise(TestCase):
 
         self.assertTrue(turn.submit('request_franchise', {'deposit': 15, 'text': '准备离境'})['ok'])
         self.assertEqual(host.diplomat_call('read', SU)['gold'], 185)
-        self.assertTrue(turn.submit('travel', {'target': QIN})['ok'])
+        self.assertTrue(turn.submit('travel', {'target': QIN, 'mode': 'walk'})['ok'])
         self.assertEqual(host.diplomat_call('read', SU)['gold'], 200)
         self.assertEqual(host.diplomat_call('read', SU)['industry']['franchises'], {})
 
@@ -476,7 +476,7 @@ class TestDiplomatFranchise(TestCase):
         self.assertEqual(before['gold'],121)
         self.assertEqual(before['accounts'][ZHOU],79-built['price'])
         host.diplomat_call('request_industry_sale', SU, ident)
-        host.diplomat_call('travel', SU, QIN)
+        host.diplomat_call('travel', SU, QIN, 'walk')
         self.assertFalse(host.diplomat_call('industry_status', SU)['pending_sales'])
         for method, args in [('request_franchise',(0,)), ('fund_industry',(1,)), ('collect_industry',(1,)),
                              ('demolish_industry',(ident,)), ('request_industry_sale',(ident,)),

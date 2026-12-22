@@ -639,7 +639,7 @@ class DiplomatOffice:
                 continue
             tx, ty = centers[actor]
             distance = max(1, ceil(hypot(tx - x, ty - y)))
-            routes[actor] = {'distance': distance, 'fee': 0, 'walk_turns': (distance + 1) // 2}
+            routes[actor] = {'distance': distance, 'fee': 3 * distance, 'walk_turns': (distance + 1) // 2}
         return routes
 
     def quote(self, ident, target):
@@ -651,18 +651,33 @@ class DiplomatOffice:
             raise ValueError('目的地须为异国，且两国均须有已落成的市政厅')
         route = routes[target]
         arrival = self._period() + route['walk_turns']
-        return {'from': person['host'], 'target': target, **route, 'arrival': arrival, 'gold': person['gold']}
+        return {'from': person['host'], 'target': target, **route, 'arrival': arrival, 'gold': person['gold'],
+                'can_pay': person['gold'] >= route['fee']}
 
-    def travel(self, ident, target):
+    def travel(self, ident, target, mode):
+        if mode not in ('paid', 'walk'):
+            raise ValueError('出行方式须为 paid（车马）或 walk（徒步），二选一。')
         self._write()
         p = self._person(ident)
         quote = self.quote(ident, target)
-        p['journey'] = {'from': p['host'], 'target': quote['target'], 'departure': self._period(),
-                        'arrival': quote['arrival'], 'letters_waiting': 0}
-        p['host'] = p['funds'] = p['audience'] = None
+        target = quote['target']
+        if mode == 'walk':
+            p['journey'] = {'from': p['host'], 'target': target, 'departure': self._period(),
+                            'arrival': quote['arrival'], 'letters_waiting': 0}
+            p['host'] = p['funds'] = p['audience'] = None
+            self._mark_departure(ident)
+            self._history(p, 'walk', source=quote['from'], target=target, arrival=quote['arrival'])
+            return {**quote, 'mode': 'walk', 'fee': 0, 'ended': True}
+        if p['gold'] < quote['fee']:
+            raise ValueError(f'车马要 {quote["fee"]} 金、个人只有 {p["gold"]} 金。可选择 mode=walk 免费徒步 {quote["walk_turns"]} 回合。')
+        self._spend(p, quote['fee'])
+        p['host'] = target
+        p['journey'] = None
+        p['funds'] = p['audience'] = None
         self._mark_departure(ident)
-        self._history(p, 'walk', source=quote['from'], target=quote['target'], arrival=quote['arrival'])
-        return {**quote, 'ended': True}
+        self._history(p, 'travel', source=quote['from'], host=target, amount=quote['fee'])
+        self._arrival_notice(ident, p, target, '乘车抵达')
+        return {**quote, 'mode': 'paid', 'gold': p['gold'], 'arrival': self._period(), 'ended': True}
 
     def write_letter(self, ident, target, text):
         self._write()

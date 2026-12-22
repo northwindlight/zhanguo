@@ -62,10 +62,10 @@ class FranchiseOffice(DiplomatOffice):
         result.pop('balance', None)
         return {**result, 'diplomat_name': self.people[ident]['name']}
 
-    def travel(self, ident, target):
+    def travel(self, ident, target, mode):
         p = self._person(ident)
         host = p['host']
-        result = super().travel(ident, target)
+        result = super().travel(ident, target, mode)
         self._withdraw_pending_franchises(p, host)
         p['industry']['sales'].clear()
         return {**result, 'gold': p['gold']}

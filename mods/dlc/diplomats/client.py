@@ -61,8 +61,8 @@ def buy_report(player, actor, target: str, turn: int | None = None):
     return player.call('buy_report', actor, target, turn)
 
 
-def travel(turn, actor, target: str):
-    result = turn.call('travel', actor, target)
+def travel(turn, actor, target: str, mode: str):
+    result = turn.call('travel', actor, target, mode)
     turn.ended = True
     return result
 
@@ -81,7 +81,7 @@ def end_turn(turn, actor, summary: str = ''):
     return {'text': summary.strip() or '结束本期活动。'}
 
 
-QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看抵达回合，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。tile、building_economics 须持当前驻在国有效特许：tile 的 arguments 传 place（地名或坐标串）或 x、y，按驻在国同款视野查看单格详情与资源容量；building_economics 的 arguments 可传 kind、level、other_slots（省略 kind 看全部），按驻在国同款口径查建筑净收益与回本 ROI。'
+QUERY_DESCRIPTION = 'state 查个人面板，host 刷新驻在国首辅面板（国策须在朝廷接见时查看），panels 列查询项，travel_quote 传 arguments.target 查看车马费 fee、徒步回合 walk_turns、徒步抵达回合 arrival 和能否支付车马 can_pay；出行时 mode 必填 paid（车马，付费当回合抵达）或 walk（徒步，免费按回合抵达），二选一，letter_quote 传 arguments.text，contacts 查可通信的国家和纵横家，meetings 查同处一国的同行和已约好的密谈，inbox 查收到的完整书信与赠金，并把来信标为已读，notices 查个人通知，history 查个人活动，memory 查近期个人记忆或传 arguments.query 搜关键词，arguments.limit 默认 3（1–8），reports 查私人已购经济报表，arguments.target 指定国家，arguments.turn 指定报表结束回合，guide 查《纵横家指南》，manual 查本局游戏说明书。tile、building_economics 须持当前驻在国有效特许：tile 的 arguments 传 place（地名或坐标串）或 x、y，按驻在国同款视野查看单格详情与资源容量；building_economics 的 arguments 可传 kind、level、other_slots（省略 kind 看全部），按驻在国同款口径查建筑净收益与回本 ROI。'
 
 
 AUDIENCE_PARAMETERS = {
@@ -107,7 +107,7 @@ TOOLS = {tool.name: tool for tool in (
     Tool('donate', donate, description='从个人钱袋向驻在国国库献金。可填 text 说明用途。'),
     Tool('buy_report', buy_report,
          description=f'从个人钱袋支付 {REPORT_FEE} 金，立即取得存续国家已发布的经济报表。target 填国家名或 contacts 中的 ID，turn 可指定报表结束回合，省略取最新一期。可免费重读；报表有采样日期，只覆盖经济、征兵和军需等历史统计，判断现役兵力和外交需另找证据。'),
-    Tool('travel', travel, description='选定存续异国，免费出发并结束本期活动。每回合走 2 格，途中自动跳过个人回合，抵达后可处理积存的来信。'),
+    Tool('travel', travel, description='选定存续异国，必须二选一：mode="paid" 支付该路线车马费，当回合抵达并结束本期活动；mode="walk" 免费徒步，每回合走 2 格，途中自动跳过个人回合，抵达后可处理积存的来信。先用 query(panel=travel_quote) 看报价。'),
     Tool('end_turn', end_turn, description='结束本期活动。summary 记录下期要跟进的承诺、收入与离境准备。'),
 )}
 
