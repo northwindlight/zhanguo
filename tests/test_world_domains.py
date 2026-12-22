@@ -272,6 +272,11 @@ class TestWorldDomains(unittest.TestCase):
         before=w.resources.balance(C,'native:food');self.cycle(w)
         self.assertEqual(w.resources.balance(C,'native:food'),before+5)
         self.assertEqual({m.kind for m in self.call(w,C,'intel')},{'letter','gift'})
+        # 收礼方还须收到一条不依赖信箱简报预算的独立近讯，且只有收礼方可见。
+        gifts=[e for e in w.runtime.player(w,C).events()['items'] if e['kind']=='gift']
+        self.assertEqual(len(gifts),1)
+        self.assertEqual(gifts[0]['details'],{'source':Q,'resource':'native:food','quantity':5,'importance':'major'})
+        self.assertFalse(any(e['kind']=='gift' for e in w.runtime.player(w,Q).events()['items']))
         w.resources.credit(C,'native:food',7)
         self.cycle(w);self.cycle(w)
         spy=next(m for m in self.call(w,Q,'intel') if m.kind=='spy')

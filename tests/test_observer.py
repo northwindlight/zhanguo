@@ -346,6 +346,10 @@ class TestObserver(unittest.TestCase):
         full=ui.message(shared,names)
         self.assertIn('共享地图',full);self.assertIn('(1, 2)',full);self.assertIn('无主',full)
         self.assertNotIn('native:',full)
+        event={'id':1,'period':2,'kind':'gift','text':'fallback','position':None,'recipients':['s:c'],
+               'details':{'source':'s:q','resource':'native:gold','quantity':10,'importance':'major'}}
+        rendered=ui.event(event,names)
+        self.assertIn('赠礼',rendered);self.assertIn('秦',rendered);self.assertIn('10黄金',rendered)
 
     def test_cli_prints_each_period_overview_once(self):
         cfg=self.cfg();cfg['max_turns']=2

@@ -39,9 +39,13 @@ class TestDiplomacyEscrow(unittest.TestCase):
         w=self.f.world();self.f.declare(w)
         before,command=self.offer(w,'pay',100);self.f.cycle(w)
         offer=w.diplomacy.snapshot(C).offers[0]
-        self.f.call(w,C,'reject_peace',offer=offer.id);self.f.cycle(w)
+        rejection=self.f.call(w,C,'reject_peace',offer=offer.id)
+        self.assertEqual(rejection.escrow,0)       # 拒绝方不应继承原求和方预扣的赔款
+        self.f.cycle(w)
         self.assertEqual(self.cash(w,Q),before-command.fee)
         self.assertTrue(w.diplomacy.war_between(Q,C));self.assertFalse(w.diplomacy.snapshot(C).offers)
+        w2=self.f.world();w2.diplomacy.restore(w.diplomacy.to_save())
+        self.assertEqual(w2.diplomacy.to_save(),w.diplomacy.to_save())
 
     def test_unanswered_pay_offer_is_auto_rejected_and_refunded(self):
         w=self.f.world();self.f.declare(w)

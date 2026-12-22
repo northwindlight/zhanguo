@@ -644,7 +644,7 @@ class Diplomacy(Vassalage):
     def _escrow(self, action, arguments, outcome):
         """提交时须随手续费预扣的赔款（付款一律预扣、回合末直接结算）。联盟表决路由（outcome 为 Vote）不预扣：
         表决通过后执行时再扣。"""
-        if isinstance(outcome,Offer) and outcome.action=='peace':return outcome.escrow
+        if action=='offer_peace' and isinstance(outcome,Offer) and outcome.action=='peace':return outcome.escrow
         if action=='accept_peace' and isinstance(outcome,War):
             o=next((o for o in self._offers if o.id==arguments.get('offer')),None)
             args=dict(o.arguments) if o else {}

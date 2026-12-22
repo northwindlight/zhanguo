@@ -111,6 +111,9 @@ class ConsoleUI(ReceiptPresentation):
         if row.get('kind')=='tribute' and isinstance(detail,dict):
             text=self.text('console.tribute',source=names.get(detail['source'],detail['source']),
                 target=names.get(detail['target'],detail['target']),resources=self.resources(detail['resources'],gold_short=False))
+        if row.get('kind')=='gift' and isinstance(detail,dict) and {'source','resource','quantity'}<=detail.keys():
+            text=self.text('console.gift_from',source=names.get(detail['source'],detail['source']),
+                values=self.resources({detail['resource']:detail['quantity']},gold_short=False))
         if row.get('kind')=='occupation' and isinstance(detail,dict) and 'previous_owner' in detail:
             if detail['previous_owner'] is not None:
                 previous=self.text('query.territory_lost',name=names.get(detail['previous_owner'],detail['previous_owner']))

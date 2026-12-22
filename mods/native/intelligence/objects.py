@@ -230,6 +230,11 @@ class Intelligence:
             sampled=map_snapshot['sampled'] if d.kind=='map' else self._period()+1
             message=Message(d.id,d.target if d.kind=='spy' else d.owner,target,d.kind,sampled,payload)
             self._remember(message)
+            if d.kind=='gift':
+                # 赠礼直接改动库存，必须另发一条收件人可见的近讯；否则信箱节被预算裁掉时，
+                # 收礼方只看到库存涨了，却不知道是谁送的。major 保证它不被近讯裁剪掉。
+                self.emit('gift', f'{d.owner} 向 {d.target} 赠送物资', parties=(d.target,),
+                          details={'source':d.owner,'resource':d.resource,'quantity':d.quantity,'importance':'major'})
             arrived.append(freeze(message));self._results.append(replace(d,status='delivered'))
         return tuple(arrived)
     def _remember(self,message):
