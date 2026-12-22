@@ -235,7 +235,7 @@ class ReceiptPresentation(QueryPresentation):
             if data.get('plan'):
                 lines.append(self.receipt_body('plan', {}, {'ok': True, 'data': data['plan']}, actor))
             return '\n'.join(lines)
-        if action == 'decide_control' and message:
+        if action in ('hand_back','request_control') and message:
             return message
         if action == 'request_control' and isinstance(data, dict):
             return self.t('orchestration.receipt_requested', '已申请从第 {start} 回合执政到第 {end} 回合，理由是{reason}。',

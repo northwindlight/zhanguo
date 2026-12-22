@@ -208,7 +208,10 @@ class ModelView:
             elif isinstance(node,list):
                 for index,value in enumerate(node):annotations(value,path+'.'+str(index))
         for schema in schemas:
-            fn=schema['function'];annotations(fn,'tools.'+fn['name'])
+            fn=schema['function']
+            # The sovereign's localized policy schema differs from the single-player tool.
+            if fn['name'] != 'plan' or self.role not in ('monarch', 'governing_monarch'):
+                annotations(fn,'tools.'+fn['name'])
             for ident,key in self.cfg.get('_content_keys',{}).items():
                 fn['description']=fn.get('description','').replace(ident,key)
             if fn['name']=='court' and self.role!='monarch':

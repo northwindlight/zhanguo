@@ -18,7 +18,7 @@ class FranchiseMod(GameMod):
 
     def rule_sections(self, world=None):
         return (RuleSection('纵横家：特许经营',
-            '首辅可与纵横家谈判招商。查 private_industry 看本国投资者、税收和收购申请。'
+            '执政者可与纵横家谈判招商。查 private_industry 看本国投资者、税收和收购申请。'
             '押金自拟，可为零。批准后入国库形成负债，撤销全额强退，允许国库为负。'
             '撤销只禁止增建，须另行没收。易主时仅持新领主有效特许者保留产业。'
             '采集经市场实售，黄金直接分成，投资者得七成，国家收三成税。工厂用当地电网及私人属地资金购料，'
@@ -72,7 +72,7 @@ def tools(runtime):
 
     return (
         Tool('court', court, owner=CAPABILITY, api=('court',),
-             description=DIPLOMAT_COURT_DESCRIPTION + '首辅查 private_industry。accept_franchise 批准入库并负债，'
+             description=DIPLOMAT_COURT_DESCRIPTION + '查 private_industry。accept_franchise 批准入库并负债，'
              'decline_franchise 拒绝解冻，revoke_franchise 撤销并强退（可透支，保留产业），'
              'confiscate_industry 无特许后另行没收。accept_sale/decline_sale 须传 building 批复收购。'),
         Tool('diplomat_status', diplomat_status, owner=CAPABILITY, api=('status',), read_only=True,

@@ -44,6 +44,12 @@ class NativeSession(NativeObserver,GridSession):
                 'ok':False,'status':'rejected','code':'monarch_required',
                 'message':'本国由君主制定国策。首辅可以用 ask_monarch 求助。','data':None}
 
+    def _end_denied(self, player, action):
+        client = self.clients.get(player.actor)
+        if getattr(getattr(client, 'monarch', None), 'awake', False):
+            return {**self._plan_denied(player, action), 'code': 'direct_rule_required',
+                    'message': '唤醒期间不能结束回合，请交还首辅或宣布亲政。'}
+
     def _publish_monarch_plan(self,player,period,arguments):
         with self.lock:
             if period!=self.clock() or not player.action_state()['can_act']:
@@ -54,16 +60,20 @@ class NativeSession(NativeObserver,GridSession):
 
     def _record_coordination(self,player,arguments,receipt):
         with self.lock:
-            if receipt['action']=='decide_control' and receipt['ok']:self._dirty()
             self.record(player,receipt['action'],arguments,receipt)
 
     def submit(self,player,action,arguments,next_submit):
         client=self.clients.get(player.actor)
+        if action == 'end_turn' and (denied := self._end_denied(player, action)):
+            return denied
         if action=='plan' and hasattr(client,'monarch') and self._publishing_monarch!=player.actor:
             return self._plan_denied(player,action)
         return super().submit(player,action,arguments,next_submit)
 
     def api_write_rejection(self,player,capability,method,action_label):
+        if (capability, method) == ('native:government', 'end_turn'):
+            if denied := self._end_denied(player, action_label):
+                return denied
         if (capability,method)==('native:government','plan') and hasattr(self.clients.get(player.actor),'monarch'):
             return self._plan_denied(player,action_label)
         return super().api_write_rejection(player,capability,method,action_label)
@@ -71,7 +81,7 @@ class NativeSession(NativeObserver,GridSession):
     def actor_model(self,actor):
         if self._publishing_monarch==actor:return self.clients[actor].monarch.cfg['model']
         client=self.clients.get(actor)
-        if hasattr(client,'monarch_in_control') and client.monarch_in_control(self.clock()):
+        if hasattr(client,'acting_monarch') and client.acting_monarch(self.clock()):
             return client.monarch.cfg['model']
         return super().actor_model(actor)
 
@@ -124,7 +134,7 @@ class NativeSession(NativeObserver,GridSession):
         period=self.clock()
         for actor,client in self.clients.items():
             term=getattr(client,'control_term',None)
-            if term and not self.roster[actor]['joined_at']<term.start<=period:
+            if term and not self.roster[actor]['joined_at']<=term.start<period:
                 raise SaveFormatError('Monarch control term is outside the saved action boundary')
 
     def after_spawn(self):
@@ -180,7 +190,7 @@ class NativeSession(NativeObserver,GridSession):
         # 并发行动期会从多个工作线程记录：地图采样与审计必须与写入串行。
         with self.lock:
             tool=self.runtime.tools.get(action) if isinstance(action,str) else None
-            game_action=isinstance(action,str) and action not in (*BUILTINS,'ask_monarch','decide_control') and (tool is None or not tool.read_only)
+            game_action=isinstance(action,str) and action not in (*BUILTINS,'ask_monarch') and (tool is None or not tool.read_only)
             if receipt and receipt.get('ok') and game_action:
                 self.world.intelligence.capture_maps()
                 if receipt.get('automatic') not in ('production_queue','auto_trades','diplomacy_finish'):

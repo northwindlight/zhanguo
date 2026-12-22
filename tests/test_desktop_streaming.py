@@ -31,7 +31,7 @@ class TestLiveDialogue(unittest.TestCase):
         ])
         client.monarch._backend=StreamingBackend([
             reply(call('query','query',panel='army'),reasoning='君主先查军力'),
-            reply(call('policy','plan',**POLICY)),
+            reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
         ])
         with tempfile.TemporaryDirectory() as d:
             def output(row):

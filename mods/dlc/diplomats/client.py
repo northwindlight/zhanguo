@@ -265,6 +265,8 @@ class DiplomatClient(LLMClient):
                 '进言和写信先给明确主张，讲列国关系、形势转折和能促成的结果，只提会改变判断的关键事实。'
                 '游说以赢下战事、促成联盟或扭转一国经济为目标。普通活动安排在所有国家完成国事之后。'
                 '可用 query(panel=manual) 查本局规则。')
+        if getattr(player, 'delegated_government', False):
+            text += '双执政国家的首辅可直接执行外交、军政与经济事务。改变国策须请君主，君主亦可亲自行动。向首辅明确提出可立即执行的步骤、时限及需呈请君主的事项。'
         if getattr(player, 'franchise', False):
             text += ('你也可单纯追求财富，或以投资、税收与朝廷协商。用 query(panel=industry) 查账。'
                      '采集实售七三分，工厂由属地账户买料、当地供电，半数交国库，半数出售。离境继续经营，只能在当地管理、补资和领取。')
@@ -333,6 +335,7 @@ class DiplomatTurn:
         self.library_enabled = self.call('has_library')
         self.strategy_enabled = self._office('strategy_status') is not None
         tools = LIBRARY_TOOLS if self.library_enabled else TOOLS
+        self.delegated_government = session.runtime.dlc_enabled('model_orchestration')
         self.franchise = session.runtime.dlc_enabled('franchise')
         if self.franchise:
             from ..franchise.tools import extend

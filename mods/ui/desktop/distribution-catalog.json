@@ -35,8 +35,8 @@
         "model_orchestration": {
           "name": "君主与首辅",
           "short_name": "君臣编排",
-          "description": "为模型国家指定独立君主。首辅负责日常行动，君主颁布国策，经首辅同意可直接执政五回合。",
-          "version": "1.0.0",
+          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。",
+          "version": "2.0.0",
           "clients": [
             "llm"
           ],
@@ -51,6 +51,20 @@
           "short_name": "纵横家",
           "description": "无地的独立模型从周王室出发，周游诸国、通过密谈向朝廷建言，并争取资助。",
           "version": "1.2.0",
+          "clients": [
+            "llm"
+          ],
+          "editions": [
+            "native",
+            "experimental"
+          ],
+          "enabled": false
+        },
+        "franchise": {
+          "name": "纵横家：特许经营",
+          "short_name": "特许经营",
+          "description": "需启用《纵横家》。申请特许、投资私人产业，按属地结算收入、原料与税款。",
+          "version": "1.0.0",
           "clients": [
             "llm"
           ],
@@ -173,8 +187,8 @@
         "model_orchestration": {
           "name": "君主与首辅",
           "short_name": "君臣编排",
-          "description": "为模型国家指定独立君主。首辅负责日常行动，君主颁布国策，经首辅同意可直接执政五回合。",
-          "version": "1.0.0",
+          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。",
+          "version": "2.0.0",
           "clients": [
             "llm"
           ],
@@ -189,6 +203,20 @@
           "short_name": "纵横家",
           "description": "无地的独立模型从周王室出发，周游诸国、通过密谈向朝廷建言，并争取资助。",
           "version": "1.2.0",
+          "clients": [
+            "llm"
+          ],
+          "editions": [
+            "native",
+            "experimental"
+          ],
+          "enabled": false
+        },
+        "franchise": {
+          "name": "纵横家：特许经营",
+          "short_name": "特许经营",
+          "description": "需启用《纵横家》。申请特许、投资私人产业，按属地结算收入、原料与税款。",
+          "version": "1.0.0",
           "clients": [
             "llm"
           ],

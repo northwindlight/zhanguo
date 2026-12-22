@@ -16,6 +16,7 @@ import uuid
 
 from scenarios.eight_nations import build_config, build
 from host import GameHost, write_json
+from mods.ui.desktop_setup import prepare_desktop
 from engine.diagnostics import exception_info, format_fault
 from presentation.context_stats import MODEL_PROTOCOLS, model_role
 
@@ -505,7 +506,7 @@ def main(argv=None):
         cfg = json.loads(Path(config_path).read_text(encoding='utf-8'))
         if os.environ.get('ZHANGUO_UI_MODS'):cfg['ui_mods'] = os.environ['ZHANGUO_UI_MODS']
         from engine.config import require_ready
-        prepared=GameHost.prepare(cfg)
+        prepared=prepare_desktop(cfg)
         if not resume:require_ready(prepared)
         with redirect_stdout(sys.stderr):
             host = GameHost.load(resume, prepared) if resume else GameHost.new(prepared)
@@ -517,7 +518,7 @@ def main(argv=None):
             raise ValueError('此入口仅自动恢复离线配置；请通过 --config 提供对局配置')
         if os.environ.get('ZHANGUO_UI_MODS'):cfg['ui_mods'] = os.environ['ZHANGUO_UI_MODS']
         from engine.config import require_ready
-        prepared=GameHost.prepare(cfg)
+        prepared=prepare_desktop(cfg)
         with redirect_stdout(sys.stderr):host = GameHost.load(resume, prepared)
         max_turns = 300
         if not host.finished() and host.clock()<max_turns:require_ready(prepared)

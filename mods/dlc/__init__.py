@@ -4,14 +4,14 @@ from engine.config import ConfigError
 ORCHESTRATION = 'model_orchestration'
 DIPLOMATS = 'diplomats'
 FRANCHISE = 'franchise'
-ORCHESTRATION_VERSION = '1.0.0'
+ORCHESTRATION_VERSION = '2.0.0'
 _LEGACY_ORCHESTRATION_VERSION = '1.0.0'
 DIPLOMAT_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 远程赠金，letter 寄信。驻在本国的纵横家可 invite 召见（其同意后开谈）、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助、spy 调查。接见自第 20 回合起在国事中进行，role 可选 monarch 或 minister。'
 CATALOG = {
     ORCHESTRATION: {
         'name': '君主与首辅',
         'short_name': '君臣编排',
-        'description': '为模型国家指定独立君主。首辅负责日常行动，君主颁布国策，经首辅同意可直接执政五回合。',
+        'description': '为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。',
         'version': ORCHESTRATION_VERSION,
         'clients': ['llm'],
         'editions': ['native', 'experimental'],

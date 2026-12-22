@@ -336,6 +336,10 @@ class LLMClient:
             record['thought_cursor']=self._opening_thought_cursor
         return record
 
+    def _yield_seat(self):
+        """A new executor will continue the turn after this paired batch."""
+        return False
+
     def _completion_action(self):return 'end_turn'
 
     def _completion_summary(self,action,receipt):
@@ -548,6 +552,9 @@ class LLMClient:
                 if emit:emit(player.action_state()['context'].get('prompt','Actor control changed'))
                 return receipts
             current_observation=player.observe()
+            if self._yield_seat():
+                ended = True
+                break
             if not current_observation['can_act']:ended=True
             if self._after_batch(player,messages,emit):
                 obs=player.observe();batch=player.events(self.state.event_cursor)

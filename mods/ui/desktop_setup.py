@@ -36,8 +36,15 @@ def catalog():
     return {'format':'zhanguo.gui-distributions/1','editions':result}
 
 
+def prepare_desktop(cfg):
+    prepared = GameHost.prepare(cfg)
+    if prepared.runtime.dlc_enabled('model_orchestration'):
+        raise ValueError('《君主与首辅》当前仅支持 CLI，请用 mp_run.py 启动。')
+    return prepared
+
+
 def validate(cfg,session=None):
-    prepared=GameHost.prepare(cfg)
+    prepared=prepare_desktop(cfg)
     if session:
         host=GameHost(prepared);host.session.restore(json.loads(Path(session).read_text(encoding='utf-8')))
         if not host.finished() and host.clock()<prepared.data.get('max_turns',300):require_ready(prepared)

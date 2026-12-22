@@ -16,7 +16,6 @@ from engine.runtime import Runtime
 from engine.session import SaveFormatError
 from host import GameHost, ROOT
 from mods.dlc import ORCHESTRATION, ORCHESTRATION_VERSION
-from mods.ui.desktop_setup import inspect_save
 from mp_run import Observer
 from tests.test_player_clients import FakeBackend, call
 
@@ -24,7 +23,7 @@ from tests.test_player_clients import FakeBackend, call
 QIN = 'scenario:qin'
 CHU = 'scenario:chu'
 ACTION_SNAPSHOT = '【本国近期行动与回执】'
-POLICY = {'direction':'先发展后择机', 'economy':'依据本国报告，先补电力与矿石',
+POLICY = {'wake_conditions':'盟约破裂或金库不足三百时立即请示','direction':'先发展后择机', 'economy':'依据本国报告，先补电力与矿石',
           'gdp_growth_pct':15.5, 'diplomacy':'争取十回合边境缓冲',
           'military':'扩军前先锁定补给，保持当前防御兵力',
           'intelligence':'先核实对方是否集结，确认后再决定动员'}
@@ -79,7 +78,7 @@ class TestOrchestration(unittest.TestCase):
                 host = GameHost.new(options)
                 self.minister.responses = [reply(call('ask','ask_monarch',reason='Request first policy')),
                                            reply(call('end','end_turn',summary='Ready to begin'))]
-                self.monarch.responses = [reply(call('policy','plan',**POLICY))]
+                self.monarch.responses = [reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
                 host.cycle()
                 first_prompt = self.minister.requests[-2][0]['content']
                 for phrase in (*expected,'query(panel=manual, doc=basics)','ask_monarch'):
@@ -91,11 +90,13 @@ class TestOrchestration(unittest.TestCase):
         self.minister.responses=[
             reply(call('buy','economy',action='buy',resource='wood',quantity=1),
                   call('ask','ask_monarch',reason='请确定本国路线')),
-            reply(call('accept','decide_control',accept=True),call('end','end_turn',summary='本期市场交易已经完成')),
+            reply(call('end','end_turn',summary='本期市场交易已经完成')),
+            reply(call('ask2','ask_monarch',reason='本期请亲政')),
         ]
         self.monarch.responses=[
             reply(call('army','query',panel='army'),call('bad','query',panel='missing')),
-            reply(call('ask','request_control',reason='下期主持建设'),call('plan','plan',**POLICY)),
+            reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
+            reply(call('direct','request_control',reason='本期主持建设')),
             reply(call('buy','economy',action='buy',resource='wood',quantity=2),
                   call('end','end_turn',summary='任内已实施采购')),
         ]
@@ -133,7 +134,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual([(row['phase'],row['step'],row['hit'],row['miss']) for row in king],
                          [('opening',1,10,2),('followup',2,10,2)])
         failures=[row for row in traces if row['event']=='tool_rejected']
-        self.assertTrue(any(row['action']=='query' and row['code']=='invalid_arguments' for row in failures))
+        self.assertTrue(any(row['action']=='query' and row['code']=='domain_rejected' for row in failures))
 
     def test_roles_share_a_view_and_audit_receipts_without_crossing_conversations(self):
         host=GameHost.new(cfg());player=host.player(QIN)
@@ -150,7 +151,7 @@ class TestOrchestration(unittest.TestCase):
             reply(call('read','query',panel='econ'),call('log','action_log',limit=2),
                   call('badwrite','economy',action='buy',resource='wood',quantity=100),
                   call('partial','plan',direction='少了四项')),  # Must retry.
-            reply(call('policy','plan',**POLICY),call('second','plan',**{**POLICY,'direction':'同批不应覆盖'}),
+            reply(call('policy','plan',**POLICY),call('second','plan',**{**POLICY,'direction':'同批不应覆盖'}),call('return','hand_back',summary='请按国策执行'),
                   content='君主的私有正文',reasoning='君主的私有思考'),
         ]
         client=host.clients[QIN]
@@ -171,7 +172,8 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn('ask_monarch',self.minister.tools[0])
         self.assertNotIn('plan',self.minister.tools[0])
         self.assertEqual(set(self.monarch.tools[0]['plan']['parameters']['required']),set(POLICY))
-        self.assertNotIn('economy',self.monarch.tools[0])
+        self.assertIn('economy',self.monarch.tools[0])
+        self.assertIn('唤醒条件',self.monarch.tools[0]['plan']['description'])
         self.assertNotIn('end_turn',self.monarch.tools[0])
         self.assertNotIn('memory_search',self.monarch.tools[0])
         brief=self.monarch.requests[0][-1]['content']
@@ -196,7 +198,7 @@ class TestOrchestration(unittest.TestCase):
         host = GameHost.new(options)
         player = host.player(QIN)
         client = host.clients[QIN]
-        self.monarch.responses = [reply(call('initial','plan',**POLICY))]
+        self.monarch.responses = [reply(call('initial','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         self.assertTrue(client.consult(player,'开局定策')['ok'])
         receipt = player.submit('economy',{'action':'auto_trade','resource':'wood',
                                 'buy_below':60,'buy_limit':20,'reserve_gold':30,'max_buy_price':3.5})
@@ -218,8 +220,8 @@ class TestOrchestration(unittest.TestCase):
         settlement = next(row for row in client.action_log if row['receipt'].get('automatic')=='auto_trades')
         self.monarch.responses = [
             reply(call('page','action_log',after=first-1)),
-            reply(call('update','plan',**POLICY)),
-            reply(call('follow','plan',**POLICY)),
+            reply(call('update','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
+            reply(call('follow','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
         ]
         self.assertTrue(client.consult(player,'根据已执行行动复核经济路线')['ok'])
         opening = self.monarch.requests[1][-1]['content']
@@ -265,7 +267,7 @@ class TestOrchestration(unittest.TestCase):
                              'buy_below':60,'buy_limit':20,'reserve_gold':30,'max_buy_price':3.5})['ok'])
         self.minister.responses=[reply(call('ask','ask_monarch',reason='开局定调')),
                                  reply(call('end','end_turn',summary='按新国策完成行动'))]
-        self.monarch.responses=[reply(call('audit','action_log',after=59,limit=1)),reply(call('policy','plan',**POLICY))]
+        self.monarch.responses=[reply(call('audit','action_log',after=59,limit=1)),reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         host.cycle()
         self.assertEqual(client.action_log[59]['receipt'],receipt)
         for state in (client.state,client.monarch.state):
@@ -302,7 +304,7 @@ class TestOrchestration(unittest.TestCase):
         self.minister.responses = [reply(call('ask','ask_monarch',reason='查证后定策')),
                                   reply(call('end','end_turn',summary='按国策推进'))]
         self.monarch.responses = [reply(call('history','monarch_history',period=0)),
-                                  reply(call('policy','plan',**POLICY))]
+                                  reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         host.cycle()
         king = host.clients[QIN].monarch
         self.assertEqual(king.state.replay[0]['messages'], original)
@@ -335,9 +337,9 @@ class TestOrchestration(unittest.TestCase):
         options['ctx_old_reasoning'] = 'strip'
         host = GameHost.new(options)
         self.monarch.responses = [
-            reply(call('first','plan',**POLICY),content='先发展',reasoning='下次也保留的推理'),
-            reply(call('second','plan',**POLICY),content='维持路线',reasoning='本次推理'),
-            reply(call('third','plan',**POLICY)),
+            reply(call('first','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'),content='先发展',reasoning='下次也保留的推理'),
+            reply(call('second','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'),content='维持路线',reasoning='本次推理'),
+            reply(call('third','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
         ]
         for reason in ('首次议事','核实边境','复核进度'):
             if host.clock() == 1:
@@ -390,29 +392,24 @@ class TestOrchestration(unittest.TestCase):
             self.assertFalse(changed['same_header'])
             self.assertEqual(changed['common_messages'], 0)
 
-    def test_monarch_keeps_tool_prefix_when_control_request_is_unavailable(self):
+    def test_audience_summons_has_the_same_authority(self):
         host = GameHost.new(cfg())
         client = host.clients[QIN]
         player = host.player(QIN)
         self.monarch.responses = [
-            reply(call('policy','plan',**POLICY)),
-            reply(call('blocked','request_control',reason='尝试接管')),
-            reply(call('policy-2','plan',**POLICY)),
+            reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
+            reply(call('rule','request_control',reason='亲自执行外交战略')),
         ]
         self.assertTrue(client.consult(player,'制定开局路线')['ok'])
         self.assertTrue(client.consult(player,'接见后复核路线',meeting=lambda: '')['ok'])
-        first, second = self.monarch.requests[:2]
         self.assertEqual(self.monarch.tools[0], self.monarch.tools[1])
-        self.assertEqual(first, second[:len(first)])
-        self.assertIn('本次议事不接受接管申请', second[-1]['content'])
-        self.assertIn('本次议事不接受接管申请', self.monarch.requests[2][-1]['content'])
-        self.assertIsNone(client._pending_control)
+        self.assertEqual(client.control_term.start, 0)
 
     def test_twenty_rounds_quota_and_gate_survive_save_and_reload(self):
         options=cfg();host=GameHost.new(options)
         client=host.clients[QIN]
-        self.monarch.responses=[reply(call('query','query',panel='bank')) for _ in range(19)]+[reply(call('plan','plan',**POLICY))]
-        self.monarch.responses += [reply(call('plan','plan',**POLICY)),reply(call('plan','plan',**POLICY))]
+        self.monarch.responses=[reply(call('query','query',panel='bank')) for _ in range(19)]+[reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
+        self.monarch.responses += [reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         for _ in range(4):
             self.minister.responses.append(reply(call('ask','ask_monarch',reason='请求定调')))
         self.minister.responses.append(reply(call('end','end_turn',summary='执行国策并记录实际进展')))
@@ -439,7 +436,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertFalse(denied['ok'])
             self.assertEqual(client._budget(10)['remaining'],3)
             self.minister.responses=[reply(call('ask','ask_monarch',reason='国策已到期')),reply(call('end','end_turn',summary='按新国策继续实施'))]
-            self.monarch.responses=[reply(call('p','plan',**POLICY))]
+            self.monarch.responses=[reply(call('p','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
             host.cycle()
             self.assertEqual(host.player(QIN).query('government')['plan']['valid_until'],19)
             brief=self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT,1)[0]
@@ -473,7 +470,7 @@ class TestOrchestration(unittest.TestCase):
         first='已完整提交的国策'
         changed='中断回合发布的国策'
         def plan(text):
-            return reply(call('plan','plan',**{**POLICY,'direction':text}))
+            return reply(call('plan','plan',**{**POLICY,'direction':text}),call('return','hand_back',summary='请按国策执行'))
         def prepare_request(*, finish):
             self.minister.responses=[reply(call('ask','ask_monarch',reason='请定国策'))]
             if finish:self.minister.responses.append(reply(call('end','end_turn',summary='首辅完成本回合')))
@@ -515,49 +512,43 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(GameHost.load(path,options).clients[QIN].requests,[0,1])
             self.assertEqual(stale.read_text(),'[0,1,1]')
 
-    def test_accepted_control_starts_next_turn_last_five_and_returns_action_history(self):
-        options=cfg();host=GameHost.new(options)
-        self.minister.responses=[
-            reply(call('premature','decide_control',accept=True)),
-            reply(call('ask','ask_monarch',reason='请决定如何优先扩产'),call('blind','decide_control',accept=True)),
-            reply(call('accept','decide_control',accept=True),call('again','decide_control',accept=True),
-                  call('buy','economy',action='buy',resource='wood',quantity=1),
-                  call('end','end_turn',summary='首辅完成当前回合')),
-        ]
-        self.monarch.responses=[reply(call('request','request_control',reason='亲自推进建设和采购'),call('plan','plan',**POLICY))]
-        first=host.cycle()
-        decisions=[r for r in first if r['action']=='decide_control']
-        self.assertEqual([r['ok'] for r in decisions],[False,False,True,False])
-        offer=next(r['data']['control_request'] for r in first if r['action']=='ask_monarch')
-        self.assertEqual((offer['start'],offer['end']),(1,5))
-        self.assertEqual([row['model'] for row in host.audit if row['actor']==QIN and row['action']=='economy'],['minister-a'])
-        self.assertEqual(host.clock(),1)
-
-        self.monarch.responses=[reply(call('revise','plan',**{**POLICY,'details':'推进建设和采购'}))]
-        for period in range(1,6):
-            self.monarch.responses.append(reply(call('buy','economy',action='buy',resource='wood',quantity=period),
+    def test_immediate_control_lasts_five_including_summons_and_returns_history(self):
+        options=cfg()
+        host=GameHost.new(options)
+        self.minister.responses=[reply(call('ask','ask_monarch',reason='请决定如何优先扩产'),
+                                       call('veto','decide_control',accept=False),
+                                       call('buy','economy',action='buy',resource='wood',quantity=50))]
+        self.monarch.responses=[reply(call('request','request_control',reason='亲自推进建设和采购')),
+                                reply(call('plan','plan',**dict(POLICY)))]
+        for period in range(5):
+            self.monarch.responses.append(reply(call('buy','economy',action='buy',resource='wood',quantity=period+1),
                                                call('end','end_turn',summary=f'君主任内第 {period} 回合买木'),
                                                content='只给君主重播的正文',reasoning='只给君主重播的思考'))
         with TemporaryDirectory() as tmp:
             path=Path(tmp)/'session.json'
-            for period in range(1,6):
+            for period in range(5):
                 self.assertEqual(host.clock(),period)
                 receipts=host.cycle()
                 self.assertTrue(any(r['actor']==QIN and r['action']=='end_turn' and r['ok'] for r in receipts))
+                if period==0:
+                    self.assertNotIn('decide_control',self.minister.tools[0])
+                    self.assertFalse(next(r for r in receipts if r['action']=='decide_control')['ok'])
+                    term=next(r for r in receipts if r['action']=='ask_monarch')['data']['control_term']
+                    self.assertEqual((term['start'],term['end']), (0,4))
                 if period==2:
                     host.save(path)
                     host=GameHost.load(path,options)
                     self.assertTrue(host.clients[QIN].monarch_in_control(3))
             host.save(path)
             host=GameHost.load(path,options)
-        self.assertEqual(host.clock(),6)
-        self.assertEqual(len(self.minister.requests),3)
+        self.assertEqual(host.clock(),5)
+        self.assertEqual(len(self.minister.requests),1)
         self.assertEqual(len(self.monarch.requests),7)
         self.assertIn('economy',self.monarch.tools[-1]);self.assertNotIn('decide_control',self.monarch.tools[-1])
         self.assertNotIn('request_control',self.monarch.tools[-1]);self.assertNotIn('ask_monarch',self.monarch.tools[-1])
         self.assertEqual(host.clients[QIN].requests,[0])
         self.assertEqual([row['model'] for row in host.audit if row['actor']==QIN and row['action']=='economy'],
-                         ['minister-a']+['monarch-b']*5)
+                         ['monarch-b']*5)
 
         self.minister.responses=[reply(call('history','control_history',after=0,limit=2)),
                                  reply(call('end','end_turn',summary='首辅接手并核实任内回执'))]
@@ -565,37 +556,36 @@ class TestOrchestration(unittest.TestCase):
         handover=self.minister.requests[-2][-1]['content']
         self.assertIn('【首辅接手】',handover)
         self.assertIn('control_history',handover)
-        self.assertIn('第 5 回合：君主任内第 5 回合买木',handover)
+        self.assertIn('第 4 回合：君主任内第 4 回合买木',handover)
         self.assertNotIn('"quantity":5',handover)
         for private in ('只给君主重播的正文','只给君主重播的思考'):
             self.assertNotIn(private,handover)
         history=next(r['data'] for r in resumed if r['action']=='control_history')
-        self.assertEqual([row['period'] for row in history['records']],[1,1])
+        self.assertEqual([row['period'] for row in history['records']],[0,0])
         self.assertEqual(history['next_after'],2)
         self.assertTrue(history['has_more'])
         self.assertEqual(next(row['model'] for row in reversed(host.audit) if row['actor']==QIN),'minister-a')
 
-    def test_decline_or_silence_does_not_grant_control(self):
-        for answer in (None,False):
-            with self.subTest(answer=answer):
-                options=cfg();host=GameHost.new(options)
-                self.minister.responses=[reply(call('ask','ask_monarch',reason='确定首期国策')),
-                                         reply(call('end','end_turn',summary='本期按国策筹备'))]
-                self.monarch.responses=[reply(call('plan','plan',**POLICY))]
-                host.cycle()
-                tools=[] if answer is None else [call('decline','decide_control',accept=answer)]
-                self.minister.responses=[reply(call('ask','ask_monarch',reason='请复核当前路线')),
-                                         reply(*tools,call('end','end_turn',summary='继续完成筹备'))]
-                self.monarch.responses=[reply(call('request','request_control',reason='希望亲自安排矿场'))]
-                receipts=host.cycle()
-                self.assertTrue(next(r for r in receipts if r['action']=='ask_monarch')['ok'])
-                self.assertIsNone(host.clients[QIN].control_term)
-                self.minister.responses=[reply(call('late','decide_control',accept=True),
-                                              call('end','end_turn',summary='首辅继续执行国策'))]
-                later=host.cycle()
-                self.assertEqual(next(r for r in later if r['action']=='decide_control')['code'],'no_control_request')
-                self.assertEqual(next(row['model'] for row in reversed(host.audit) if row['actor']==QIN),'minister-a')
-                self.assertIsNone(host.clients[QIN].control_term)
+    def test_plan_does_not_end_control_and_handoff_is_final(self):
+        host=GameHost.new(cfg())
+        self.minister.responses=[reply(call('ask','ask_monarch',reason='请亲自落实')),
+                                 reply(call('end','end_turn',summary='已接手并完成其余国事'))]
+        self.monarch.responses=[
+            reply(call('missing','plan',**{k:v for k,v in POLICY.items() if k!='wake_conditions'})),
+            reply(call('policy','plan',**dict(POLICY))),
+            reply(call('early','end_turn',summary='不能越权结束'),
+                  call('buy','economy',action='buy',resource='wood',quantity=2)),
+            reply(call('return','hand_back',summary='已买木头，安排建设'),
+                  call('late','economy',action='buy',resource='wood',quantity=10))]
+        host.cycle()
+        self.assertEqual(len(self.monarch.requests),4)
+        self.assertIn('已买木头，安排建设',str(self.minister.requests[-1]))
+        self.assertIn('木头×2', str(self.minister.requests[-1]))
+        self.assertIn(POLICY['wake_conditions'],str(self.minister.requests[-1]))
+        self.assertEqual([(r['action'],r['model']) for r in host.audit
+                          if r['actor']==QIN and r['action'] in ('plan','economy','end_turn')],
+                         [('plan','monarch-b'),('economy','monarch-b'),('end_turn','minister-a')])
+        self.assertIsNone(host.clients[QIN].control_term)
 
     def test_previous_orchestration_save_loads_without_a_control_term(self):
         options=cfg();data=GameHost.new(options).to_save()
@@ -610,15 +600,15 @@ class TestOrchestration(unittest.TestCase):
         host=GameHost.new(cfg())
         self.minister.responses=[reply(call('ask','ask_monarch',reason='首次定策'))]
         self.minister.responses.extend(reply(call('end','end_turn',summary='继续按当前国策发展')) for _ in range(9))
-        self.monarch.responses=[reply(call('plan','plan',**POLICY))]
+        self.monarch.responses=[reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         for _ in range(9):host.cycle()
         self.minister.responses=[reply(call('ask','ask_monarch',reason='国策将到期，请调整')),
                                  reply(call('consent','decide_control',accept=True),call('end','end_turn',summary='首辅完成最后一期'))]
-        self.monarch.responses=[reply(call('offer','request_control',reason='亲自落实下阶段投资'))]
+        self.monarch.responses=[reply(call('offer','request_control',reason='亲自落实下阶段投资')), reply(call('direct','end_turn',summary='核实完毕，下期更新国策'))]
         host.cycle()
         self.assertEqual(host.clock(),10)
         self.monarch.responses=[reply(call('early','end_turn',summary='尝试用到期国策结束')),
-                                reply(call('plan','plan',**POLICY)),
+                                reply(call('plan','plan',**dict(POLICY))),
                                 reply(call('end','end_turn',summary='颁布新国策并完成本回合'))]
         receipts=[r for r in host.cycle() if r['actor']==QIN]
         self.assertEqual([(r['action'],r['ok']) for r in receipts],[('end_turn',False),('plan',True),('end_turn',True)])
@@ -633,7 +623,7 @@ class TestOrchestration(unittest.TestCase):
         denied=player.call_api('native:government','plan',{'text':'伪造'},action_label='script_plan')
         self.assertEqual((denied['code'],denied['action']),('monarch_required','script_plan'))
         self.minister.responses=[reply(call('ask','ask_monarch',reason='请颁布国策')),reply(call('end','end_turn',summary='按国策完成当前准备'))]
-        self.monarch.responses=[reply(call('plan','plan',**POLICY))]
+        self.monarch.responses=[reply(call('plan','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
         self.assertTrue(host.clients[QIN].play(player)[-1]['ok'])
         self.assertTrue(host.player(CHU).submit('plan',{'text':'保障国内补给'})['data']['approved'])
 
@@ -670,37 +660,19 @@ class TestOrchestration(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError,'冲突'):
             GameHost.prepare({**options,'dlc':[]})
 
-    def test_legacy_manifest_and_config_resume_with_the_same_dlc_contract(self):
-        for experimental in (False,True):
-            with self.subTest(experimental=experimental),TemporaryDirectory() as tmp:
-                options=cfg(experimental=experimental)
-                host=GameHost.new(options)
-                data=deepcopy(host.to_save())
-                saved_dlc=data['dependencies']['distribution']
-                saved_dlc.pop('DLC')
-                saved_dlc['Features'][ORCHESTRATION]=True
-                path=Path(tmp)/'session.json';path.write_text(json.dumps(data))
-                legacy_config=Path(tmp)/'config.json'
-                legacy={**options,'experimental_features':{ORCHESTRATION:True}}
-                del legacy['dlc']
-                legacy_config.write_text(json.dumps(legacy))
-                info=inspect_save(path,legacy_config)
-                self.assertTrue(info['can_resume'])
-                self.assertEqual(info['dlc'],{ORCHESTRATION:ORCHESTRATION_VERSION})
-                expected=host.to_save()
-                self.assertEqual(GameHost.load(path,legacy).to_save(),expected)
-                self.assertEqual(GameHost.load(path,options).to_save(),expected)
-                self.assertEqual(json.loads(path.read_text()),data)
-
-                invalid=cfg(experimental=experimental)
-                invalid['dlc']=[]
-                del invalid['nations'][0]['monarch']
-                with self.assertRaises(SaveFormatError):
-                    GameHost.load(path,invalid)
-                saved_dlc['Version']='unsupported'
+    def test_cli_only_and_previous_dependency_rejected(self):
+        from mods.ui.desktop_setup import validate
+        for experimental in (False, True):
+            options=cfg(experimental=experimental)
+            with self.assertRaisesRegex(ValueError,'CLI'):
+                validate(options)
+            with TemporaryDirectory() as tmp:
+                data=GameHost.new(options).to_save()
+                data['dependencies']['distribution']['DLC'][ORCHESTRATION]='1.0.0'
+                path=Path(tmp)/'session.json'
                 path.write_text(json.dumps(data))
                 with self.assertRaises(SaveFormatError):
-                    GameHost.load(path,legacy)
+                    GameHost.load(path,options)
 
 
 if __name__=='__main__':unittest.main()

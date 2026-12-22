@@ -627,10 +627,6 @@ class DiplomatSession(NativeSession):
                     return self._rejection(player, action, str(exc), 'invalid_diplomat')
             minister = self._chief_marshal(player.actor)
             as_monarch = getattr(player, 'summoning_as_monarch', False)
-            if self.runtime.dlc_enabled('franchise'):
-                from ..franchise.office import COURT_ACTIONS
-                if verb in COURT_ACTIONS and (as_monarch or hasattr(client, 'monarch') and not minister):
-                    return self._rejection(player, action, '特许经营与收购须由首辅批复。', 'minister_required')
             if verb == 'invite':
                 role = 'minister' if minister and not as_monarch else 'monarch'
                 if arguments.get('role') not in ('', None, role):
@@ -1173,6 +1169,8 @@ class DiplomatSession(NativeSession):
                           '用结束工具结束会谈。'
                           '开口先给明确主张，再讲它如何改变国势和列国站队。只提足以左右判断的依据。'
                           '直指对方在国策上的误判，可引经据典、用夸张的比喻说明利害。争取一项能兑现的决定。')
+        if hasattr(national, 'monarch'):
+            visitor_system += '首辅掌日常行政，可当场安排外交。转变国策须请君主，君主可亲自行动。说清具体行动、时限和需要谁决定。'
         if role == 'monarch':
             visitor_system += ('见君主要谈霸业与列国攻守。若议战事，直接断能不能打、都城要不要留兵、是否举债，'
                                '再讲为什么、何时出手。把建设顺序与部队部署交给首辅。'
