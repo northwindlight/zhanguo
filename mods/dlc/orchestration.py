@@ -12,8 +12,8 @@ from clients.provider import EndpointError
 from engine.session import SaveFormatError
 
 
-HELP_WINDOW = 10
-HELP_LIMIT = 3
+HELP_COOLDOWNS = (10, 12, 15)
+HELP_LIMIT = len(HELP_COOLDOWNS)
 MONARCH_STEPS = 20
 CONTROL_TURNS = 5
 LOG_PAGE = 40
@@ -57,9 +57,17 @@ def valid_reason(reason):
 
 
 def valid_requests(requests):
-    return (isinstance(requests,list) and len(requests)<=HELP_LIMIT
-            and all(type(period) is int and period>=0 for period in requests)
-            and requests==sorted(requests))
+    return (isinstance(requests,list) and len(requests)==HELP_LIMIT
+            and all(period is None or type(period) is int and period>=0 for period in requests))
+
+
+def migrate_requests(requests):
+    """v3 stored sorted usage periods; keep their order across the three cooldown slots."""
+    if (not isinstance(requests,list) or len(requests)>HELP_LIMIT
+            or any(type(period) is not int or period<0 for period in requests)
+            or requests!=sorted(requests)):
+        raise SaveFormatError('Invalid monarch assistance budget')
+    return [*requests, *(None for _ in range(HELP_LIMIT-len(requests)))]
 
 
 def schema(name, description, properties, required=()):
@@ -354,22 +362,24 @@ class MonarchClient(LLMClient):
 
 
 class OrchestratedClient(LLMClient):
-    version = 'orchestration/3'
+    version = 'orchestration/4'
 
     def __init__(self, cfg, *, record=None, ui, publish_plan, record_coordination, begin_consultation,
                  backend=None, monarch_backend=None):
         restored = record['state'] if record else None
+        version = record['version'] if record else None
         if record:
             fields = {'minister','monarch','requests','action_log'}
-            if record['version']==self.version:fields.add('control_term')
-            if record['version'] not in ('orchestration/1',self.version) or not isinstance(restored,dict) or restored.keys()!=fields:
+            if version in ('orchestration/3',self.version):fields.add('control_term')
+            if version not in ('orchestration/1','orchestration/3',self.version) or not isinstance(restored,dict) or restored.keys()!=fields:
                 raise SaveFormatError('Invalid orchestration client state')
         state = LLMState.from_save(restored['minister']) if restored is not None else None
         super().__init__(cfg, state=state, ui=ui, backend=backend, role='minister')
         self._legacy_replay = restored is not None
         self.record_coordination = record_coordination
         self.begin_consultation = begin_consultation
-        self.requests = deepcopy(restored['requests']) if restored is not None else []
+        self.requests = (migrate_requests(restored['requests']) if version != self.version
+                         else deepcopy(restored['requests'])) if restored is not None else [None]*HELP_LIMIT
         self.action_log = deepcopy(restored['action_log']) if restored is not None else []
         self.control_term = ControlTerm.from_save(restored.get('control_term')) if restored is not None else None
         if not valid_requests(self.requests):
@@ -481,14 +491,18 @@ class OrchestratedClient(LLMClient):
         return super()._system(player)+'\n'+self.ui.text('orchestration.minister_control_guidance')
 
     def _budget(self, period):
-        recent = [used for used in self.requests if period-used<HELP_WINDOW]
-        restores = [used+HELP_WINDOW for used in recent]
-        return {'remaining':HELP_LIMIT-len(recent),'used_periods':recent,'restore_periods':restores,
+        cooling = []
+        for used,cooldown in zip(self.requests,HELP_COOLDOWNS):
+            if used is not None and period-used<cooldown:
+                cooling.append((used,used+cooldown))
+        restores = sorted(ready for _,ready in cooling)
+        return {'remaining':HELP_LIMIT-len(cooling),
+                'used_periods':sorted(used for used,_ in cooling),
+                'restore_periods':restores,
                 'next_restore_period':restores[0] if restores else None}
 
     def _budget_text(self, budget):
-        return self.ui.text('orchestration.budget',remaining=budget['remaining'],limit=HELP_LIMIT,window=HELP_WINDOW,
-                            used=', '.join(map(str,budget['used_periods'])) or '—',
+        return self.ui.text('orchestration.budget',remaining=budget['remaining'],limit=HELP_LIMIT,
                             restores=', '.join(map(str,budget['restore_periods'])) or '—')
 
     def _tail(self, obs, batch, tool_tokens):
@@ -545,13 +559,14 @@ class OrchestratedClient(LLMClient):
         period = player.query('government')['period']
         if not player.action_state()['can_act']:
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.inactive'),code='unavailable_action')
-        self.requests = [used for used in self.requests if period-used<HELP_WINDOW]
-        if len(self.requests)>=HELP_LIMIT:
+        slot = next((index for index,(used,cooldown) in enumerate(zip(self.requests,HELP_COOLDOWNS))
+                     if used is None or period-used>=cooldown), None)
+        if slot is None:
             budget = self._budget(period)
             return local_receipt(player,period,'ask_monarch',self._budget_text(budget),code='help_limit',data=budget)
         if not self.begin_consultation(player,period):
             return local_receipt(player,period,'ask_monarch',self.ui.text('orchestration.inactive'),code='unavailable_action')
-        self.requests.append(period)
+        self.requests[slot] = period
         if self._emit:self._emit(self.ui.text('orchestration.called',model=self.monarch.cfg['model']))
         budget = self._budget(period)
         start = len(self.action_log)

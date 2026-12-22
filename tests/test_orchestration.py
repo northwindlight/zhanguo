@@ -405,6 +405,30 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(self.monarch.tools[0], self.monarch.tools[1])
         self.assertEqual(client.control_term.start, 0)
 
+    def test_wake_opportunities_have_independent_ten_twelve_fifteen_cooldowns(self):
+        options=cfg();host=GameHost.new(options);client=host.clients[QIN]
+        self.assertEqual(client._budget(0)['remaining'],3)
+        # Three uses on turn 0 occupy the 10-, 12-, and 15-turn slots in order.
+        client.requests=[0,0,0]
+        self.assertEqual(client._budget(9)['remaining'],0)
+        self.assertEqual(client._budget(10)['remaining'],1)
+        self.assertEqual(client._budget(10)['restore_periods'],[12,15])
+        self.assertEqual(client._budget(12)['remaining'],2)
+        self.assertEqual(client._budget(14)['remaining'],2)
+        self.assertEqual(client._budget(15)['remaining'],3)
+        # Cooldowns are measured from each use, not from fixed multiples of the round.
+        client.requests=[5,6,7]
+        self.assertEqual(client._budget(14)['remaining'],0)
+        self.assertEqual(client._budget(14)['restore_periods'],[15,18,22])
+        self.assertEqual(client._budget(15)['remaining'],1)
+        self.assertEqual(client._budget(18)['remaining'],2)
+        self.assertEqual(client._budget(22)['remaining'],3)
+        # Version-3 saves stored one sorted usage list; migrate it without losing uses.
+        from mods.dlc.orchestration import migrate_requests
+        self.assertEqual(migrate_requests([0,1]),[0,1,None])
+        self.assertEqual(migrate_requests([0,0,0]),[0,0,0])
+        self.assertEqual(migrate_requests([]),[None,None,None])
+
     def test_twenty_rounds_quota_and_gate_survive_save_and_reload(self):
         options=cfg();host=GameHost.new(options)
         client=host.clients[QIN]
@@ -434,10 +458,12 @@ class TestOrchestration(unittest.TestCase):
             player=host.player(QIN)
             denied=player.submit('end_turn',{'summary':'仍需先获得有效国策'})
             self.assertFalse(denied['ok'])
-            self.assertEqual(client._budget(10)['remaining'],3)
+            self.assertEqual(client._budget(10)['remaining'],1)
+            self.assertEqual(client._budget(10)['restore_periods'],[12,15])
             self.minister.responses=[reply(call('ask','ask_monarch',reason='国策已到期')),reply(call('end','end_turn',summary='按新国策继续实施'))]
             self.monarch.responses=[reply(call('p','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))]
             host.cycle()
+            self.assertEqual(client.requests,[10,0,0])
             self.assertEqual(host.player(QIN).query('government')['plan']['valid_until'],19)
             brief=self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT,1)[0]
             self.assertIn('【国策规划】',brief)
@@ -455,7 +481,7 @@ class TestOrchestration(unittest.TestCase):
             client.play(player,max_steps=2,on_result=lambda _,__,receipt:seen.append(receipt))
         self.assertEqual(len(self.monarch.requests),20)
         self.assertEqual(seen[0]['code'],'monarch_no_plan')
-        self.assertEqual(client.requests,[0])
+        self.assertEqual(client.requests,[0,None,None])
         self.assertTrue(player.action_state()['can_act'])
         self.assertIsNone(player.query('government')['plan'])
         self.minister.responses=[reply(call('ask','ask_monarch',reason='再次请求定调'))]
@@ -463,7 +489,7 @@ class TestOrchestration(unittest.TestCase):
             with self.assertRaises(RuntimeError):client.play(player,max_steps=1,on_result=lambda _,__,receipt:seen.append(receipt))
         self.assertEqual(seen[-1]['code'],'monarch_endpoint')
         self.assertNotIn('私有错误正文',str(seen))
-        self.assertEqual(client.requests,[0,0])
+        self.assertEqual(client.requests,[0,0,None])
 
     def test_interrupted_consultation_rolls_back_quota_and_policy_together(self):
         options=cfg();host=GameHost.new(options)
@@ -484,11 +510,11 @@ class TestOrchestration(unittest.TestCase):
             original=path.read_bytes()
             self.assertEqual(set(Path(tmp).iterdir()),{path})
             prior_policy=host.player(QIN).query('government')['plan']
-            self.assertEqual(host.clients[QIN].requests,[0])
+            self.assertEqual(host.clients[QIN].requests,[0,None,None])
 
             prepare_request(finish=False);self.monarch.responses=[plan(changed)]
             with self.assertRaises(KeyboardInterrupt):host.cycle(on_call=interrupt)
-            self.assertEqual(host.clients[QIN].requests,[0,1])
+            self.assertEqual(host.clients[QIN].requests,[0,1,None])
             self.assertNotEqual(host.player(QIN).query('government')['plan'],prior_policy)
             with self.assertRaises(SaveFormatError):host.save(path)
             self.assertEqual(path.read_bytes(),original)
@@ -501,15 +527,15 @@ class TestOrchestration(unittest.TestCase):
             restored=GameHost.load(path,options)
             self.assertEqual(restored.clock(),1)
             self.assertEqual(restored.player(QIN).query('government')['plan'],prior_policy)
-            self.assertEqual(restored.clients[QIN].requests,[0])
+            self.assertEqual(restored.clients[QIN].requests,[0,None,None])
 
             prepare_request(finish=True);self.monarch.responses=[plan(changed)]
             results=restored.cycle();restored.save(path)
             receipt=next(r for r in results if r['action']=='ask_monarch')
             self.assertEqual(receipt['data']['used_periods'],[0,1])
-            self.assertEqual(receipt['data']['restore_periods'],[10,11])
+            self.assertEqual(receipt['data']['restore_periods'],[10,13])
             self.assertEqual(receipt['data']['remaining'],1)
-            self.assertEqual(GameHost.load(path,options).clients[QIN].requests,[0,1])
+            self.assertEqual(GameHost.load(path,options).clients[QIN].requests,[0,1,None])
             self.assertEqual(stale.read_text(),'[0,1,1]')
 
     def test_immediate_control_lasts_five_including_summons_and_returns_history(self):
@@ -546,7 +572,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(len(self.monarch.requests),7)
         self.assertIn('economy',self.monarch.tools[-1]);self.assertNotIn('decide_control',self.monarch.tools[-1])
         self.assertNotIn('request_control',self.monarch.tools[-1]);self.assertNotIn('ask_monarch',self.monarch.tools[-1])
-        self.assertEqual(host.clients[QIN].requests,[0])
+        self.assertEqual(host.clients[QIN].requests,[0,None,None])
         self.assertEqual([row['model'] for row in host.audit if row['actor']==QIN and row['action']=='economy'],
                          ['monarch-b']*5)
 
@@ -592,6 +618,7 @@ class TestOrchestration(unittest.TestCase):
         old=data['clients'][QIN]
         old['version']='orchestration/1'
         old['state'].pop('control_term')
+        old['state']['requests']=[]
         restored=GameHost(GameHost.prepare(options))
         restored.session.restore(data)
         self.assertIsNone(restored.clients[QIN].control_term)
