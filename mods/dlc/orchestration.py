@@ -596,9 +596,8 @@ class OrchestratedClient(LLMClient):
         elif receipt:
             message = '君主已制定新国策，本次调用额度已用完，首辅接手。请先核实已经执行的行动。'
         else:
-            message = self.ui.text('orchestration.no_plan') + ' ' + self._budget_text(budget)
-            return local_receipt(player, period, 'ask_monarch', message + self._action_handoff(start),
-                                 code='monarch_no_plan', data=budget)
+            raise RuntimeError(self.ui.text('orchestration.no_plan') + ' ' + self._budget_text(budget)
+                               + self._action_handoff(start))
         data = dict(budget)
         if mandate:
             data['control_term'] = mandate.describe()

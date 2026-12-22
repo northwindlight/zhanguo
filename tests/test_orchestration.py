@@ -472,15 +472,15 @@ class TestOrchestration(unittest.TestCase):
             self.assertNotIn(POLICY['direction'], brief)
             self.assertIn(POLICY['direction'], str(request[:-1]))
 
-    def test_planner_failure_and_exhaustion_do_not_create_a_policy_or_end_turn(self):
+    def test_planner_failure_and_exhaustion_raise_without_creating_a_policy_or_ending_turn(self):
         host=GameHost.new(cfg());player=host.player(QIN);client=host.clients[QIN]
         self.minister.responses=[reply(call('ask','ask_monarch',reason='国策尚未制定')),reply(call('end','end_turn',summary='试图完成回合'))]
         self.monarch.responses=[reply() for _ in range(20)]
         seen=[]
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError,'君主在本次议事的 20 轮内未颁布新国策'):
             client.play(player,max_steps=2,on_result=lambda _,__,receipt:seen.append(receipt))
         self.assertEqual(len(self.monarch.requests),20)
-        self.assertEqual(seen[0]['code'],'monarch_no_plan')
+        self.assertFalse(seen)
         self.assertEqual(client.requests,[0,None,None])
         self.assertTrue(player.action_state()['can_act'])
         self.assertIsNone(player.query('government')['plan'])
@@ -641,15 +641,13 @@ class TestOrchestration(unittest.TestCase):
         plan=host.player(QIN).query('government')['plan']
         self.assertEqual((plan['period'],plan['valid_until']),(1,10))
         self.assertIn('新路线',plan['text'])
-        # Exhausting 20 exchanges without a new policy is not accepted as a handback
-        # merely because the old policy is still valid.
+        # Exhausting 20 exchanges without a new policy is a hard failure, not a handback,
+        # even though the old policy is still valid.
         self.minister.responses=[reply(call('ask2','ask_monarch',reason='再次议事')),
                                  reply(call('end2','end_turn',summary='按新国策继续'))]
         self.monarch.responses=[reply() for _ in range(20)]
-        receipts=host.cycle()
-        ask=next(r for r in receipts if r['action']=='ask_monarch')
-        self.assertFalse(ask['ok'])
-        self.assertEqual(ask['code'],'monarch_no_plan')
+        with self.assertRaisesRegex(RuntimeError,'君主在本次议事的 20 轮内未颁布新国策'):
+            host.cycle()
 
     def test_previous_orchestration_save_loads_without_a_control_term(self):
         options=cfg();data=GameHost.new(options).to_save()
