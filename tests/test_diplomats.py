@@ -709,7 +709,7 @@ class TestDiplomats(TestCase):
         self.assertEqual((su_calls, king_audiences, zhang_calls), (8, 8, 1))
         self.assertEqual(trace[:4], ['minister', 'king-policy', 'minister', 'su-audience'])
         self.assertEqual(trace[-2], 'king-policy')
-        self.assertEqual(host.clients[ZHOU].requests, [0, 0])
+        self.assertEqual(host.clients[ZHOU].requests, [0, 0, None])
         news = host.player(ZHOU).query('news')
         self.assertNotIn('这一项确有收益', json.dumps(news, ensure_ascii=False))
         self.assertNotIn('把预算收拢', json.dumps(news, ensure_ascii=False))
@@ -1184,7 +1184,7 @@ class TestDiplomats(TestCase):
             host = GameHost.load(path, config(ministers=True))
         host.cycle()
         self.assertEqual(trace, ['private-meeting', 'regular-slot', 'refused', 'regular-slot'])
-        self.assertEqual(host.clients[ZHOU].requests, [0])
+        self.assertEqual(host.clients[ZHOU].requests, [0, None, None])
         self.assertIn('密谈中首辅的新判断', [r['text'] for r in host.clients[ZHOU].state.thoughts])
         self.assertNotIn('密议方案仅在本次留存', json.dumps(host.player(ZHOU).query('news'), ensure_ascii=False))
         self.assertEqual(host.diplomat_call('read', ZHANG)['history'][-1]['action'], 'decline_invitation')
@@ -1280,7 +1280,7 @@ class TestDiplomats(TestCase):
                     if 'end_audience' in tools:
                         court_requests.append(json.loads(messages[-1]['content']))
                         return speech(text='请核对原账。')
-                    if not host.clients[ZHOU].requests:
+                    if host.clients[ZHOU].requests == [None, None, None]:
                         return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
                     if not calls:
                         return reply(call('accept', 'court', action='accept', diplomat=SU))
@@ -1504,7 +1504,7 @@ class TestDiplomats(TestCase):
         self.assertFalse(denied['ok'])
         self.assertIn('君主与首辅共用', denied['message'])
         self.assertEqual(trace, ['accepted', 'su-audience', 'monarch-audience'])
-        self.assertEqual(host.clients[ZHOU].requests, [0, 1])
+        self.assertEqual(host.clients[ZHOU].requests, [0, 1, None])
         person = host.diplomat_call('read', SU)
         self.assertEqual(person['gold'], 210)
         self.assertEqual([(m['kind'], m['from']) for m in person['inbox']], [('gift', ZHOU), ('letter', ZHOU)])
@@ -1587,7 +1587,7 @@ class TestDiplomats(TestCase):
                 self.assertNotIn('纵横家查阅前的私人判断', str(messages))
                 self.assertNotIn('只给朝廷的信', str(messages))
                 return speech(text='可以商议。')
-            if not host.clients[ZHOU].requests:
+            if host.clients[ZHOU].requests == [None, None, None]:
                 return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
             if not court_requests:
                 return reply(call('allow', 'court', action='accept', diplomat=SU))
@@ -1630,7 +1630,7 @@ class TestDiplomats(TestCase):
 
                 def minister(messages, tools):
                     if 'end_audience' not in tools:
-                        if not host.clients[ZHOU].requests:
+                        if host.clients[ZHOU].requests == [None, None, None]:
                             return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
                         if not trace:
                             return reply(call('accept', 'court', action='accept', diplomat=SU))
@@ -2081,7 +2081,7 @@ class TestDiplomats(TestCase):
                 self.assertIn('发言有 6001 字，超过 6000 字上限', request['retry'])
                 self.assertEqual(len(transcript_entries(messages)), 1)
                 return speech(text='言' * 6000, award=7)
-            if host.clock() == 0 and not host.clients[ZHOU].requests:
+            if host.clock() == 0 and host.clients[ZHOU].requests == [None, None, None]:
                 return reply(call('plan', 'ask_monarch', reason='制定开局国策'))
             if host.clock() == 1 and not court_replies:
                 return reply(call('accept', 'court', action='accept', diplomat=SU))
