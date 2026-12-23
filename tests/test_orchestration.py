@@ -659,6 +659,24 @@ class TestOrchestration(unittest.TestCase):
         restored.session.restore(data)
         self.assertIsNone(restored.clients[QIN].control_term)
 
+    def test_removing_monarch_config_loads_orchestrated_save_as_single_monarch(self):
+        from mods.dlc.orchestration import OrchestratedClient
+        host=GameHost.new(cfg())
+        host.clients[QIN].monarch.state.long_memory='君上亲笔记忆'
+        data=host.to_save()
+        options=cfg();monarch=options['nations'][0].pop('monarch')
+        options['nations'][0].update(monarch)
+        restored=GameHost(GameHost.prepare(options))
+        restored.session.restore(data)
+        client=restored.clients[QIN]
+        self.assertNotIsInstance(client,OrchestratedClient)
+        self.assertEqual(client.state.long_memory,'君上亲笔记忆')
+        saved=restored.to_save()['clients'][QIN]
+        self.assertEqual(saved['version'],'2')
+        self.assertNotIn('monarch',saved['state'])
+        plan=next(row['function'] for row in client._schemas(restored.player(QIN)) if row['function']['name']=='plan')
+        self.assertEqual(plan['parameters']['required'],['text'])
+
     def test_governing_monarch_renews_expired_policy_before_ending_turn(self):
         host=GameHost.new(cfg())
         self.minister.responses=[reply(call('ask','ask_monarch',reason='首次定策'))]

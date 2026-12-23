@@ -109,6 +109,16 @@ class TestDiplomats(TestCase):
         self.addCleanup(patcher.stop)
         return GameHost.new(cfg)
 
+    def test_removing_monarch_config_migrates_court_roles_to_single_monarch(self):
+        cfg=config(ministers=True)
+        host=self.start(cfg, {**idle_handlers(),'king':idle_court})
+        data=host.to_save()
+        options=deepcopy(cfg);del options['nations'][0]['monarch']
+        restored=GameHost(GameHost.prepare(options))
+        restored.session.restore(data)
+        self.assertEqual(restored.diplomat_call('status',ZHOU)['roles'],['monarch'])
+        self.assertEqual(restored.to_save()['modules']['native:diplomats']['roles'][ZHOU],['monarch'])
+
     def test_failed_diplomat_aborts_before_settlement_and_resumes_from_save(self):
         for count, error in ((1, TimeoutError('timeout')), (2, EndpointError('quota', status_code=429))):
             with self.subTest(count=count), TemporaryDirectory() as directory:

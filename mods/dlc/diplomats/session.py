@@ -515,7 +515,16 @@ class DiplomatSession(NativeSession):
         for actor, client in self.clients.items():
             roles[actor] = (['minister', 'monarch'] if hasattr(client, 'monarch') else ['monarch']) if client.kind == 'llm' else []
         if roles != office['roles']:
-            raise SaveFormatError('接见角色与存档不一致')
+            stored=office['roles']
+            if (set(stored)!=set(roles) or any(
+                    stored.get(actor)!=expected and not (
+                        stored.get(actor)==['minister','monarch'] and expected==['monarch'])
+                    for actor,expected in roles.items())):
+                raise SaveFormatError('接见角色与存档不一致')
+            # 取消某国双执政后，旧档的接见角色随配置收成单君主。
+            for actor,expected in roles.items():
+                if stored.get(actor)!=expected:
+                    self.diplomat_call('register_court',actor,expected)
         try:
             self.diplomat_clients = self._diplomat_models(
                 {ident: p['model_state'] for ident, p in people.items()},

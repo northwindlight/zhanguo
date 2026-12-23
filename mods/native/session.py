@@ -19,7 +19,14 @@ class NativeSession(NativeObserver,GridSession):
         return specs
 
     def _client(self,item,record=None,joined_at=0):
-        if 'monarch' not in item:return super()._client(item,record,joined_at)
+        if 'monarch' not in item:
+            if (isinstance(record,dict) and record.get('kind')=='llm'
+                    and str(record.get('version','')).startswith('orchestration/')
+                    and isinstance(record.get('state'),dict) and 'monarch' in record['state']):
+                from clients.llm import LLMClient
+                # 取消双执政：旧编排档保留君主记忆，由君主单席接管。
+                record={'kind':'llm','version':LLMClient.version,'state':record['state']['monarch']}
+            return super()._client(item,record,joined_at)
         from mods.dlc.orchestration import OrchestratedClient
         if record is not None and (not isinstance(record,dict) or set(record)!={'kind','version','state'} or record['kind']!='llm'):
             raise SaveFormatError('Invalid orchestration client record')
