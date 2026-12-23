@@ -606,6 +606,7 @@
   "brief.tribute_flows": "本期上贡：{paid}｜收到贡品：{received}（已结算，不重复计生产）",
   "console.tribute": "{source} → {target} 上贡：{resources}（已强制结算）",
   "console.vote_tally": "联盟表决#{id}开票：{ballots}；赞成{yes}、反对{no}、弃权{abstain}，{status}。",
+  "console.vote_weight": "（{weight}票）",
   "console.vote_passed": "通过",
   "console.vote_rejected": "否决",
   "console.vote_cancelled": "作废",

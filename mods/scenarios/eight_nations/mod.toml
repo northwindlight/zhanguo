@@ -1,6 +1,6 @@
 [Mod]
 Id = "scenario:eight-nations"
-Version = "1.2.0"
+Version = "1.3.0"
 Entry = "mods.scenarios.eight_nations.mod:EightNationsMod"
 Requires = ["native:diplomacy", "native:nations", "native:government", "native:intelligence"]
 After = ["native:diplomacy", "native:intelligence"]

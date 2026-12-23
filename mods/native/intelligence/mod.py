@@ -61,7 +61,9 @@ class IntelligenceMod(GameMod):
         for effect in context.get('diplomacy_effects',()):
             if effect[0]=='vote_result':
                 details=effect[1]
-                choices='、'.join(f'{actor}：'+('弃权' if choice is None else '赞成' if choice else '反对')
+                weights=details.get('weights',{})
+                choices='、'.join(f'{actor}'+(f'（{weights[actor]}票）' if weights.get(actor,1)!=1 else '')
+                                 +'：'+('弃权' if choice is None else '赞成' if choice else '反对')
                                  for actor,choice in details['ballots'].items())
                 outcome={'passed':'通过','rejected':'否决','cancelled':'作废'}[details['status']]
                 world.intelligence.emit('diplomacy',

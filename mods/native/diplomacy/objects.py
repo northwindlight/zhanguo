@@ -792,12 +792,17 @@ class Diplomacy(Vassalage):
             voters=bloc.members if bloc else v.voters
             submitted=dict(v.ballots)
             ballots={n:submitted[n] for n in voters if n in submitted}
-            yes=sum(choice is True for choice in ballots.values())
-            no=sum(choice is False for choice in ballots.values())
-            abstain=sum(choice is None for choice in ballots.values())
+            rule=self._subject_alliance
+            weights={n:(rule['overlord_vote_weight'] if rule and bloc is not None
+                        and bloc.chief==rule['overlord'] and n==rule['overlord'] else 1) for n in voters}
+            weighted={n:w for n,w in weights.items() if w!=1}
+            yes=sum(weights[n] for n,choice in ballots.items() if choice is True)
+            no=sum(weights[n] for n,choice in ballots.items() if choice is False)
+            abstain=sum(weights[n] for n,choice in ballots.items() if choice is None)
             details={'type':'alliance_vote','id':v.id,'alliance':v.alliance,'actor':v.actor,
                      'action':v.action,'arguments':dict(v.arguments),'voters':list(voters),
                      'ballots':ballots,'yes':yes,'no':no,'abstain':abstain,
+                     **({'weights':weighted} if weighted else {}),
                      'status':'passed' if valid and yes>no else 'rejected' if valid else 'cancelled'}
             self._effects.append(('vote_result',details,tuple(voters)))
             if valid and yes>no:self._approved.append(v)
@@ -1001,10 +1006,14 @@ class Diplomacy(Vassalage):
             occupied.update(members);draft._alliances[row['id']]=Alliance(row['id'],row['name'],members,row['chief'])
         rule=data['subject_alliance']
         if rule is not None:
-            fields(rule,('overlord','bloc','name','tribute_percent','found_fee','auto_accept','forbid_subjection','lock_chief'));content_id(rule['overlord']);content_id(rule['bloc'])
+            fields(rule,('overlord','bloc','name','tribute_percent','found_fee','auto_accept','forbid_subjection','lock_chief'),('overlord_vote_weight',))
+            rule=dict(rule)
+            rule.setdefault('overlord_vote_weight',self._subject_alliance['overlord_vote_weight'] if self._subject_alliance else 1)
+            content_id(rule['overlord']);content_id(rule['bloc'])
             if (not isinstance(rule['name'],str) or not rule['name'] or type(rule['tribute_percent']) is not int
                 or not 0<=rule['tribute_percent']<=100 or type(rule['found_fee']) is not int or rule['found_fee']<0
-                or any(type(rule[k]) is not bool for k in ('auto_accept','forbid_subjection','lock_chief'))):raise ValueError('Invalid subject alliance')
+                or any(type(rule[k]) is not bool for k in ('auto_accept','forbid_subjection','lock_chief'))
+                or type(rule['overlord_vote_weight']) is not int or not 1<=rule['overlord_vote_weight']<=100):raise ValueError('Invalid subject alliance')
         if self._subject_alliance is not None and rule!=self._subject_alliance:raise ValueError('Subject alliance policy differs')
         draft._subject_alliance=deepcopy(rule);draft._vassals={}
         for row in data['vassals']:

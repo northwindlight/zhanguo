@@ -606,6 +606,7 @@
   "brief.tribute_flows": "Tribute paid: {paid} | received: {received} (settled transfers)",
   "console.tribute": "{source} → {target} tribute: {resources} (settled)",
   "console.vote_tally": "Alliance vote #{id}: {ballots}; yes {yes}, no {no}, abstain {abstain}: {status}.",
+  "console.vote_weight": " ({weight} votes)",
   "console.vote_passed": "passed",
   "console.vote_rejected": "rejected",
   "console.vote_cancelled": "cancelled",

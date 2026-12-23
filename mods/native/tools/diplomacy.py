@@ -127,7 +127,7 @@ def tools(runtime):
 
     result.extend((
         Action('vote', vote, owner='native:diplomacy', api=('vote',), groups=GROUPS['vote'],
-             description='对 query(panel=foreign) 投票中本国有资格且当前开放的投票表态：vote 为整数编号，accept=true 赞成、false 反对。仅发起后的下一周期可投票或改票，accept=null 显式弃权；结束回合仍未投票则自动反对；显式弃权保留，赞成多于反对通过；开票前仅自己选票可见，不公开他国是否已投或票数；周期末向全体选民公开记名开票结果，投票通过仍须外交执行生效。'),
+             description='对 query(panel=foreign) 投票中本国有资格且当前开放的投票表态：vote 为整数编号，accept=true 赞成、false 反对。仅发起后的下一周期可投票或改票，accept=null 显式弃权；结束回合仍未投票则自动反对；显式弃权保留，赞成多于反对通过（按剧本票权计票，默认每名选民一票）；开票前仅自己选票可见，不公开他国是否已投或票数；周期末向全体选民公开记名开票结果，投票通过仍须外交执行生效。'),
         Tool('war', war_preview, owner='native:diplomacy', api=('war_preview',),
              read_only=True, panel=True,
              description='宣战推演：不改变任何状态，按当前条约与战线模拟本国向 target 宣战的结果——最终攻守双方、谁会因直接条约参战、谁因休战或已在交战而未能参战、哪些条约会作废、是否并入既有战线。target 用国家键、联盟 id 或外交实体键。条款只触发原防守实体的直接保障/共同防御一跳：被卷入的防守方不再触发它自己的条约，第二跳国家一定不参战；保障与共同防御也都不会替主动进攻方召来援军。宣战一刻战线冻结，此后对同一战线的 attack 不会再追加参战方。'),

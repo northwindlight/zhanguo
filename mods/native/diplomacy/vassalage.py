@@ -14,14 +14,16 @@ class Vassal:
 
 class Vassalage:
     def configure_subject_alliance(self, overlord, bloc, name, tribute_percent, found_fee=0, auto_accept=False,
-                                   forbid_subjection=False, lock_chief=False):
+                                   forbid_subjection=False, lock_chief=False, overlord_vote_weight=1):
         self._write();content_id(overlord);content_id(bloc)
         if type(tribute_percent) is not int or not 0<=tribute_percent<=100:raise ValueError('Invalid tribute percent')
         if (type(found_fee) is not int or found_fee<0
-            or any(type(v) is not bool for v in (auto_accept,forbid_subjection,lock_chief))):raise ValueError('Invalid subject alliance policy')
+            or any(type(v) is not bool for v in (auto_accept,forbid_subjection,lock_chief))
+            or type(overlord_vote_weight) is not int or not 1<=overlord_vote_weight<=100):raise ValueError('Invalid subject alliance policy')
         self._subject_alliance={'overlord':overlord,'bloc':bloc,'name':name,'tribute_percent':tribute_percent,
                                 'found_fee':found_fee,'auto_accept':auto_accept,
-                                'forbid_subjection':forbid_subjection,'lock_chief':lock_chief}
+                                'forbid_subjection':forbid_subjection,'lock_chief':lock_chief,
+                                'overlord_vote_weight':overlord_vote_weight}
 
     def vassal(self, actor):return self._vassals.get(actor)
 

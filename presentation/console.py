@@ -104,7 +104,9 @@ class ConsoleUI(ReceiptPresentation):
         if isinstance(detail,dict) and detail.get('source')=='action_receipt':return row['text']
         text=self.name(row['text'],names)
         if isinstance(detail,dict) and detail.get('type')=='alliance_vote':
-            choices='、'.join(names.get(actor,actor)+'：'+self.text('console.ballot_'+('abstain' if choice is None else 'yes' if choice else 'no'))
+            weights=detail.get('weights') or {}
+            choices='、'.join(names.get(actor,actor)+(self.text('console.vote_weight',weight=weights[actor]) if weights.get(actor,1)!=1 else '')
+                             +'：'+self.text('console.ballot_'+('abstain' if choice is None else 'yes' if choice else 'no'))
                              for actor,choice in detail['ballots'].items())
             text=self.text('console.vote_tally',id=detail['id'],ballots=choices,yes=detail['yes'],no=detail['no'],
                            abstain=detail['abstain'],status=self.text('console.vote_'+detail['status']))

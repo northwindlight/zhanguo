@@ -8,6 +8,7 @@ BLOC_ID='scenario:zhou-tianxia'
 BLOC_NAME='周天下'
 TRIBUTE_PERCENT=10
 FOUND_FEE=100
+ZHOU_VOTE_WEIGHT=3
 MIN_MEMBERS=5
 
 CHARTER = (
@@ -30,6 +31,8 @@ CHARTER = (
     "★ **王室不可称臣**：周不能成为任何国家的附庸，称臣和平条款也不能适用于周；周只能保持非附庸地位或灭国。"
     "周任周天下盟主时不能移交盟主权力。周若灭国，周天下按普通联盟规则继任盟主，保留剩余盟友关系，"
     "但朝贡和原附庸自动移交机制全部失效，剩余成员为普通盟友，不再有周天下胜利。\n"
+    "★ **王室票权**：周在周天下联盟表决中一票计三票（赞成、反对、弃权均按三票计；周未投票自动反对也按三票反对计）。"
+    "周灭国或周天下脱离周的领导后不再有票权。\n"
     "★ **称臣与建盟结算**：可用 submit_vassalage(target=周的国家键) 主动向周称臣；行动期只提交，"
     "回合末外交结算时，若周尚未建盟，直接扣周100金、自动创建「周天下」并由周任盟主，无须周再接受；"
     "周资金不足则本次称臣失败，不透支。已有周天下时不再收这100金，申请称臣仍由现有成员表决，"
@@ -97,7 +100,8 @@ class EightNationsMod(ScenarioMod):
 
     def on_start(self,world):
         self.runtime.object_call(world,'native:diplomacy','configure_subject_alliance',
-                                 IDS[ZHOU],BLOC_ID,BLOC_NAME,TRIBUTE_PERCENT,FOUND_FEE,True,True,True)
+                                 IDS[ZHOU],BLOC_ID,BLOC_NAME,TRIBUTE_PERCENT,FOUND_FEE,True,True,True,
+                                 overlord_vote_weight=ZHOU_VOTE_WEIGHT)
 
     def on_new_game(self,world):
         # 开局关系属于剧本，不要求 CLI 操作者另选某个 Python 建档器。

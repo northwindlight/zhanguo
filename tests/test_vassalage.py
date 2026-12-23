@@ -117,6 +117,55 @@ class VassalageTests(unittest.TestCase):
         self.assertEqual(h.world.diplomacy.vassal(Z).tribute_percent,10)
         self.assertEqual(set(h.world.diplomacy.alliance(W).members),{W,C,Z});self.roundtrip(h)
 
+    def test_zhou_vote_counts_three_in_zhou_tianxia(self):
+        for scenario in (True,False):
+            with self.subTest(scenario=scenario):
+                h=self.host(scenario);self.bloc(h)
+                self.act(h,W,'declare_war',target=Q);h.cycle()
+                vote=h.world.diplomacy.snapshot(W).votes[0]
+                self.act(h,W,'vote',vote=vote.id,accept=True)
+                self.act(h,C,'vote',vote=vote.id,accept=False)
+                self.act(h,Z,'vote',vote=vote.id,accept=False)
+                h.cycle()
+                self.assertEqual(h.world.diplomacy.war_between(W,Q),scenario)
+                events=[e for e in h.player(W).query('news') if (e.get('details') or {}).get('type')=='alliance_vote']
+                result=events[0]['details']
+                if scenario:
+                    self.assertEqual((result['yes'],result['no'],result['abstain']),(3,2,0))
+                    self.assertEqual(result['weights'],{W:3})
+                    rendered=h.ui.console.event(events[0],{W:'周',C:'楚',Z:'赵'})
+                    self.assertIn('周（3票）：赞成',rendered)
+                    self.assertIn('赞成3、反对2',rendered)
+                else:
+                    self.assertEqual((result['yes'],result['no'],result['abstain']),(1,2,0))
+                    self.assertNotIn('weights',result)
+                self.roundtrip(h)
+
+    def test_legacy_subject_alliance_without_vote_weight_resumes_with_scenario_weight(self):
+        h=self.host(True);self.bloc(h)
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'save.json';h.save(path)
+            import json
+            data=json.loads(path.read_text(encoding='utf-8'))
+            data['modules']['native:diplomacy']['subject_alliance'].pop('overlord_vote_weight')
+            legacy=Path(directory)/'legacy.json';legacy.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+            loaded=GameHost.load(legacy,h.cfg)
+            self.assertEqual(loaded.world.diplomacy.to_save()['subject_alliance']['overlord_vote_weight'],3)
+
+    def test_zhou_abstention_counts_three_but_does_not_pass(self):
+        h=self.host(True);self.bloc(h)
+        self.act(h,W,'declare_war',target=Q);h.cycle()
+        vote=h.world.diplomacy.snapshot(W).votes[0]
+        self.act(h,W,'vote',vote=vote.id,accept=None)
+        self.act(h,C,'vote',vote=vote.id,accept=True)
+        self.act(h,Z,'vote',vote=vote.id,accept=False)
+        h.cycle()
+        self.assertFalse(h.world.diplomacy.war_between(W,Q))
+        events=[e for e in h.player(W).query('news') if (e.get('details') or {}).get('type')=='alliance_vote']
+        result=events[0]['details']
+        self.assertEqual((result['yes'],result['no'],result['abstain']),(1,1,3))
+        self.assertEqual(result['weights'],{W:3})
+
     def test_tributary_can_vote_and_leave_but_zhou_cannot_transfer_chief(self):
         h=self.host(True);self.bloc(h)
         self.act(h,W,'declare_war',target=Q);h.cycle()
