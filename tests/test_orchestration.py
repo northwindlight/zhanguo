@@ -677,6 +677,18 @@ class TestOrchestration(unittest.TestCase):
         plan=next(row['function'] for row in client._schemas(restored.player(QIN)) if row['function']['name']=='plan')
         self.assertEqual(plan['parameters']['required'],['text'])
 
+    def test_single_monarch_migration_rewrites_structured_plan_memory(self):
+        from mods.dlc.orchestration import single_monarch_state
+        state={'replay':[{'turn':0,'messages':[{'role':'assistant','tool_calls':[{
+            'id':'p1','type':'function','function':{'name':'plan','arguments':json.dumps({
+                'direction':'总路线正文','economy':'经济正文','diplomacy':'外交正文','military':'军事正文',
+                'intelligence':'情报正文','wake_conditions':'唤醒正文','gdp_growth_pct':10},ensure_ascii=False)}}]}]}]}
+        call=single_monarch_state(state)['replay'][0]['messages'][0]['tool_calls'][0]
+        arguments=json.loads(call['function']['arguments'])
+        self.assertEqual(set(arguments),{'text'})
+        self.assertIn('【总路线】\n总路线正文',arguments['text'])
+        self.assertIn('十回合累计 GDP 增长率目标：10%',arguments['text'])
+
     def test_governing_monarch_renews_expired_policy_before_ending_turn(self):
         host=GameHost.new(cfg())
         self.minister.responses=[reply(call('ask','ask_monarch',reason='首次定策'))]

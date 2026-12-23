@@ -20,6 +20,33 @@ LOG_PAGE = 40
 REPLAY_PAGE_CHARS = 4000
 HANDOVER_SUMMARY_CHARS = 240
 POLICY_SECTIONS = ('direction','economy','diplomacy','military','intelligence','wake_conditions')
+POLICY_HEADINGS = (
+    ('direction','【总路线】'),('economy','【经济定调】'),('diplomacy','【外交定调】'),
+    ('military','【军事定调】'),('intelligence','【情报定调】'),
+    ('wake_conditions','【唤醒条件】'),('details','【具体计划】'),
+)
+
+
+def single_monarch_state(state):
+    """取消双执政后，把旧君主回放里的结构化国策调用改写为单席 plan(text=...)。"""
+    data=deepcopy(state)
+    for record in data.get('replay',[]):
+        for message in record.get('messages',[]):
+            for call in message.get('tool_calls') or []:
+                function=call.get('function') or {}
+                if function.get('name')!='plan':continue
+                try:arguments=json.loads(function.get('arguments') or '{}')
+                except (TypeError,ValueError):continue
+                if not isinstance(arguments,dict) or 'text' in arguments or 'direction' not in arguments:continue
+                sections=[]
+                for key,label in POLICY_HEADINGS:
+                    if key not in arguments:continue
+                    body=str(arguments[key]).strip()
+                    if key=='economy' and arguments.get('gdp_growth_pct') is not None:
+                        body=f'十回合累计 GDP 增长率目标：{arguments["gdp_growth_pct"]}%\n'+body
+                    sections.append(label+'\n'+body)
+                function['arguments']=json.dumps({'text':'\n\n'.join(sections)},ensure_ascii=False)
+    return data
 
 # These headings identify the action snapshots embedded in old player turns.
 LEGACY_LOG_HEADINGS = tuple(re.compile(pattern) for pattern in (

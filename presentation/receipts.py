@@ -206,8 +206,8 @@ class ReceiptPresentation(QueryPresentation):
                               missing=num(max(0,requested-available)))
             if isinstance(data,dict) and data.get('reason')=='building_slots':
                 return self.building_slots(data)
-            if action=='plan' and isinstance(data,dict) and 'reason' in data:
-                return self.t('console.policy_rejected','❌ 议会未批准国策：{reason}',reason=data['reason'])+'\n'+args.get('text','')
+            if action=='plan' and isinstance(data,dict) and data.get('approved') is False:
+                return self.t('console.policy_rejected','❌ 议会未批准国策：{reason}',reason=data.get('reason',''))+'\n'+args.get('text','')
             if layer is not None:
                 rendered=layer.receipt(action,args,receipt,actor,self)
                 if rendered is not None:return rendered

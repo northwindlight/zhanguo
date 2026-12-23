@@ -24,8 +24,10 @@ class NativeSession(NativeObserver,GridSession):
                     and str(record.get('version','')).startswith('orchestration/')
                     and isinstance(record.get('state'),dict) and 'monarch' in record['state']):
                 from clients.llm import LLMClient
+                from mods.dlc.orchestration import single_monarch_state
                 # 取消双执政：旧编排档保留君主记忆，由君主单席接管。
-                record={'kind':'llm','version':LLMClient.version,'state':record['state']['monarch']}
+                record={'kind':'llm','version':LLMClient.version,
+                        'state':single_monarch_state(record['state']['monarch'])}
             return super()._client(item,record,joined_at)
         from mods.dlc.orchestration import OrchestratedClient
         if record is not None and (not isinstance(record,dict) or set(record)!={'kind','version','state'} or record['kind']!='llm'):
