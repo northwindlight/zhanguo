@@ -17,5 +17,4 @@ Methods = ["plan", "end_turn", "snapshot"]
 ReadOnly = ["snapshot"]
 
 [Government]
-PlanSpan = 10
 SummaryMin = 4

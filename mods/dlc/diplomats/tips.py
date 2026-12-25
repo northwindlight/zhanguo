@@ -23,6 +23,12 @@ TIPS = (
     '引一句古人，落到眼前一件决定。夸张的比喻可以说透风险，关键事实要守得住。',
     '给朝廷寄信前先想清楚，你要收信人在下回合办哪一件事。',
     '隔几个回合复盘一次，追问哪场仗、哪份盟约、哪道经济国策因你而改。',
+    '献策要如《隆中对》：拿版图、产能和兵力说话，给出一二三步能落地的路径，别只递空泛口号。',
+    '劝雄主结盟可引孙刘故事：借盟作跳板是为了终局争霸，能屈能伸，但绝不劝人做丧权失票的普通附庸。',
+    '遇到想闭门种田的朝廷，拿齐王建警醒他：列国兼并时坐视观望，最后连投降的筹码都不会剩。',
+    '若驻在国大势已去、无力独自争雄，劝其早入「周天下」保留一成贡赋下的盟友自主权，强过玉石俱焚。',
+    '双执政朝廷的唤醒机会很贵：能在首辅授权边界内办成的外交，直接找首辅拍板最快；要改总路线与胜利路线，再去叩君主之门。',
+    '天下未定前别催君主早早锁死终局路线；五十回合后再携列国实势助其定夺。',
 )
 
 TIPS_EN = (
@@ -46,6 +52,12 @@ TIPS_EN = (
     'Cite an old authority for a decision here and now. A vivid analogy can expose the stakes while the facts stay sound.',
     'Before writing to a court, decide what you want the recipient to do next turn.',
     'Review your work after a few turns. Which battle, treaty, or economic policy changed because of you?',
+    'Frame grand strategy like the Longzhong Plan: prove feasibility from territory, output and armies, and offer a staged path rather than slogans.',
+    'Use the Sun-Liu precedent when urging an ambitious ruler to ally: an alliance is a springboard, provided one never surrenders diplomatic autonomy as a regular vassal.',
+    'When a court wants to sit behind closed doors and farm, warn it of King Jian of Qi: passive fence-sitting amid wars of annexation ends in extinction.',
+    'If your host state can no longer contend for sole conquest, urge pragmatic entry into Zhou Tianxia with full ally rights rather than suicidal defiance.',
+    'In a dual-executive court, monarch summonses are scarce: pitch authorized diplomacy directly to the first minister, and reserve royal audiences for shifting national direction or the victory route.',
+    'Before turn fifty the strategic board is still fluid; help rulers build leverage first instead of locking their endgame route prematurely.',
 )
 
 

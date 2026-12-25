@@ -14,12 +14,12 @@ def tools(runtime):
 
     return (
         Tool('plan', plan, owner='native:government', api=('plan',),
-             description='提交持久国策：写未来多回合的经济、军事、情报与外交战略，明确目标、优先级、资源约束和调整条件，依据事实而非编造。不是本回合流水账。到期或战略变化时修订，已有有效国策无需反复提交。'),
+             description='提交持久国策：写未来多回合的经济、军事、情报与外交战略，明确目标、优先级、资源约束和调整条件，依据事实而非编造。不是本回合流水账。国策长期有效，战略变化时修订，已有有效国策无需反复提交。'),
         Tool('end_turn', end_turn, owner='native:government', api=('end_turn',),
              description='结束本国行动。AI 的 summary 只用一两句概括本回合实际执行的结果与关键待结算事项；详细行动已有回执，不重复国策、逐格清单或下回合战略。AI 必须先有有效国策；正式绑定的真人可省略 summary、无需国策。结束后，未回应的已收到外交提议与未表态的联盟投票在回合末按行动轮换次序统一自动处理（拒绝／反对），与谁先结束行动无关。'),
         Tool('government', government, read_only=True, fact=True, panel=True,
              owner='native:government', api=('snapshot',),
-             description='查看本国有效国策、到期周期、结束状态与回合小结；无需参数。'),
+             description='查看本国有效国策、制定回合、结束状态与回合小结；无需参数。'),
     )
 
 
@@ -29,8 +29,8 @@ def _government(data, args, actor, ctx):
     lines = [ctx.text('tool.government.head', period=period,
                       status=ctx.text('tool.government.ended' if data['ended'] else 'tool.government.acting'))]
     if plan:
-        lines.append(ctx.text('tool.government.plan_head', start=plan['period'], end=plan['valid_until'],
-                              status=ctx.text('tool.government.expired' if plan['valid_until'] < period else 'tool.government.valid')))
+        lines.append(ctx.text('tool.government.plan_head', start=plan['period'],
+                              status=ctx.text('tool.government.valid')))
         lines.append(plan['text'])
     else:
         lines.append(ctx.text('tool.government.no_plan'))

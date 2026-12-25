@@ -10,7 +10,6 @@ class Plan:
     owner: str
     text: str
     period: int
-    valid_until: int
 
 
 @dataclass(frozen=True)
@@ -29,9 +28,9 @@ class GovernmentSnapshot:
 
 
 class Government:
-    def __init__(self, nation_call, plan_span, summary_min):
+    def __init__(self, nation_call, summary_min):
         self._nation = nation_call
-        self._span, self._minimum = integer(plan_span,1), integer(summary_min,1)
+        self._minimum = integer(summary_min,1)
         self._period, self._plans, self._summaries, self._ended = 0, {}, [], set()
         self._humans = set()
         self._world, self._domain = None, None
@@ -60,11 +59,11 @@ class Government:
         if not isinstance(text,str) or not text.strip():raise ValueError('Plan cannot be empty')
         if owner in self._ended:raise ValueError('Nation already ended its action')
         current=self._plans.get(owner)
-        # 同样的正文再交一遍不该重置「第 N 回合制定」与到期日：模型偶尔会为了
-        # 「确保国策有效」重复提交，原实现会白白续期，还会（实验版）再开一轮议会审核。
-        if current is not None and current.text.strip()==text.strip() and current.valid_until>=self._period:
+        # 同样的正文再交一遍不该重置「第 N 回合制定」：模型偶尔会为了
+        # 「确保国策有效」重复提交，还会（实验版）再开一轮议会审核。
+        if current is not None and current.text.strip()==text.strip():
             return current
-        record = Plan(owner,text,self._period,self._period+self._span-1)
+        record = Plan(owner,text,self._period)
         self._plans[owner] = record
         return record
 
@@ -75,7 +74,7 @@ class Government:
             self._ended.add(owner)
             return {'owner':owner,'period':self._period,'ended':True,'control':'human'}
         plan = self._plans.get(owner)
-        if plan is None or plan.valid_until<self._period:raise ValueError('Update the national plan first')
+        if plan is None:raise ValueError('Update the national plan first')
         if not isinstance(text,str) or len(text.strip())<self._minimum:raise ValueError('Summary is too short')
         result = Summary(owner,self._period,text)
         self._summaries.append(result);self._ended.add(owner)
@@ -94,7 +93,7 @@ class Government:
 
     def to_save(self):
         return {'period':self._period,
-                'plans':[{'owner':p.owner,'text':p.text,'period':p.period,'valid_until':p.valid_until} for p in self._plans.values()],
+                'plans':[{'owner':p.owner,'text':p.text,'period':p.period} for p in self._plans.values()],
                 'summaries':[{'owner':s.owner,'period':s.period,'text':s.text} for s in self._summaries],
                 'ended':sorted(self._ended),'humans':sorted(self._humans)}
 
@@ -110,9 +109,11 @@ class Government:
             humans.add(owner)
         plans,summaries,ended = {},[],set()
         for row in data['plans']:
-            if not isinstance(row,dict) or set(row)!={'owner','text','period','valid_until'}:raise ValueError('Invalid plan')
-            p = Plan(**row);self._nation('get',p.owner);integer(p.period);integer(p.valid_until)
-            if p.owner in plans or p.period>period or p.valid_until!=p.period+self._span-1 or not isinstance(p.text,str) or not p.text.strip():raise ValueError('Invalid plan values')
+            if not isinstance(row,dict) or set(row) not in ({'owner','text','period'},{'owner','text','period','valid_until'}):
+                raise ValueError('Invalid plan')
+            if 'valid_until' in row:integer(row['valid_until'])
+            p = Plan(row['owner'],row['text'],row['period']);self._nation('get',p.owner);integer(p.period)
+            if p.owner in plans or p.period>period or not isinstance(p.text,str) or not p.text.strip():raise ValueError('Invalid plan values')
             plans[p.owner] = p
         seen = set()
         for row in data['summaries']:

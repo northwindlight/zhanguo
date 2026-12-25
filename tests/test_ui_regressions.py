@@ -88,13 +88,13 @@ class TestUIRegressions(unittest.TestCase):
             self.assertNotIn(phrase,text)
 
     def test_same_plan_text_does_not_renew_itself(self):
-        """同一份国策再交一遍不该重置「制定于」与到期日（模型常为保险重复提交）。"""
+        """同一份国策再交一遍不该重置「制定于」（模型常为保险重复提交）。"""
         h=self.host();text='经济：先铺采集与能源；军事：守土；情报：按需；外交：中立。'
         first=h.world.government.plan(Q,text)
         h.world.government.advance()
         second=h.world.government.plan(Q,text)
         self.assertEqual(first.period,second.period)
-        self.assertEqual(first.valid_until,second.valid_until)
+        self.assertNotIn('valid_until',h.world.government.to_save()['plans'][0])
 
     def test_news_does_not_replay_this_turns_own_action_receipts(self):
         """模型手里已有本回合回执；news 再抄一遍国策全文就是白付一次长文。"""
@@ -180,7 +180,8 @@ class TestUIRegressions(unittest.TestCase):
         h=self.host();p=h.player(Q);p.submit('plan',{'text':'持续保障粮食与补给'})
         p.submit('end_turn',{'summary':'历史流水不该出现在当前国策查询'})
         text=self.present(h,'government')
-        self.assertIn('持续保障粮食与补给',text);self.assertIn('有效至',text)
+        self.assertIn('持续保障粮食与补给',text);self.assertIn('国策制定于第0回合｜有效',text)
+        self.assertNotIn('有效至',text)
         self.assertNotIn('历史流水不该',text)
 
     def test_pending_dispatch_is_readable_before_and_after_dispatch(self):

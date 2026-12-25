@@ -20,5 +20,4 @@ ReadOnly = ["snapshot"]
 explain = "explain_plan"
 
 [Government]
-PlanSpan = 10
 SummaryMin = 4

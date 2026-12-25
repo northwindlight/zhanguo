@@ -109,9 +109,12 @@ class TestWorldDomains(unittest.TestCase):
         self.cycle(w)
         self.assertEqual(w.government.period(),1)
         self.assertFalse(self.call(w,Q,'government').ended)
+        with self.assertRaises(ValueError):self.call(w,C,'end_turn',summary='未制定国策不能结束')
         for _ in range(9):self.cycle(w)
-        with self.assertRaises(ValueError):self.call(w,Q,'end_turn',summary='本期行动已经完成')
+        self.call(w,Q,'end_turn',summary='国策长期有效，第10回合仍可结束')
+        self.cycle(w)
         self.call(w,Q,'plan',text='继续发展')
+        self.assertEqual(self.call(w,Q,'government').plan.period,11)
         self.call(w,Q,'end_turn',summary='国策已修订完成')
 
     def test_saved_runtime_phase_and_action_gate_remain_enforced(self):

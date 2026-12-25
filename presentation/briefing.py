@@ -175,9 +175,8 @@ def _plan(ui, facts, *, in_replay=False):
     if not plan:
         lines.append(ui.text('query.no_plan'))
         return '\n'.join(lines)
-    lines.append(ui.text('query.plan_head', start=plan['period'], end=plan['valid_until'],
-                         status=ui.text('query.expired' if plan['valid_until'] < government.get('period', 0)
-                                        else 'query.valid')))
+    lines.append(ui.text('query.plan_head', start=plan['period'],
+                         status=ui.text('query.valid')))
     if in_replay:
         lines.append(ui.text('brief.strategic_plan_in_replay'))
     elif plan.get('text'):

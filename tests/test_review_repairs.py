@@ -17,7 +17,7 @@ Q, C = diplomacy.Q, diplomacy.C
 
 
 class TestReviewRepairs(unittest.TestCase):
-    def test_expired_unchanged_plan_is_reviewed_and_can_finish_on_both_paths(self):
+    def test_plan_persists_without_auto_expiry_and_revision_is_reviewed_on_both_paths(self):
         for api in (False, True):
             with self.subTest(api=api):
                 h, client = parliament.TestParliament().host([True], [], revision=False)
@@ -25,10 +25,16 @@ class TestReviewRepairs(unittest.TestCase):
                 p = h.player(parliament.TestParliament.actor)
                 text = '持续发展农业工业，按实际结算调整'
                 self.assertTrue(p.submit('plan', {'text': text})['ok'])
-                old = p.observe()['facts']['government']['plan']
-                for _ in range(old['valid_until'] + 1):h.cycle()
-                result = (p.call_api('native:government', 'plan', text=text) if api
-                          else p.submit('plan', {'text': text}))
+                for _ in range(12):
+                    h.cycle()
+                # 国策不再自动过期：第 12 回合重交同文不触发议会重审，修订正文才触发审核。
+                unchanged = (p.call_api('native:government', 'plan', text=text) if api
+                             else p.submit('plan', {'text': text}))
+                self.assertTrue(unchanged['ok'], unchanged)
+                self.assertEqual(len(h.services[p.actor]['council']._review_backend.requests), 0)
+                revised = '持续发展农业工业，扩充矿产与补给储备'
+                result = (p.call_api('native:government', 'plan', text=revised) if api
+                          else p.submit('plan', {'text': revised}))
                 self.assertTrue(result['ok'], result)
                 self.assertEqual(len(h.services[p.actor]['council']._review_backend.requests), 2)
                 current = p.observe()['facts']['government']['plan']

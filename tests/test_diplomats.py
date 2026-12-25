@@ -20,7 +20,7 @@ from mp_run import Observer, command
 from mods.dlc.diplomats.client import DiplomatTurn, GUIDE, GUIDE_ORIGINAL, GUIDE_REVISION, LIBRARY_TOOLS, STRATEGY, TOOLS
 from mods.dlc.diplomats.library import _INSERT_BOOK, _SCHEMA
 from mods.dlc.diplomats.office import letter_fee, town_centers
-from tests.test_orchestration import POLICY, reply
+from tests.test_orchestration import POLICY, policy_calls, reply
 from tests.test_player_clients import call
 
 ZHOU = 'scenario:zhou'
@@ -175,7 +175,7 @@ class TestDiplomats(TestCase):
 
         def monarch(*_):
             return reply(call('summon', 'court', action='invite', diplomat=SU, text='请苏秦面谈'),
-                         call('policy', 'plan', **POLICY), call('delegate', 'hand_back', summary='请按国策执行'))
+                         *policy_calls(), call('delegate', 'hand_back', summary='请按国策执行'))
 
         def su(messages, tools):
             if 'decide_invitation' in tools:
@@ -490,7 +490,7 @@ class TestDiplomats(TestCase):
                         court_gifts.append(gift)
                         if endpoint_fault:
                             raise EndpointError('模拟议事请求失败', status_code=403)
-                    return reply(call('plan', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                    return reply(*policy_calls('plan'),call('delegate','hand_back',summary='请按国策执行'))
 
                 def visitor(messages, tools):
                     if host.clock() == 0:
@@ -753,7 +753,7 @@ class TestDiplomats(TestCase):
                 if policy_written:
                     self.assertIn('把预算收拢', json.dumps(messages, ensure_ascii=False))
                 policy_written = True
-                return reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                return reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
             trace.append('king-audience')
             king_audiences += 1
             check_counts(messages, king_audiences, 8 - king_audiences)
@@ -978,7 +978,7 @@ class TestDiplomats(TestCase):
                 return reply(call('refuse', 'decide_invitation', accept=False))
             return reply(call('end', 'end_turn'))
 
-        host = self.start(cfg, {'zhou': minister, 'king': lambda *_: reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行')),
+        host = self.start(cfg, {'zhou': minister, 'king': lambda *_: reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行')),
                                 'zhang': idle, 'su': idle, 'advisor': idle})
         palace = host.player(ZHOU)
         params = {'panel': 'quote', 'action': 'letter', 'text': '  ' + '字' * 10 + '  '}
@@ -1310,7 +1310,7 @@ class TestDiplomats(TestCase):
             return reply(call('end', 'end_turn', summary='照常完成个人活动。'))
 
         host = self.start(config(ministers=True), {
-            'zhou': minister, 'su': su, 'zhang': zhang, 'king': lambda *_: reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行')),
+            'zhou': minister, 'su': su, 'zhang': zhang, 'king': lambda *_: reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行')),
         })
         turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
         self.assertTrue(turn.submit('request_audience', {'role': 'minister', 'text': '请见首辅议账'})['ok'])
@@ -1353,7 +1353,7 @@ class TestDiplomats(TestCase):
                         if received is None:
                             return reply(call('summon', 'court', action='invite', diplomat=SU))
                         model_receipts.append(received)
-                    return reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                    return reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
 
                 def su(messages, tools):
                     if 'obey' in tools:
@@ -1443,7 +1443,7 @@ class TestDiplomats(TestCase):
 
                 host = self.start(cfg, {'zhou': minister, 'su': su,
                                         'zhang': lambda *_: reply(call('end', 'end_turn')),
-                                        'king': lambda *_: reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))})
+                                        'king': lambda *_: reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))})
                 visitor = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
                 self.assertTrue(visitor.submit('request_audience', {'role':'minister','text':'请见首辅议账'})['ok'])
                 path = Path(directory) / 'journal.md'
@@ -1616,11 +1616,11 @@ class TestDiplomats(TestCase):
                 return speech(text='按所陈方案制定国策。', done=True)
             self.assertIn('court', tools)
             if host.clock() == 0:
-                return reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                return reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
             return reply(call('letter', 'court', action='letter', diplomat=SU, text='欢迎随时来谈'),
                          call('gift', 'court', action='gift', diplomat=SU, amount=10),
                          call('summon', 'court', action='invite', diplomat=SU, text='请苏秦面谈'),
-                         call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                         *policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
 
         def su(messages, tools):
             if host.clock() == 0:
@@ -1671,7 +1671,7 @@ class TestDiplomats(TestCase):
                         if response is None:
                             return reply(call('pending','court',action=verb,diplomat=SU))
                         received.append(response)
-                    return reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))
+                    return reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
 
                 def visitor(messages,tools):
                     self.assertNotIn('decide_invitation',tools)
@@ -1736,7 +1736,7 @@ class TestDiplomats(TestCase):
             return reply(call('end', 'end_turn', summary='本期国事已结束。'))
 
         host = self.start(cfg, {'zhou':minister, 'su':visitor, 'zhang':lambda *_:reply(call('end', 'end_turn')),
-                                'king':lambda *_:reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行'))})
+                                'king':lambda *_:reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))})
         book = {'text':'测试策略'}
         for actor in (SU, ZHANG):
             host.diplomat_call('write_strategy', actor, book)
@@ -1793,7 +1793,7 @@ class TestDiplomats(TestCase):
                 host = self.start(config(ministers=True), {
                     'zhou': minister, 'su': visitor,
                     'zhang': lambda *_: reply(call('end', 'end_turn')),
-                    'king': lambda *_: reply(call('plan', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行')),
+                    'king': lambda *_: reply(*policy_calls('plan'),call('delegate','hand_back',summary='请按国策执行')),
                 })
                 turn = DiplomatTurn(host.session, host.diplomat_clients[SU], SU, ZHOU)
                 self.assertTrue(turn.submit('request_audience', {'role': 'minister', 'text': '献策'})['ok'])
@@ -2239,7 +2239,7 @@ class TestDiplomats(TestCase):
             return reply(call('end', 'end_turn'))
 
         host = self.start(cfg, {'zhou': minister, 'su': su, 'zhang': lambda *_: reply(call('end', 'end_turn')),
-                                'king': lambda *_: reply(call('policy', 'plan', **POLICY),call('delegate','hand_back',summary='请按国策执行'))})
+                                'king': lambda *_: reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))})
         host.send(SU, letter)
         host.send(ZHANG, '张仪的未读来信。')
         host.subsidize(SU, {'native:gold': 100})

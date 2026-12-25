@@ -32,9 +32,9 @@ class ParliamentGovernment(Government):
         row=self._reviews.get(owner)
         if row is None and self._world.runtime.dlc_enabled(ORCHESTRATION) and owner not in self.human_actors():
             return super().plan(owner,text)
-        # 同一份正文再交一遍：不新建待审草稿，也不重置生效期。
+        # 同一份正文再交一遍：不新建待审草稿，也不重置制定回合。
         current=self._plans.get(owner)
-        if current is not None and current.text.strip()==text.strip() and current.valid_until>=self._period:
+        if current is not None and current.text.strip()==text.strip():
             return {'text':current.text,'period':current.period,'status':'approved','message':'国策未变化'}
         # One submission per country and period, including rule clients.
         if row is None:raise ValueError('发行版尚未绑定议会服务，不能直接批准国策')
@@ -127,7 +127,7 @@ class ParliamentGovernment(Government):
 class ParliamentGovernmentMod(GovernmentMod):
     def initialize_world(self,world):
         cfg=self.declaration['Government']
-        world.government=ParliamentGovernment(lambda method,*args:self.runtime.object_call(world,'native:nation-inspection',method,*args),cfg['PlanSpan'],cfg['SummaryMin'])
+        world.government=ParliamentGovernment(lambda method,*args:self.runtime.object_call(world,'native:nation-inspection',method,*args),cfg['SummaryMin'])
 
     def player_api(self, world):
         return ParliamentGovernmentAPI(world)

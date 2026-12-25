@@ -10,7 +10,7 @@ from ui.desktop import Controller
 from tests.sdk_fakes import fake_endpoint
 from tests.test_llm_provider import _FakeResp
 from tests.test_llm_provider_anthropic import _Transport, _cfg, _msg_start, _thinking_block, _text_block, _stop
-from tests.test_orchestration import POLICY, QIN, cfg as orchestration_config, reply
+from tests.test_orchestration import POLICY, QIN, cfg as orchestration_config, policy_calls, reply
 from tests.test_player_clients import FakeBackend, call
 
 
@@ -31,7 +31,7 @@ class TestLiveDialogue(unittest.TestCase):
         ])
         client.monarch._backend=StreamingBackend([
             reply(call('query','query',panel='army'),reasoning='君主先查军力'),
-            reply(call('policy','plan',**POLICY),call('delegate','hand_back',summary='请按国策执行')),
+            reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行')),
         ])
         with tempfile.TemporaryDirectory() as d:
             def output(row):

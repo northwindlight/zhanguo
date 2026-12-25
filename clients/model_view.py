@@ -252,8 +252,8 @@ class ModelView:
         # 国策是这个发行版的概念吗？government 事实里没有 plan 键就没有这个概念，
         # 不该对没有国策的发行版说「须提交国策」。
         has_plan='plan' in (facts.get('government') or {})
-        missing_plan='须请君主更新国策' if self.role=='minister' else '须提交国策'
-        return {'plan_status':(missing_plan if not plan or plan['valid_until']<period else '国策有效') if has_plan else None,
+        missing_plan='须请君主制定国策' if self.role=='minister' else '须提交国策'
+        return {'plan_status':(missing_plan if not plan else '国策有效') if has_plan else None,
                 'production_tribute':preview.get('tribute'),
                 'production_tribute_receivables':preview.get('tribute_receivables'),
                 'energy_capacity':energy,'planned_regular_inputs':inputs,'full_load_outputs':outputs,
@@ -333,11 +333,11 @@ class ModelView:
         if dropped:
             hint=omitted_hint or (lambda key:self.text('brief.omitted',tool=FALLBACK.get(key,key)))
             text+='\n\n'+'；'.join(dict.fromkeys(hint(key) for key in dropped))
-        if strategic:
-            return text+'\n\n'+self.text('brief.strategic_queries')
         from presentation.tips import random_tip
-        text+='\n\n'+self.text('brief.tip',tip=random_tip(f'{observation["actor"]}:{observation["period"]}:{text}',self.text.language))
-        return text
+        tip=self.text('brief.tip',tip=random_tip(f'{observation["actor"]}:{observation["period"]}:{text}',self.text.language))
+        if strategic:
+            return text+'\n\n'+self.text('brief.strategic_queries')+'\n\n'+tip
+        return text+'\n\n'+tip
 
     def state(self,observation,events,*,strategic=False,plan_in_replay=False,panel_sections=None,omitted_hint=None):
         facts=self._remember(observation)
