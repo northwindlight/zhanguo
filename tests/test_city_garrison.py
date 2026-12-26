@@ -43,6 +43,26 @@ class CityGarrisonTests(unittest.TestCase):
             w.military.enqueue_orders(Q,[u.id],[],None)
         self.assertEqual((u.x,u.y),(1,1))
 
+    def test_only_regular_militia_can_share_capacity_between_sites(self):
+        w=self.w
+        other=self.fx.site(w,'scenario:other',Q,2,1,hall=False)
+        for site in (SITE,other):
+            w.buildings.seed(site,'native:militia-camp')
+            w.buildings.seed(site,'native:castle')
+        w.military.recruit(Q,SITE,GUARD)
+        # Two camps allow three ordinary militia to be raised at one camp over time.
+        for _ in range(3):
+            w.military.recruit(Q,SITE,'native:militia')
+            self.fx.cycle(w)
+        w=self.fx.restore(w)
+        row=next(r for r in w.military.planning(Q,SITE) if r['kind']==GUARD)
+        self.assertEqual(row['quota'],0)
+        self.assertFalse(row['available'])
+        with self.assertRaisesRegex(ValueError,'本格城防民兵名额不足'):
+            w.military.recruit(Q,SITE,GUARD)
+        w.military.recruit(Q,other,GUARD)
+        self.assertEqual(sorted((u.x,u.y) for u in w.units.of(Q) if u.kind==GUARD),[(1,1),(2,1)])
+
     def test_independent_capacity_and_demolition(self):
         w=self.w
         w.buildings.seed(SITE,'native:militia-camp')
