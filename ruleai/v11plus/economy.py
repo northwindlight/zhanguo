@@ -145,7 +145,7 @@ def run(ledger):
     buy_prices = dict(market['buy_prices']);ledger.buy_prices=buy_prices
     sell_prices = dict(market['sell_prices'])
     army = [unit for unit in facts['army'] if unit['owner'] == actor]
-    supply_need = sum(units[unit['kind']]['supply'] for unit in army)
+    supply_need = apimap.query(player,'logistics')['need']
     # Budget from runnable production rather than GDP or cash already held.
     balances=dict(inventory);income=0;generated=0
     completed=[b for b in buildings if b['remaining']==0]

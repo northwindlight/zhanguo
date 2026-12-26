@@ -134,7 +134,7 @@ class TestRuleV14(unittest.TestCase):
         self.settle(h,l);self.assert_stocks(p,plan.forecast[0]['stocks'])
 
     def test_upkeep_and_repair_are_automatic_and_starvation_disables_healing(self):
-        for supply in (1,0):
+        for supply in (1,.5,0):
             with self.subTest(supply=supply):
                 h,p,l,site=self.fixture()
                 unit=h.world.military.seed(p.actor,'native:infantry',*site['position'])[0]
@@ -142,7 +142,7 @@ class TestRuleV14(unittest.TestCase):
                 h.world.resources._stock(p.actor,'native:supply').set_amount(supply)
                 h.world.resources._stock(p.actor,'native:equipment').set_amount(1)
                 _,_,plan=self.fixed_model(p)
-                self.assertAlmostEqual(plan.forecast[0]['stocks']['native:supply'],0)
+                self.assertAlmostEqual(plan.forecast[0]['stocks']['native:supply'],max(0,supply-.5))
                 self.assertAlmostEqual(plan.forecast[0]['stocks']['native:equipment'],0 if supply else 1)
                 self.settle(h,l);self.assert_stocks(p,plan.forecast[0]['stocks'])
                 if supply:self.assertEqual(h.world.units.by_id(unit.id,p.actor).hp,70)

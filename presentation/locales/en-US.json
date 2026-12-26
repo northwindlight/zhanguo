@@ -14,7 +14,7 @@
   "llm.thinking": "💭 {actor} {text}",
   "map.empty": "No visible map",
   "map.fallback": "Text map:",
-  "map.legend": "Map coordinates start at 0. Read: fill = owner ({owners}); p/f/h/m/d = plain/forest/hill/mountain/desert; ^ high mountains and ~ ocean are impassable and unclaimable; T town hall, C castle. White badges = units: I infantry, C cavalry, M militia, number = count (I2 = 2 infantry). Outline green self, blue ally, red enemy, gray neutral; gray '野N' on unowned tiles = barbarian guards (defensive only).",
+  "map.legend": "Map coordinates start at 0. Read: fill = owner ({owners}); p/f/h/m/d = plain/forest/hill/mountain/desert; ^ high mountains and ~ ocean are impassable and unclaimable; T town hall, C castle. White badges = units: I infantry, C cavalry, M militia, G garrison militia, number = count (I2 = 2 infantry). Outline green self, blue ally, red enemy, gray neutral; gray '野N' on unowned tiles = barbarian guards (defensive only).",
   "console.action": "[{period}·action] {actor} ◇ {action} {arguments} → {status} {message}",
   "console.action_line": "[{period}·action] {actor} ◇ {caption} → {result}",
   "console.action_line_bare": "[{period}·action] {actor} ◇ {result}",

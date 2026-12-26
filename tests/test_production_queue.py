@@ -110,12 +110,13 @@ class TestConstructionQueue(unittest.TestCase):
             {s.id:s.amount+dict(self.w.buildings.reserved_costs(A)).get(s.id,0) for s in self.w.resources.snapshot(A)}))
 
     def test_cancelled_prerequisite_blocks_paid_work_without_losing_it_on_reload(self):
-        self.enqueue();prerequisite=self.enqueue('watchtower');barracks=self.enqueue('barracks')
+        self.w.buildings.seed(self.site.id,'native:castle')
+        self.enqueue();prerequisite=self.enqueue('watchtower');academy=self.enqueue('academy')
         self.w.buildings.cancel_order(A,prerequisite['id']);self.cycle();loaded=self.reload()
         self.assertEqual(loaded.world.buildings.advance_orders(A),())
-        order=next(o for o in loaded.world.buildings.construction_orders(A) if o['id']==barracks['id'])
+        order=next(o for o in loaded.world.buildings.construction_orders(A) if o['id']==academy['id'])
         self.assertIn('建筑数量不足',order['reason'])
-        self.assertEqual(order['refunds'],barracks['paid'])
+        self.assertEqual(order['refunds'],academy['paid'])
 
     def test_locked_price_does_not_change_when_later_terrain_quote_changes(self):
         from dataclasses import replace

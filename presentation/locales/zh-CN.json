@@ -14,7 +14,7 @@
   "llm.thinking": "💭 {actor} {text}",
   "map.empty": "暂无可见地图",
   "map.fallback": "【文本地图】",
-  "map.legend": "坐标从 0 开始。读法：底色=归属（{owners}）；p/f/h/m/d=平原/森林/丘陵/山地/沙漠；^高山、~海洋均不可通行、占领；T=市政厅 C=城堡。白色兵牌=军队：I步兵 C骑兵 M民兵，数字=支数（I2=2支步兵）。边框绿=本国 蓝=同盟 红=交战 灰=中立；无主地的灰色“野N”=野人守军（不会主动进攻，但会驻守）。",
+  "map.legend": "坐标从 0 开始。读法：底色=归属（{owners}）；p/f/h/m/d=平原/森林/丘陵/山地/沙漠；^高山、~海洋均不可通行、占领；T=市政厅 C=城堡。白色兵牌=军队：I步兵 C骑兵 M民兵 G城防民兵，数字=支数（I2=2支步兵）。边框绿=本国 蓝=同盟 红=交战 灰=中立；无主地的灰色“野N”=野人守军（不会主动进攻，但会驻守）。",
   "console.action": "[{period}·行动] {actor} ◇ {action} {arguments} → {message}{status}",
   "console.action_line": "[{period}·行动] {actor} ◇ {caption} → {result}",
   "console.action_line_bare": "[{period}·行动] {actor} ◇ {result}",

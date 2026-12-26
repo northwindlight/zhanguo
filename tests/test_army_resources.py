@@ -61,7 +61,7 @@ class TestArmyResources(unittest.TestCase):
         equipment = w.resources.balance(Q, 'native:equipment')
         self.fixture.cycle(w)
         self.assertEqual(w.units.by_id(unit.id, Q).hp, 70)
-        self.assertEqual(w.resources.balance(Q, 'native:supply'), supply - 1)
+        self.assertEqual(w.resources.balance(Q, 'native:supply'), supply - .5)
         self.assertEqual(w.resources.balance(Q, 'native:equipment'), equipment - 1)
         self.assertGreater(w.economy.turns(Q)[0].military.total, 0)
 

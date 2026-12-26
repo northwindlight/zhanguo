@@ -142,6 +142,8 @@
   "tool.build.effect_input": "耗{values}",
   "tool.build.effect_energy_out": "发{count}电",
   "tool.build.effect_energy_in": "耗{count}电",
+  "tool.build.effect_garrison": "每级可驻1支城防民兵，不能移动，免补给",
+  "tool.build.effect_half_supply": "本格驻军补给减半，可建兵营",
   "tool.build.effect_defense": "每级防御+{value}%",
   "tool.build.effect_discount": "本格后续建造金价−{value}%",
   "tool.build.effect_vision": "视野半径{value}",

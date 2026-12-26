@@ -102,6 +102,9 @@ def _constraints(row, ctx):
 def _behavior(row, ctx):
     effects = row.get('effects', {})
     pieces = []
+    kind=row.get('id',row.get('kind'))
+    if kind=='native:castle':pieces.append(ctx.text('tool.build.effect_garrison'))
+    if kind=='native:town-hall':pieces.append(ctx.text('tool.build.effect_half_supply'))
     if effects.get('gold_base') is not None:
         pieces.append(ctx.text('tool.build.effect_gold', base=effects['gold_base'], per_slot=effects.get('gold_per_slot', 0)))
     elif row.get('outputs'):

@@ -109,6 +109,7 @@ class Unit(MutableMapping):
         if key not in self.FIELDS:raise ValueError(f'部队没有字段：{key}')
         attr=self.ATTRS.get(key,key)
         old=getattr(self,attr)
+        if self.kind==GARRISON and key in ("x","y") and value!=old:raise ValueError("城防民兵不能移动")
         if self._collection is not None and key in ("id","gid","owner","type") and value!=old:
             raise ValueError("已登记部队的编号、归属与兵种不能直接改写")
         if key=='retreat_to' and value is not None:value=tuple(value)

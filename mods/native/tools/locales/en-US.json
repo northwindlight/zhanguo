@@ -142,6 +142,8 @@
   "tool.build.effect_input": "consumes {values}",
   "tool.build.effect_energy_out": "generates {count} power",
   "tool.build.effect_energy_in": "uses {count} power",
+  "tool.build.effect_garrison": "One stationary, supply-free garrison militia per level",
+  "tool.build.effect_half_supply": "Halves local troop upkeep and allows barracks",
   "tool.build.effect_defense": "+{value}% defense per level",
   "tool.build.effect_discount": "later builds on this tile cost {value}% less gold",
   "tool.build.effect_vision": "vision radius {value}",

@@ -129,14 +129,24 @@ class Military(MarchOrders):
         place=self._call('native:buildings','site',site)
         if place.owner!=owner:raise ValueError('只能在本国地块征召：该地块不属于你。用 land 查本国国土与坐标')
         if kind not in self._units.type_ids:raise ValueError(f'未知兵种：{kind}。可用兵种与短键见 unit_catalog')
+        period=self._period()
+        quota=self._recruit_quota(owner,place,kind,count,energy_short)
+        x,y=place.position;self._call('native:territory','check',x,y)
+        if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
+        costs=self.recruit_costs(owner,kind,count)
+        return {'site':site,'kind':kind,'count':count,'costs':costs,'position':(x,y),
+                'quota':quota,'period':period}
+
+    def _recruit_quota(self,owner,place,kind,count,energy_short):
+        site=place.id
         period=self._period();key=self._quota_key(period,site,kind)
         if kind==GARRISON:
             cap,stationed,quota=self._castle_quota(owner,place)
             if not cap:raise ValueError('城防民兵只能在本国已落成的城堡征召')
             if count>quota:raise ValueError(f'本格城防民兵名额不足：城堡 {cap} 级，现驻 {stationed} 支，本期还可征 {quota} 支')
-        else:
-            building=self._call('native:buildings','kind_with_role','militia' if kind=='native:militia' else 'recruiter')
-            effect=self._effect(site,building)
+            return quota
+        building=self._call('native:buildings','kind_with_role','militia' if kind=='native:militia' else 'recruiter')
+        effect=self._effect(site,building)
         if kind=='native:militia':
             # 说明书第十八条：民兵只能在自有已落成军屯征召；第十九条再核全国编制。
             if not effect.get('militia_cap'):raise ValueError(
@@ -146,21 +156,16 @@ class Military(MarchOrders):
             cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
             have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
             if have+count>cap:raise ValueError(f'全国民兵编制已满：军屯每座可驻 2 支，上限 {cap} 支，现有 {have} 支，本次还要再加 {count} 支。先增建军屯，或裁撤旧民兵')
-        elif kind!=GARRISON:
+        else:
             if not effect.get('recruit_cap'):raise ValueError(
                 '该地没有兵营：步兵与骑兵只能在自有已落成的兵营征召，每兵营每回合 1 支；'
                 '用 query(panel=quote, action=recruit) 查可征站点')
             per=effect.get('recruit_cap',0)
             if energy_short:raise ValueError('上期电网不足，征兵停摆：电网不足时补给厂/装备厂/兵营/市政厅全部停摆。先补燃料与电厂，结算后再征')
-        if kind!=GARRISON:
-            used=self._recruited.get(key,0)
-            quota=per-used
-            if count>quota:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一处征兵地')
-        x,y=place.position;self._call('native:territory','check',x,y)
-        if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
-        costs=self.recruit_costs(owner,kind,count)
-        return {'site':site,'kind':kind,'count':count,'costs':costs,'position':(x,y),
-                'quota':quota,'period':period}
+        used=self._recruited.get(key,0)
+        quota=per-used
+        if count>quota:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一处征兵地')
+        return quota
 
     def recruit_costs(self, owner, kind, count=1):
         overrides=self._parameter(owner,'recruit',{})
