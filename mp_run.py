@@ -177,6 +177,8 @@ class Observer:
                         f'本轮后剩 {fields["remaining"]} 轮，届时无答复则自动拒绝')
             else:
                 heading+=f' · 第 {fields["round"]}/{fields["limit"]} 轮'
+                if 'call' in fields:
+                    heading+=f' · 个人调用 {fields["call"]}/{fields["call_limit"]}'
                 status=f'{speaker}正在发言'
             CONSOLE.clear_panel()
             CONSOLE.set_panel(head=heading,note=status)

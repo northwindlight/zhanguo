@@ -527,7 +527,15 @@ class LLMClient:
                     if observed and on_result is None:
                         report('receipt',action=action,arguments=fn.get('arguments'),receipt=receipt)
                 else:
-                    receipt=self._submit(player,action,arguments)
+                    if action == 'court':
+                        # A meeting can interrupt a batch before its tool replies pair up.
+                        self._meeting_actions = messages[start+1:]
+                        try:
+                            receipt=self._submit(player,action,arguments)
+                        finally:
+                            self._meeting_actions = []
+                    else:
+                        receipt=self._submit(player,action,arguments)
                 private = receipt.pop('_private_dialogue', None)
                 receipts.append(receipt);batch_receipts.append(receipt)
                 if receipt.get('code')=='tool_not_exposed' and emit and not observed:emit('⚠ '+receipt['message'])

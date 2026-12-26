@@ -898,17 +898,6 @@ class OrchestratedClient(LLMClient):
 
         return True, ''
 
-    def audience_history(self):
-        # Share the minister's own reasoning from the selected replay window.
-        # Court mail, tool arguments and receipts stay outside the audience.
-        messages = getattr(self, '_action_messages', None)
-        if not messages:
-            return []
-        return [{'role': 'assistant', 'content': '', 'reasoning_content': row['reasoning_content']}
-                for row in (*messages, *self._audience_messages)
-                if row['role'] == 'assistant' and row.get('reasoning_content')
-                and not ctx.is_archive_reasoning_placeholder(row['reasoning_content'])]
-
     def record_audience(self, messages):
         if getattr(self, '_action_messages', None) is not None:
             self._audience_messages.extend(messages)

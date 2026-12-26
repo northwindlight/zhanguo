@@ -50,21 +50,22 @@ def config(*, ministers=False):
 
 
 def speech(text='', *, award=0, done=False):
-    calls = []
+    calls = [call('speech', 'speak', text=text)] if text else []
     if award:
         calls.append(call('award', 'award', amount=award))
     if done:
         calls.append(call('done', 'end_audience'))
-    return reply(*calls, content=text)
+    return reply(*calls, content="")
 
 
 def transcript_entries(messages):
     return [json.loads(row['content'])['public_transcript_entry'] for row in messages
-            if row['content'].startswith('{"public_transcript_entry":')]
+            if (row.get('content') or '').startswith('{"public_transcript_entry":')]
 
 
 def current_panels(messages):
-    pieces = [part.split('] ', 1)[1] for part in messages[1]['content'].split('\n\n')]
+    board = next(m['content'] for m in messages if (m.get('content') or '').startswith('[0] '))
+    pieces = [part.split('] ', 1)[1] for part in board.split('\n\n')]
     for change in reversed(json.loads(messages[-1]['content'])['panel_changes']):
         pieces[change['from']:change['to']] = change['text']
     return '\n\n'.join(pieces)
@@ -333,8 +334,9 @@ class TestDiplomats(TestCase):
                 self.assertIn('remaining', submit('review_invitation', {'panel':'history'}))
                 self.assertTrue(submit('decide_invitation', {'accept':True})['accept'])
             else:
+                self.assertTrue(submit('speak', {'text':'请核查今期税收。'})['spoken'])
                 self.assertTrue(submit('end_audience', {})['done'])
-                response = '请核查今期税收。'
+                response = '私人草稿'
             return {'conversation_id':conversations[name],'response':response}
 
         transcript = [{'speaker':'monarch','text':'早期隐藏发言'},{'speaker':'monarch','text':'今日请核查税收'}]
@@ -363,6 +365,7 @@ class TestDiplomats(TestCase):
                                         transcript, panels=lambda:['本轮面板'], round_number=2, court=False,
                                         report_retry=lambda exc,_: self.fail(str(exc)), replay=history)
                 self.assertTrue(result['done'])
+                self.assertEqual(result['text'], '请核查今期税收。')
         first = [item for item in observed if 'invitation' not in item[1] and 'latest_speech' not in item[1]]
         self.assertCountEqual([name for name, payload, prior in first], ['codex','agy'])
         self.assertTrue(all(prior is None for name, payload, prior in first))
@@ -718,16 +721,17 @@ class TestDiplomats(TestCase):
 
         def check_counts(messages, round_number, other_left):
             notice = json.loads(messages[-1]['content'])['meeting']
-            self.assertEqual((notice['round'], notice['round_limit']), (round_number, 8))
+            self.assertEqual((notice['round'], notice['round_limit']), (round_number, 5))
             self.assertEqual((notice['your_remaining_including_this'],
                               notice['your_remaining_after_this'], notice['other_remaining']),
-                             (9 - round_number, 8 - round_number, other_left))
-            self.assertIn(f'第 {round_number}/8 轮', notice['message'])
+                             (6 - round_number, 5 - round_number, other_left))
+            self.assertIn(f'第 {round_number}/5 轮', notice['message'])
             self.assertIn(f'对方还可发言 {other_left} 次', notice['message'])
 
         def check_footer(speaker, number):
             panel = console.set_panel.call_args.kwargs
-            self.assertIn(f'第 {number}/8 轮', panel['head'])
+            self.assertIn(f'第 {number}/5 轮', panel['head'])
+            self.assertIn(f'个人调用 {number}/20', panel['head'])
             self.assertIn(f'{speaker}正在发言', panel['note'])
 
         def minister(messages, tools):
@@ -756,19 +760,19 @@ class TestDiplomats(TestCase):
                 return reply(*policy_calls(),call('delegate','hand_back',summary='请按国策执行'))
             trace.append('king-audience')
             king_audiences += 1
-            check_counts(messages, king_audiences, 8 - king_audiences)
+            check_counts(messages, king_audiences, 5 - king_audiences)
             check_footer('周君主', king_audiences)
             last = console.write.call_args.args[0]
-            self.assertIn(f'🗣 【密谈 {king_audiences}/8】苏秦（纵横家）', last)
+            self.assertIn(f'🗣 【密谈 {king_audiences}/5】苏秦（纵横家）', last)
             self.assertIn('把预算收拢到一项可查验的改革。', last)
             check_prefix('court', messages)
             entries = transcript_entries(messages)
-            self.assertEqual(len(entries), king_audiences * 2 - 1)
+            self.assertEqual(len(entries), king_audiences)
             self.assertIn('把预算收拢', entries[-1]['text'])
             if monarch_transcripts:
-                self.assertEqual(entries[:-2], monarch_transcripts[-1])
+                self.assertEqual(entries[:-1], monarch_transcripts[-1])
             monarch_transcripts.append(entries)
-            board = messages[1]['content']
+            board = next(m['content'] for m in messages if (m.get('content') or '').startswith('[0] '))
             self.assertIn(POLICY['direction'], board)
             self.assertIn('【军需面板', board)
             court_boards.append(board)
@@ -787,14 +791,14 @@ class TestDiplomats(TestCase):
         def su(messages, tools):
             nonlocal su_calls
             su_calls += 1
-            check_counts(messages, su_calls, 9 - su_calls)
+            check_counts(messages, su_calls, 6 - su_calls)
             check_footer('苏秦（纵横家）', su_calls)
             trace.append('su-audience')
-            self.assertEqual(tools, ['end_audience', 'review_audience'])
+            self.assertEqual(tools, ['speak', 'end_audience', 'review_audience'])
             check_prefix('visitor', messages)
-            self.assertIn('能不能打、都城要不要留兵、是否举债', messages[0]['content'])
-            self.assertIn('诸邻合纵之前', messages[0]['content'])
-            self.assertIn('每回合都有机会成本', messages[0]['content'])
+            self.assertIn('speak', messages[0]['content'])
+            self.assertEqual(json.loads(messages[-1]['content'])['meeting']['call'], su_calls)
+            self.assertEqual(json.loads(messages[-1]['content'])['meeting']['calls_left'], 20-su_calls)
             self.assertNotIn('academic_title', json.loads(messages[2]['content'])['facts'])
             board, personal = current_panels(messages).split('【苏秦个人面板', 1)
             personal = '【苏秦个人面板' + personal
@@ -841,14 +845,14 @@ class TestDiplomats(TestCase):
             results = host.cycle(on_model=observer.model_event)
             speeches = [entry.args[0] for entry in console.write.call_args_list
                         if entry.args[0].startswith('🗣 【密谈 ')]
-            self.assertEqual(len(speeches), 16)
-            self.assertIn('🗣 【密谈 8/8】周君主', speeches[-1])
+            self.assertEqual(len(speeches), 10)
+            self.assertIn('🗣 【密谈 5/5】周君主', speeches[-1])
             observer.events(period=0)
             journal = observer.path.read_text()
             self.assertEqual(journal.count('苏秦 获得本国国库支付的 3 金'), 1)
             self.assertNotIn('把预算收拢', journal)
         self.assertTrue(any(r['actor'] == ZHOU and r['action'] == 'end_turn' and r['ok'] for r in results))
-        self.assertEqual((su_calls, king_audiences, zhang_calls), (8, 8, 1))
+        self.assertEqual((su_calls, king_audiences, zhang_calls), (5, 5, 1))
         self.assertEqual(trace[:4], ['minister', 'king-policy', 'minister', 'su-audience'])
         self.assertEqual(trace[-2], 'king-policy')
         self.assertEqual(host.clients[ZHOU].requests, [0, 0, None])
@@ -858,7 +862,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(trace[-1], 'zhang-turn')
         su_row = host.diplomat_call('read', SU)
         self.assertEqual(su_row['gold'], 203)
-        self.assertEqual(len(su_row['history'][-1]['turns']), 16)
+        self.assertEqual(len(su_row['history'][-1]['turns']), 10)
         self.assertTrue(any(e['kind'] == 'diplomat-audience-ended' for e in host.player(ZHOU).query('news')))
         with TemporaryDirectory() as directory:
             save = Path(directory) / 'session.json'
@@ -885,13 +889,13 @@ class TestDiplomats(TestCase):
             self.assertIn('未完成 3 国 · 全局缓存命中率 50.0% · 输入 400 tokens · 输出 35 tokens', footer)
             self.assertIn('周 首辅 zhou / 君主 king', footer)
             self.assertIn('秦、楚、齐 规则 AI', footer)
-            fields = {'period': 1, 'round': 1, 'limit': 8, 'speaker': '周君主',
+            fields = {'period': 1, 'round': 1, 'limit': 5, 'speaker': '周君主',
                       'court': '周君主', 'visitor': '苏秦（纵横家）'}
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'waiting'})
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'spoken', 'text': '请问有何见解。'})
             observer.model_event(ZHOU, 'audience', {**fields, 'stage': 'close'})
             console.write.assert_called_once()
-            self.assertIn('🗣 【密谈 1/8】周君主', console.write.call_args.args[0])
+            self.assertIn('🗣 【密谈 1/5】周君主', console.write.call_args.args[0])
             self.assertIn('请问有何见解。', console.write.call_args.args[0])
             console.set_panel.assert_called_once()
             console.clear_panel.assert_not_called()
@@ -1296,7 +1300,7 @@ class TestDiplomats(TestCase):
             self.assertNotIn('首辅的新判断', str(messages))
             self.assertNotIn('接见前首辅的判断', str(messages))
             if 'end_audience' in tools:
-                self.assertIn('战略目的、代价、实施条件与关键期限', messages[0]['content'])
+                self.assertIn('首辅在授权内处理政务', messages[0]['content'])
                 self.assertTrue(current_panels(messages).startswith('现在是第 0 回合，你在周，周首辅已同意你的请见'))
                 self.assertNotIn('头衔', messages[0]['content'])
                 return speech(text='愿同首辅核对账册')
@@ -1357,6 +1361,8 @@ class TestDiplomats(TestCase):
 
                 def su(messages, tools):
                     if 'obey' in tools:
+                        self.assertIn('本席已了解，请便。', str(messages))
+                        self.assertIn('个人调用第 2/20 次', messages[-1]['content'])
                         dismissals.append(messages[-1]['content'])
                         self.assertEqual(tools, ['obey'])
                         current = host.diplomat_call('read', SU)
@@ -1387,8 +1393,8 @@ class TestDiplomats(TestCase):
                 self.assertIn('💭 [纵横家] 苏秦 【第 1 回合 · 召见答复 1/5】苏秦召见答复的推理原文', thoughts)
                 self.assertNotIn('苏秦召见答复的推理原文', path.read_text())
                 if consent:
-                    self.assertIn('💭 [纵横家] 苏秦 【第 1 回合 · 密谈 1/8】苏秦密谈的推理原文', thoughts)
-                    self.assertIn('💭 周君主 【第 1 回合 · 密谈 1/8】周君密谈的推理原文', thoughts)
+                    self.assertIn('💭 [纵横家] 苏秦 【第 1 回合 · 密谈 1/5】苏秦密谈的推理原文', thoughts)
+                    self.assertIn('💭 周君主 【第 1 回合 · 密谈 1/5】周君密谈的推理原文', thoughts)
                 result = ('苏秦接受了召见，已和君主谈完，本回合不能再自行活动。' if consent
                           else '苏秦谢绝了君主的召见，这回合仍可自行活动。')
                 self.assertEqual(len(dismissals), int(consent))
@@ -1430,7 +1436,7 @@ class TestDiplomats(TestCase):
                     return reply(call('end', 'end_turn', summary='办完本期国事。'))
 
                 def su(messages, tools):
-                    self.assertEqual(tools, ['end_audience', 'review_audience'])
+                    self.assertEqual(tools, ['speak', 'end_audience', 'review_audience'])
                     request = json.loads(messages[-1]['content'])
                     calls.append(request['meeting']['round'])
                     if 'retry' in request:
@@ -1493,10 +1499,10 @@ class TestDiplomats(TestCase):
                 self.assertEqual(action['data']['meeting'], 'interrupted')
                 self.assertNotIn('_private_dialogue', action)
                 self.assertTrue(any(r['actor']==ZHOU and r['action']=='end_turn' and r['ok'] for r in receipts))
-                self.assertEqual(log.count('第 2/8 轮 · 苏秦（纵横家） · su'), 6)
+                self.assertEqual(log.count('第 2/5 轮 · 苏秦（纵横家） · su'), 6)
                 self.assertIn('密谈发言重试 5/5', log)
                 self.assertIn('模型未返回发言正文', log)
-                self.assertIn('模型输出达到长度上限，仍未说出发言正文', log)
+                self.assertIn('模型输出达到长度上限，未提交有效工具调用', log)
                 self.assertIn('结束原因=length，正文字符数=0，推理字符数=9，工具调用数=0', log)
                 self.assertIn('结束原因=stop，正文字符数=0，推理字符数=0，工具调用数=0', log)
                 self.assertEqual(log.count('结束原因=未报告，正文字符数=0，推理字符数=0，工具调用数=0'), 4)
@@ -1631,7 +1637,7 @@ class TestDiplomats(TestCase):
                 self.assertFalse(any(GUIDE_ORIGINAL in m['content'] or STRATEGY in m['content'] for m in messages))
                 trace.append('accepted')
                 return reply(call('consent', 'decide_invitation', accept=True))
-            self.assertEqual(tools, ['end_audience', 'review_audience'])
+            self.assertEqual(tools, ['speak', 'end_audience', 'review_audience'])
             self.assertFalse(any(GUIDE in m['content'] for m in messages))
             trace.append('su-audience')
             return speech(text='先统一粮仓用度。')
@@ -1702,11 +1708,11 @@ class TestDiplomats(TestCase):
             if 'end_audience' not in tools:
                 return reply(call('end', 'end_turn'))
             visitor_requests.append(deepcopy(messages))
-            self.assertIn('review_audience', tools)
-            if messages[-1]['role'] == 'tool':
+            self.assertEqual('review_audience' in tools, len(visitor_requests) == 1)
+            if messages[-2]['role'] == 'tool':
                 first = visitor_requests[0]
                 self.assertEqual(messages[:len(first)], first)
-                assistant, receipt = messages[-2:]
+                assistant, receipt = messages[-3:-1]
                 self.assertEqual(assistant['reasoning_content'], '纵横家查阅前的私人判断')
                 self.assertEqual(receipt['tool_call_id'], 'inspect')
                 result = json.loads(receipt['content'])
@@ -1764,7 +1770,6 @@ class TestDiplomats(TestCase):
                     if trace.count('visitor') == 1:
                         return speech(text='请首辅考虑我的建议。')
                     self.assertEqual(transcript_entries(messages), [
-                        {'speaker': 'diplomat', 'text': '请首辅考虑我的建议。'},
                         {'speaker': 'minister', 'text': '', 'payment': payment},
                         {'speaker': 'minister', 'text': '请详述怎么落实。'},
                     ])
@@ -1813,6 +1818,46 @@ class TestDiplomats(TestCase):
                 self.assertEqual([row['text'] for row in meeting['turns']],
                                  ['请首辅考虑我的建议。', '', '请详述怎么落实。'])
 
+    def test_private_drafts_and_thoughts_spend_calls_across_speeches(self):
+        from mods.dlc.diplomats.session import AudienceReplay, reply as meeting_reply
+        from clients.llm import assert_paired
+        host = self.start(config(), idle_handlers())
+        client = host.diplomat_clients[SU]
+        client.state.long_memory = '仍要维护与秦的旧约'
+        client.state.replay.append({'turn': 1, 'messages': [{'role':'user','content':'早前已经许诺'}]})
+        state = AudienceReplay()
+        transcript = []
+        calls = []
+
+        def respond(messages, tools, **kwargs):
+            assert_paired(messages)
+            notice = json.loads(messages[-1]['content'])['meeting']
+            calls.append((notice['call'], notice['round']))
+            self.assertIn('早前已经许诺', str(messages))
+            self.assertIn('仍要维护与秦的旧约', str(messages))
+            if len(calls) == 1:
+                return {'content': '尚未决定的私稿'}, {}
+            if len(calls) == 2:
+                self.assertIn('尚未决定的私稿', str(messages))
+                return {**speech('请再谈谈。'), 'content': '不应送达'}, {}
+            self.assertEqual(str(messages).count('请再谈谈。'), 1)
+            self.assertIn('你的条件是什么', str(messages))
+            return {'reasoning_content': '继续思考'}, {}
+
+        options = dict(panels=lambda:['当前面板'], court=False, replay=state,
+                       report_retry=lambda exc, _: self.fail(str(exc)))
+        with patch.object(client, '_chat_turn', side_effect=respond):
+            first = meeting_reply(client, '苏秦', {'period':2}, transcript, round_number=1, **options)
+            self.assertEqual(first, {'text':'请再谈谈。', 'done':False, 'award':0})
+            transcript.append({'speaker':'diplomat','text':first['text']})
+            state.finish_speech(None, False, transcript)
+            transcript.append({'speaker':'minister','text':'你的条件是什么'})
+            last = meeting_reply(client, '苏秦', {'period':2}, transcript, round_number=2, **options)
+            self.assertEqual(last, {'text':'', 'done':True, 'award':0})
+        self.assertEqual(calls, [(n, 1 if n <= 2 else 2) for n in range(1, 21)])
+        self.assertNotIn('私稿', str(transcript))
+        self.assertNotIn('不应送达', str(transcript))
+
     def test_audience_retries_reasoning_only_or_truncated_output_with_a_shorter_request(self):
         from mods.dlc.diplomats.session import reply as audience_reply
         model=Mock(cfg={'thinking':'enabled','reasoning_effort':'high'})
@@ -1826,11 +1871,12 @@ class TestDiplomats(TestCase):
                                         court=False,report_retry=failures)['text'],'建议先补粮。')
         first,second,third=model._chat_turn.call_args_list
         self.assertNotIn('reasoning_effort',first.kwargs['request_overrides'])
-        for request in (second,third):
+        self.assertIn('有思考但没说话', str(second.args[0]))
+        for request in (third,):
             self.assertEqual(request.kwargs['request_overrides']['reasoning_effort'],'low')
             self.assertIn('不超过 400 字',json.loads(request.args[0][-1]['content'])['retry'])
-        self.assertIn('仅收到推理',str(failures.call_args_list[0].args[0]))
-        self.assertIn('长度上限',str(failures.call_args_list[1].args[0]))
+        self.assertEqual(failures.call_count, 1)
+        self.assertIn('长度上限',str(failures.call_args_list[0].args[0]))
 
     def test_audience_accepts_only_new_speech_from_an_echoed_meeting_envelope(self):
         from mods.dlc.diplomats.session import reply as audience_reply
@@ -1865,7 +1911,7 @@ class TestDiplomats(TestCase):
         self.assertEqual(audience_reply(model, '首辅', {'period': 0}, [], **options),
                          {'text': '', 'done': True, 'award': 7})
         self.assertEqual([tool['function']['name'] for tool in model._chat_turn.call_args.args[1]],
-                         ['award', 'end_audience'])
+                         ['speak', 'award', 'end_audience'])
         retry.assert_not_called()
 
     def test_invitation_can_query_then_accept_and_keep_each_speakers_thoughts_private(self):
@@ -1898,16 +1944,16 @@ class TestDiplomats(TestCase):
                 self.assertIn('访客决定带着旧计划赴会', request)
                 self.assertNotIn('周王自己的密谈推理', request)
                 if not audience_phases:
-                    if messages[-1]['role'] != 'tool':
+                    if messages[-2]['role'] != 'tool':
                         return reply(call('policy-details', 'review_audience', panel='plan'))
-                    details = json.loads(messages[-1]['content'])
+                    details = json.loads(messages[-2]['content'])
                     self.assertEqual(details['panel'], 'plan')
                     self.assertIn('维持周王室国策。', details['text'])
                 if audience_phases:
                     self.assertIn('访客第一轮的密谈推理', request)
                 response = ('访客第二轮的密谈推理' if audience_phases else '访客第一轮的密谈推理')
                 audience_phases.append(response)
-                return {**speech(text='访客公开发言', done=len(audience_phases)==2),
+                return {**speech(text='访客公开发言', done=len(audience_phases)==2), 'content': '访客未送出的正文',
                         'reasoning_content': response}
             if host.clock() == 2:
                 self.assertNotIn('维持周王室国策。', request)
@@ -1925,6 +1971,7 @@ class TestDiplomats(TestCase):
             request = json.dumps(messages, ensure_ascii=False)
             self.assertNotIn('访客决定带着旧计划赴会', request)
             self.assertNotIn('访客第一轮的密谈推理', request)
+            self.assertNotIn('访客未送出的正文', request)
             if 'end_audience' in tools:
                 self.assertIn('访客公开发言', request)
                 return {**speech(text='周王公开发言'),
@@ -2592,6 +2639,20 @@ class TestDiplomats(TestCase):
         self.assertEqual(host.diplomat_call('read', ZHANG)['inbox'][0]['text'], '约同行')
         self.assertEqual(host.diplomat_call('read', SU)['inbox'][0]['text'], '朝廷来信')
 
+    def test_legacy_eight_round_audience_survives_load(self):
+        cfg = config()
+        saved = self.start(cfg, idle_handlers()).to_save()
+        person = saved['modules']['native:diplomats']['people'][SU]
+        turns = [{'speaker': role, 'text': f'第 {n} 轮'} for n in range(1, 9)
+                 for role in ('diplomat', 'monarch')]
+        person['history'].append({'action': 'audience', 'period': 0, 'host': ZHOU,
+                                  'role': 'monarch', 'turns': turns, 'interrupted': False})
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'legacy.json'
+            path.write_text(json.dumps(saved), encoding='utf-8')
+            loaded = GameHost.load(path, cfg)
+            self.assertEqual(loaded.diplomat_call('read', SU)['history'][-1]['turns'], turns)
+
     def test_legacy_strategy_and_titles_migrate_on_load(self):
         cfg = {**config(), 'diplomat_strategy_book': True}
         host = self.start(cfg, idle_handlers())
@@ -2635,14 +2696,15 @@ class TestDiplomats(TestCase):
 
                 def su(messages, tools):
                     if 'end_audience' in tools:
-                        self.assertEqual(tools, ['end_audience', 'review_audience'])
+                        self.assertEqual('review_audience' in tools, messages[-2]['role'] != 'tool')
+                        self.assertIn('request_meeting', str(messages))
                         self.assertIn('第 1 回合开始', messages[0]['content'])
-                        if messages[-1]['role'] != 'tool':
+                        if messages[-2]['role'] != 'tool':
                             panel = current_panels(messages)
                             self.assertIn('周首辅面板', panel)
                             self.assertNotIn(policy, panel)
                             return reply(call('hidden-plan', 'review_audience', panel='plan'))
-                        details = json.loads(messages[-1]['content'])
+                        details = json.loads(messages[-2]['content'])
                         self.assertIn('该节不在会谈共享面板里', details['error'])
                         self.assertNotIn(policy, messages[-1]['content'])
                         events.append('speech:su')
@@ -2663,7 +2725,7 @@ class TestDiplomats(TestCase):
                         events.append('consent')
                         return reply(call('consent', 'decide_invitation', accept=outcome != 'decline'))
                     if 'end_audience' in tools:
-                        self.assertEqual(tools, ['end_audience', 'review_audience'])
+                        self.assertEqual(tools, ['speak', 'end_audience', 'review_audience'])
                         self.assertIn('密议原文', json.dumps(transcript_entries(messages), ensure_ascii=False))
                         events.append('speech:zhang')
                         return speech('只记在双方的回覆')

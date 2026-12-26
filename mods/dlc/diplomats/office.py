@@ -15,7 +15,9 @@ TOWN_HALL = 'native:town-hall'
 GOLD = 'native:gold'
 ROLES = ('monarch', 'minister')
 ROLE_ALIASES = {'君主':'monarch', '首辅':'minister'}
-AUDIENCE_LIMIT = 8
+AUDIENCE_LIMIT = 5
+# Older saves allowed eight rounds, including separate payment receipts.
+SAVED_MEETING_ROWS = 8 * 3
 TEXT_LIMIT = 4000
 HISTORY_LIMIT = 50
 REPORT_FEE = 2
@@ -920,7 +922,7 @@ class DiplomatOffice:
                     raise ValueError('Invalid diplomat history text')
                 if 'turns' in record:
                     turns = record['turns']
-                    if (not isinstance(turns, list) or len(turns) > AUDIENCE_LIMIT * 2
+                    if (not isinstance(turns, list) or len(turns) > SAVED_MEETING_ROWS
                             or any(not isinstance(turn, dict) or not isinstance(turn.get('text'), str) for turn in turns)):
                         raise ValueError('Invalid diplomat audience history')
                     if record['action'] == 'peer_meeting':

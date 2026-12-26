@@ -10,7 +10,7 @@ import re
 from time import monotonic, sleep
 
 from clients.external_agent import TurnInputError
-from clients import memory
+from clients import context as ctx, memory
 from clients.tool_io import tool_arguments
 from clients.model_view import ModelView
 from clients.provider import EndpointError, REPLAY_KEY, retry_tag
@@ -31,12 +31,17 @@ from .presentation import dialogue_text, personal_panel
 
 ROLE_NAMES = {'monarch': '君主', 'minister': '首辅'}
 AUDIENCE_RETRIES = 5
+CALL_LIMIT = 20
 AUDIENCE_TEXT_LIMIT = 6000
 INVITATION_LIMIT = 5
 
 
 class InvalidAudienceReply(ValueError):
     """Feedback the speaker can use for the next attempt."""
+
+
+def speak(world, actor, text: str):
+    pass
 
 
 def award(world, actor, amount: int):
@@ -55,6 +60,7 @@ def review_audience(world, actor, panel: str, offset: int = 0):
     pass
 
 
+SPEAK = Tool('speak', speak, description='向对方发言，text 填对方能听见的原话，1 至 6000 字。每轮至多一次，可同时结束会谈。')
 AWARD = Tool('award', award, description='从本国国库批准支付给访客 amount 金。金额为正整数。')
 END_AUDIENCE = Tool('end_audience', end_audience, description='结束本场密谈。')
 AUDIENCE_REVIEW = Tool(
@@ -73,20 +79,44 @@ def panel_updates(baseline, current):
             if kind!='equal']
 
 
+def _meeting_history(client, system, tools, opening):
+    """Select this speaker's archive and replay without advancing the normal action window."""
+    active = getattr(client, '_meeting_actions', [])
+    if active:
+        # Don't replay an incomplete tool batch, or repeat the live action board and inbox.
+        i = max(n for n, row in enumerate(active) if row['role'] == 'assistant')
+        pending = active[i]
+        prior = active[:i]
+        if pending.get('content') or pending.get('reasoning_content'):
+            prior.append({k: pending[k] for k in ('role', 'content', 'reasoning_content') if k in pending})
+        for row in active[i+1:]:
+            prior.append({'role': 'user', 'content': '本批已执行回执：' + row['content']})
+        active = prior
+    state = client.state
+    reserve = ctx.messages_tokens(opening + active) + ctx.est_tokens(json.dumps(tools, ensure_ascii=False))
+    reserve += ctx.est_tokens(client.cfg.get('private_persona') or '')
+    prefix, _ = ctx.build(cfg=client.cfg, mem=state.replay, sums=state.summaries, blocks=state.blocks,
+                          system_text=system, tail_text='', archive_messages=client.ui.text,
+                          long_memory=state.long_memory, tool_tokens=reserve)
+    return [*prefix, *active, *opening]
+
+
 @dataclass
 class AudienceReplay:
     baseline: str | None = None
     messages: list = field(default_factory=list)
     transcript_cursor: int = 0
-    thought_cursor: int = 0
-    action_history: list | None = None
+    record_exchanges: bool = False
+    calls: int = 0
+    external_review_round: int = 0
     exchanges: list = field(default_factory=list)
     response: dict | None = None
 
     def finish_speech(self, payment, done, transcript):
-        if self.action_history is None or self.response is None:
+        if self.response is None:
             return
         msg = self.response
+        self.response = None
         calls = msg.get('tool_calls') or []
         ids = [call.get('id') for call in calls if isinstance(call, dict)]
         if (len(ids) != len(calls) or not all(isinstance(i, str) and i for i in ids)
@@ -97,17 +127,20 @@ class AudienceReplay:
         for call in calls:
             fn = call.get('function')
             name = fn.get('name') if isinstance(fn, dict) else None
-            result = payment if name == 'award' else {'done': done} if name == 'end_audience' else None
+            result = {'spoken': True} if name == 'speak' else payment if name == 'award' else {'done': done}
             exchange.append({'role': 'tool', 'tool_call_id': call['id'],
                              'content': json.dumps(result or {'ok': False}, ensure_ascii=False)})
         self.messages.extend(exchange)
-        self.exchanges.extend(exchange)
+        if self.record_exchanges:
+            self.exchanges.extend(exchange)
         self.transcript_cursor = len(transcript)
 
 
-PANEL_REPLAY_GUIDE = ('面板是编号的开场快照。只应用最新一条会谈状态消息中的 panel_changes：'
+PANEL_REPLAY_GUIDE = ('\n沿用你原有的目标、承诺和判断，按对方刚说的话自然回应。'
+                      '此前的行动记录仅供你参考。常规行动暂停，只能使用本次所列工具。'
+                      '面板是编号的开场快照。只应用最新一条会谈状态消息中的 panel_changes：'
                       '用 text 替换开场编号从 from 至 to（不含 to）的段落，其余段落沿用开场。'
-                      '倒计时也以最新会谈状态为准。发言和酬金按 public_transcript_entry 的顺序阅读。'
+                      '倒计时也以最新会谈状态为准。你的发言见 speak 调用，对方的发言和酬金见 public_transcript_entry。'
                       '库存、部队和现行国策以发言时已经生效的状态为准。实际产出和 GDP 以标明的结算期为准。'
                       '未送达的信不在个人面板里。旧战略和请见事由须与当回合局势复核。')
 
@@ -125,7 +158,7 @@ def _audience_review_exchange(msg, panels, period):
         data = _review_board(panels, tool_arguments(call['function'].get('arguments')), period)
     except (TypeError, ValueError) as exc:
         data = {'error': str(exc)}
-    data['message'] = '本次发言的查询机会已用完。请直接发言。'
+    data['message'] = '本次发言的查询机会已用完。请用 speak 发言。'
     return _tool_exchange(msg, call['id'], data)
 
 
@@ -150,45 +183,58 @@ def _review_board(panels, arguments, period):
 
 
 def _agent_audience(client, system, context, status, transcript, panels, review_panels, replay, retry):
-    finished = checked = False
+    finished = False
+    if replay.external_review_round == status['round']:
+        review_panels = None
+    speech = None
     period = context['period']
-    tools = [END_AUDIENCE.schema()]
+    tools = [SPEAK.schema(), END_AUDIENCE.schema()]
     if review_panels is not None:
         tools.append(AUDIENCE_REVIEW.schema())
 
     def submit(action, arguments):
-        nonlocal finished, checked
+        nonlocal finished, speech
         if finished:
-            raise TurnInputError('已经请求结束会谈，请用最后一条正文答复')
+            raise TurnInputError('会谈已结束')
         try:
+            if action == SPEAK.name and speech is None:
+                bound = SPEAK.prepare(None, None, arguments)
+                words = bound.arguments['text']
+                if not isinstance(words, str) or not 1 <= len(words.strip()) <= AUDIENCE_TEXT_LIMIT:
+                    raise TurnInputError('发言须为 1 至 6000 字')
+                speech = words.strip()
+                return {'spoken': True}
             if action == END_AUDIENCE.name:
                 END_AUDIENCE.prepare(None, None, arguments)
                 finished = True
                 return {'done': True}
-            if action == AUDIENCE_REVIEW.name and review_panels is not None and not checked:
-                checked = True
+            if (action == AUDIENCE_REVIEW.name and review_panels is not None and speech is None
+                    and replay.external_review_round != status['round']):
+                replay.external_review_round = status['round']
                 return _review_board(review_panels, arguments, period)
         except (TypeError, ValueError) as exc:
             raise TurnInputError(str(exc)) from exc
         raise TurnInputError('该工具未开放，或本次发言的查询机会已用完')
 
     speaker = context.get('speaker', 'diplomat')
-    cursor = replay.transcript_cursor if replay is not None else max(0, len(transcript)-1)
+    cursor = replay.transcript_cursor
     payload = {'facts': context, 'meeting': status, 'panels': panels,
                'latest_speech': [row for row in transcript[cursor:] if row['speaker'] != speaker]}
     if retry:
         payload['retry'] = retry
     text, stats = client.agent_request(
-        period, system + '只看最新情况并给出这次的发言；MCP 的 submit 可查阅共享面板或结束会谈。',
+        period, system + '通过 MCP submit 调用 speak 才能发言，普通回复不会转达。发言后立即返回。',
         payload, tools, submit)
     calls = [{'function': {'name': END_AUDIENCE.name, 'arguments': '{}'}}] if finished else []
+    if speech:
+        calls.insert(0, {'function': {'name': 'speak', 'arguments': json.dumps({'text': speech})}})
     return {'content': text, 'tool_calls': calls}, stats
 
 
 def reply(client, system, context, transcript, *, panels, round_number, court, report_retry,
           on_thought=None, closing=False, replay=None, on_usage=None, second=False, review_panels=None,
-          on_award=None):
-    allowed = (AWARD, END_AUDIENCE) if court else (END_AUDIENCE,)
+          on_award=None, on_request=None):
+    allowed = (SPEAK, AWARD, END_AUDIENCE) if court else (SPEAK, END_AUDIENCE)
     after_this = 0 if closing else AUDIENCE_LIMIT - round_number
     other_left = 0 if closing else after_this + (0 if court or second else 1)
     status = {
@@ -206,117 +252,117 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
         return json.dumps(data, ensure_ascii=False, separators=(',', ':'))
 
     external = client.cfg.get('client') == 'external_agent'
-    if external:
-        request = {'meeting':status}
-    elif replay is None:
-        request = {'facts':context,'public_transcript':transcript,'meeting':status}
-    else:
-        request = {'meeting':status}
-        additions = [{'role': 'user', 'content': packed({'public_transcript_entry': row})}
-                     for row in transcript[replay.transcript_cursor:]]
-        notes = (client._thought_context(include_actions=True, start=replay.thought_cursor)
-                 if replay.action_history is None else '')
-        thought_cursor = len(client.state.thoughts)
+    state = replay if replay is not None else AudienceReplay()
+    additions = [{'role': 'user', 'content': packed({'public_transcript_entry': row})}
+                 for row in transcript[state.transcript_cursor:]]
+    if not external and replay is not None and not state.messages:
+        notes = client._thought_context()
         if notes:
             additions.append({'role': 'user', 'content': notes})
     tools = [tool.schema() for tool in allowed]
     if review_panels is not None:
         tools.append(AUDIENCE_REVIEW.schema())
-    concise = False
-    review_exchange = []
-    award_prefix = None
-    applying_award = False
-    requests = 0
+    speaker = context.get('role') if court else context.get('speaker', 'diplomat')
     interlocutor = context.get('other', context.get('diplomat' if court else 'host', ''))
     phase = f'密谈 · {interlocutor} · 第 {round_number} 轮'
-    for attempt in range(AUDIENCE_RETRIES + 1):
+    history = None
+    checked = applying_award = concise = False
+    retry = None
+    attempt = requests = 0
+
+    def notice(number):
+        return {**status, 'call': number, 'call_limit': CALL_LIMIT,
+                'calls_left': CALL_LIMIT - number,
+                'message': (f'本场个人调用第 {number}/{CALL_LIMIT} 次，本次后剩 {CALL_LIMIT-number} 次。'
+                            + status['message'] + '仅 speak 向对方发言，普通正文和思考不会送出。')}
+
+    while state.calls < CALL_LIMIT:
         msg = None
+        request = {'meeting': notice(state.calls + 1)}
+        if retry:
+            request['retry'] = retry
         overrides = {'api_retries': 1, 'anthropic_tail_max': 0}
         if concise and client.cfg.get('thinking') != 'disabled' and not client.cfg.get('lock_reasoning_effort'):
             overrides['reasoning_effort'] = 'low'
         try:
             shows = panels()
-            if external:
-                msg, stats = _agent_audience(client, system, context, status, transcript, shows, review_panels,
-                                             replay, request.get('retry'))
-                if on_usage:
-                    on_usage(stats, attempt+1)
-                result = _parse_reply(msg, allowed, speaker=context.get('speaker','diplomat'), transcript=transcript)
-                if replay is not None:
-                    replay.transcript_cursor = len(transcript)
-                return result
-            private_context = None
-            if replay is None:
-                history = [{'role': 'system', 'content': system},
-                           *({'role': 'user', 'content': panel} for panel in shows)]
-            else:
+            if not external:
                 current = '\n\n'.join(shows)
-                if replay.baseline is None:
-                    replay.baseline = current
-                request['panel_changes'] = panel_updates(replay.baseline, current)
-                history = replay.messages
-                if not history:
-                    numbered = '\n\n'.join(f'[{n}] {text}' for n, text in enumerate(replay.baseline.split('\n\n')))
-                    history = [{'role': 'system', 'content': system + PANEL_REPLAY_GUIDE},
-                               {'role': 'user', 'content': numbered},
-                               *(replay.action_history or []),
-                               {'role': 'user', 'content': packed({'facts': context})}]
-                history = [*history, *additions]
-                private_context = (0, '')
-            def send(outbound):
-                nonlocal requests
-                requests += 1
-                answer, usage = client._chat_turn(
-                    outbound, tools, period=context.get('period'), phase=phase, private_context=private_context,
-                    on_thought=on_thought, request_overrides=overrides)
-                client._usage(usage)
-                if on_usage:
-                    on_usage(usage, requests)
-                return answer, usage
-
-            if award_prefix is None:
-                messages = [*history, {'role': 'user', 'content': packed(request)}, *review_exchange]
+                if state.baseline is None:
+                    state.baseline = current
+                request['panel_changes'] = panel_updates(state.baseline, current)
+                if history is None:
+                    if replay is None:
+                        history = [{'role': 'system', 'content': system},
+                                   *({'role': 'user', 'content': panel} for panel in shows)]
+                        request.update(facts=context, public_transcript=transcript)
+                    elif state.messages:
+                        history = [*state.messages, *additions]
+                    else:
+                        numbered = '\n\n'.join(f'[{n}] {text}' for n, text in enumerate(current.split('\n\n')))
+                        opening = [{'role': 'user', 'content': numbered},
+                                   {'role': 'user', 'content': packed({'facts': context})}, *additions]
+                        history = _meeting_history(client, system + PANEL_REPLAY_GUIDE, tools, opening)
+                    if state.record_exchanges:
+                        state.exchanges.extend(additions)
+                messages = [*history, {'role': 'user', 'content': packed(request)}]
+            state.calls += 1
+            if on_request:
+                on_request(state.calls, CALL_LIMIT)
+            requests += 1
+            if external:
+                msg, stats = _agent_audience(client, system, context, request['meeting'], transcript,
+                                             shows, review_panels, state, retry)
+                state.transcript_cursor = len(transcript)
             else:
-                messages = [*award_prefix, {'role': 'user', 'content': request['retry']}]
-            speaker = context.get('role') if court else context.get('speaker', 'diplomat')
-            while True:
-                msg = None
-                msg, stats = send(messages)
-                if review_panels is not None and not review_exchange and award_prefix is None:
-                    review_exchange = _audience_review_exchange(msg, review_panels, context.get('period'))
-                    if review_exchange:
-                        messages = [*messages, *review_exchange]
-                        continue
-                body = msg.get('content')
-                if not msg.get('tool_calls') and (not isinstance(body, str) or not body.strip()):
+                msg, stats = client._chat_turn(
+                    messages, tools, period=context.get('period'), phase=phase, private_context=(0, ''),
+                    on_thought=on_thought, request_overrides=overrides)
+                client._usage(stats)
+            if on_usage:
+                on_usage(stats, requests)
+            retry = None
+            calls = msg.get('tool_calls') or []
+            exchange = []
+            if not calls:
+                if external:
+                    continue
+                if not (str(msg.get('content') or '').strip() or msg.get('reasoning_content')):
+                    raise InvalidAudienceReply('模型未返回发言正文（正文、推理和工具调用均为空）')
+                if stats.get('stop_reason') in ('length', 'max_tokens'):
                     concise = True
-                    if stats.get('stop_reason') in ('length', 'max_tokens'):
-                        raise InvalidAudienceReply('模型输出达到长度上限，仍未说出发言正文')
+                    raise InvalidAudienceReply('模型输出达到长度上限，未提交有效工具调用')
+                exchange = [{'role': 'assistant', **{k: deepcopy(msg[k]) for k in
+                             ('content', 'reasoning_content', REPLAY_KEY) if k in msg}}]
+            elif not external and review_panels is not None and not checked:
+                exchange = _audience_review_exchange(msg, review_panels, context.get('period'))
+                if exchange:
+                    checked = True
+                    tools = [tool.schema() for tool in allowed]
+            if not exchange:
                 result = _parse_reply(msg, allowed, speaker=speaker, transcript=transcript)
                 if not on_award or not result['award'] or result['text'] or result['done']:
-                    break
-
-                call_id = msg['tool_calls'][0].get('id')
+                    if not external:
+                        state.messages = messages
+                        state.response = msg
+                    state.transcript_cursor = len(transcript)
+                    if state.calls == CALL_LIMIT:
+                        result['done'] = True
+                    return result
+                call_id = calls[0].get('id')
                 if not isinstance(call_id, str) or not call_id:
                     raise InvalidAudienceReply('打赏工具缺少调用编号')
-                # Pay once and keep the receipt in the prompt across retries of this speech.
                 applying_award = True
                 payment = on_award(result['award'])
-                prompt = '打赏操作已处理。请根据回执在同一轮继续发言，或用 end_audience 结束会谈。'
-                award_prefix = [*messages, *_tool_exchange(msg, call_id, {**payment, 'next': prompt})]
+                exchange = _tool_exchange(msg, call_id, payment)
                 applying_award = False
-                allowed = (END_AUDIENCE,)
-                tools = [END_AUDIENCE.schema()]
-                messages = award_prefix
-            if replay is not None:
-                if replay.action_history is not None:
-                    replay.exchanges.extend(additions)
-                    replay.exchanges.extend(messages[len(history)+1:])
-                    replay.response = msg
-                replay.messages = messages
-                replay.transcript_cursor = len(transcript)
-                replay.thought_cursor = thought_cursor
-            return result
+                allowed = (SPEAK, END_AUDIENCE)
+                tools = [tool.schema() for tool in allowed]
+                if review_panels is not None and not checked:
+                    tools.append(AUDIENCE_REVIEW.schema())
+            history = [*messages, *exchange]
+            if state.record_exchanges:
+                state.exchanges.extend(exchange)
         except Exception as exc:
             if msg is None:
                 exc.add_note('未取得完整模型响应，正文、推理和工具调用未知')
@@ -343,18 +389,20 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                 reason = '模型接口响应超时'
             else:
                 reason = f'模型请求失败（{retry_tag(exc)}）'
-            request['retry'] = (f'{reason}。请在同一轮直接开口，用普通回复说出 '
-                                f'1–{AUDIENCE_TEXT_LIMIT} 字的正文。')
+            attempt += 1
+            retry = f'{reason}。请在同一轮用 speak 提交发言，或用 end_audience 结束。'
             if concise:
-                request['retry'] += ' 优先把最关键的一点用不超过 400 字说完，确认提交正文。'
+                retry += ' 优先把最关键的一点用不超过 400 字说完。'
             if isinstance(exc, (EndpointError, OSError)):
-                sleep(float(client.cfg.get('api_retry_wait', 2.0)) * (attempt + 1))
+                sleep(float(client.cfg.get('api_retry_wait', 2.0)) * attempt)
+    return {'text': '', 'done': True, 'award': 0}
 
 
 def _audience_actions(calls, allowed):
     tools = {tool.name: tool for tool in allowed}
     seen = set()
     payment = 0
+    words = None
     if not isinstance(calls, (list, tuple)):
         raise InvalidAudienceReply('密谈工具调用格式不正确')
     for call in calls:
@@ -363,16 +411,20 @@ def _audience_actions(calls, allowed):
             raise InvalidAudienceReply('密谈工具调用格式不正确')
         name = fn.get('name')
         if not isinstance(name, str) or name not in tools or name in seen:
-            raise InvalidAudienceReply('密谈只能使用自己有权使用的打赏或结束工具，各提交一次')
+            raise InvalidAudienceReply('请只调用本次开放的工具，每种最多一次')
         try:
             args = tool_arguments(fn.get('arguments'))
             bound = tools[name].prepare(None, None, args)
+            if name == 'speak':
+                words = bound.arguments['text']
+                if not isinstance(words, str) or not words.strip():
+                    raise ValueError('发言不能为空')
             if name == 'award':
                 payment = positive_gold(bound.arguments['amount'])
         except (TypeError, ValueError) as exc:
             raise InvalidAudienceReply(f'{name} 参数无效：{exc}') from exc
         seen.add(name)
-    return 'end_audience' in seen, payment
+    return 'end_audience' in seen, payment, words
 
 
 def _speech_body(raw, speaker, transcript):
@@ -385,7 +437,7 @@ def _speech_body(raw, speaker, transcript):
         payload = json.loads(candidate)
     except ValueError:
         if candidate.startswith('{') and re.match(r'\{\s*"(?:facts|public_transcript|meeting)"\s*:', candidate):
-            raise InvalidAudienceReply('回复混入了未闭合的会谈记录，请直接发言')
+            raise InvalidAudienceReply('回复混入了未闭合的会谈记录，请用 speak 发言')
         return text
     if isinstance(payload, dict) and {'facts', 'public_transcript', 'meeting'} <= payload.keys():
         turns = payload['public_transcript']
@@ -399,19 +451,10 @@ def _speech_body(raw, speaker, transcript):
 
 
 def _parse_reply(msg, allowed, *, speaker, transcript):
-    text = _speech_body(msg.get('content'), speaker, transcript)
+    done, payment, words = _audience_actions(msg.get('tool_calls') or (), allowed)
+    text = _speech_body(words, speaker, transcript)
     if len(text) > AUDIENCE_TEXT_LIMIT:
         raise InvalidAudienceReply(f'发言有 {len(text)} 字，超过 {AUDIENCE_TEXT_LIMIT} 字上限')
-    try:
-        done, payment = _audience_actions(msg.get('tool_calls') or (), allowed)
-    except InvalidAudienceReply:
-        # Usable dialogue survives a malformed optional side action.
-        if not text:
-            raise
-        done, payment = False, 0
-    if not (text or done or payment):
-        detail = '仅收到推理' if msg.get('reasoning_content') else '正文、推理和工具调用均为空'
-        raise InvalidAudienceReply(f'模型未返回发言正文（{detail}）')
     return {'text': text, 'done': done, 'award': payment}
 
 
@@ -957,7 +1000,7 @@ class DiplomatSession(NativeSession):
                     client = turn.client
                     system = (f'你是纵横家{names[speaker]}。现在是第 {period} 回合开始，'
                               f'按上回合的约定在{host_name}和同行{names[other]}直接进行双人密谈，'
-                              '双方本回合的个人活动已用于这场密谈。每方最多八次发言。'
+                              '双方本回合的个人活动已用于这场密谈。每方最多五次发言、20 次调用。'
                               + client.ui.text('diplomat.dialogue.speech_only') + '可用 end_audience 结束密谈。')
                     context = {'period': period, 'host': host_name, 'speaker': speaker, 'other': names[other],
                                'reason': meeting['text'], 'participants': names}
@@ -968,11 +1011,12 @@ class DiplomatSession(NativeSession):
                         report('thought', speaking=speaker, round=round_number, phase='密谈',
                                text=text, interrupted=interrupted)
 
-                    report('waiting', speaking=speaker, round=round_number)
                     answer = reply(
                         client, system, context, transcript, panels=lambda: panels(turn), round_number=round_number,
                         court=False, second=index == 1, closing=last_reply, replay=replays[speaker],
                         review_panels=sections[speaker],
+                        on_request=lambda n, limit: report('waiting', speaking=speaker, round=round_number,
+                                                    call=n, call_limit=limit),
                         report_retry=lambda exc, attempt: diagnostic(exc, f'同行密谈发言重试 {attempt}/{AUDIENCE_RETRIES}'),
                         on_thought=thought, on_usage=lambda stats, attempt: report(
                             'usage', speaking=speaker, **client.request_usage(stats, period=period,
@@ -980,6 +1024,7 @@ class DiplomatSession(NativeSession):
                     if answer['text']:
                         transcript.append({'speaker': speaker, 'text': answer['text']})
                         report('spoken', speaking=speaker, round=round_number, text=answer['text'])
+                    replays[speaker].finish_speech(None, answer['done'], transcript)
                     if last_reply or (answer['done'] and (index == 1 or not answer['text'])):
                         last_reply = True
                         break
@@ -1136,10 +1181,14 @@ class DiplomatSession(NativeSession):
                        role=text(f'content.{meeting["role"]}'))
         return [opening + '\n\n' + board, personal_panel(turn.client.ui.receipts, personal, in_audience=True)]
 
-    def _notify_audience_end(self, turn, host, role, round_number, report):
+    def _notify_audience_end(self, turn, host, role, round_number, report, replay, transcript):
         client = turn.client
         text = client.ui.text
         message = text('diplomat.dialogue.dismissed', host=host, role=text(f'content.{role}'), period=turn.period)
+        replay.calls += 1
+        message = (f'会谈第 {round_number}/{AUDIENCE_LIMIT} 轮，个人调用第 {replay.calls}/{CALL_LIMIT} 次。'
+                   + message)
+        latest = transcript[replay.transcript_cursor:]
         tools = [Tool('obey', obey, description=text('diplomat.dialogue.obey')).schema()]
 
         def log_thought(thought, *, interrupted, discarded):
@@ -1153,10 +1202,12 @@ class DiplomatSession(NativeSession):
                     if action != 'obey' or arguments != {}:
                         raise TurnInputError('退场通知只能确认 obey')
                     return {'done': True}
-                _, stats = client.agent_request(turn.period, message, {}, tools, submit)
+                _, stats = client.agent_request(turn.period, message, {'latest_speech': latest}, tools, submit)
             else:
-                _, stats = client._chat_turn([{'role': 'system', 'content': text('diplomat.dialogue.obey')},
-                                              {'role': 'user', 'content': message}], tools,
+                closing = [{'role': 'user', 'content': json.dumps({'public_transcript_entry': row}, ensure_ascii=False)}
+                           for row in latest]
+                closing.append({'role': 'user', 'content': message})
+                _, stats = client._chat_turn([*replay.messages, *closing], tools,
                                              period=turn.period, phase='接见结束', private_context=(1, ''),
                                              on_thought=log_thought,
                                              request_overrides={'api_retries': 1, 'anthropic_tail_max': 0})
@@ -1181,32 +1232,25 @@ class DiplomatSession(NativeSession):
         context = {'period': turn.period, 'host': host_name, 'diplomat': visitor,
                    'reason': meeting['text'], 'role': role}
         view = self._host_view(turn.host)
-        visitor_system = (f'你是纵横家{visitor}，正接受{title}接见。当前只进行密谈，每方最多八次发言。'
+        visitor_system = (f'你是纵横家{visitor}，正接受{title}接见。当前只进行密谈，每方最多五次发言、20 次调用。'
                           '每次发言前先看驻在国首辅面板，再看独立的个人面板。按国库、个人钱袋和各自账目分别核算。'
                           + turn.client.ui.text('diplomat.dialogue.speech_only') +
                           '用结束工具结束会谈。'
-                          '开口先给明确主张，再讲它如何改变国势和列国站队。只提足以左右判断的依据。'
-                          '直指对方在国策上的误判，可引经据典、用夸张的比喻说明利害。争取一项能兑现的决定。')
+                          '根据你自己的打算决定如何交谈，可以追问、谈条件，也可以改变主意。')
         if hasattr(national, 'monarch'):
-            visitor_system += '首辅掌日常行政，可当场安排外交。转变国策须请君主，君主可亲自行动。说清具体行动、时限和需要谁决定。'
-        if role == 'monarch':
-            visitor_system += ('见君主要谈霸业与列国攻守。若议战事，直接断能不能打、都城要不要留兵、是否举债，'
-                               '再讲为什么、何时出手。把建设顺序与部队部署交给首辅。'
-                               '战不得，追查弱势的病根，明说常备军要裁要留和如何结盟变法。'
-                               '强国有先手，指出诸邻合纵之前该主动做什么、再等会丢什么。'
-                               '每回合都有机会成本。碰到朝廷重做低效决策，直接说它每拖一轮失掉什么、该改哪条国策。')
-        else:
-            visitor_system += ('见首辅时，讲清建议的战略目的、代价、实施条件与关键期限，'
-                               '对方追问时再展开执行细节。')
+            visitor_system += '首辅在授权内处理政务，国策修订由君主决定。'
         court_system = (f'你是 {host_name} 的{title}。当前国事行动暂缓，每次发言前看当下首辅面板。'
                         f'现在接见纵横家{visitor}。核对本国国策与证据。'
                         + court.ui.text('diplomat.dialogue.speech_only') +
                         '你可询问、拒绝，或用 award 以国库支付有价值的建议。单独打赏后请根据回执在同一轮继续发言。'
                         '要结束时可用 end_audience。'
-                        '单次接见每方最多八次发言，每轮只有一条答复。')
+                        '单次接见每方最多五次发言、20 次调用，每轮只有一条答复。')
+        identity = court.ui.text('llm.system' if court.ui.role == 'player' else 'llm.system.' + court.ui.role)
+        court_system = '\n'.join(filter(None, (identity, court.cfg.get('system_prompt'),
+                                              court.cfg.get('extra_summary'), court_system)))
         visitor_replay = AudienceReplay()
-        minister = role == 'minister' and hasattr(court, 'audience_history')
-        court_replay = AudienceReplay(action_history=court.audience_history() if minister else None)
+        minister = role == 'minister' and hasattr(court, 'record_audience')
+        court_replay = AudienceReplay(record_exchanges=minister)
         visitor_sections = {}
         court_sections = {}
         transcript = []
@@ -1252,11 +1296,12 @@ class DiplomatSession(NativeSession):
             for round_number in range(1, AUDIENCE_LIMIT + 1):
                 speaker = f'{visitor}（纵横家）'
                 model = turn.client.cfg['model']
-                report('waiting', speaking='diplomat', round=round_number)
                 visiting = reply(turn.client, visitor_system, context, transcript,
                                  panels=lambda: self._audience_panels(view, player, turn, host_name, meeting=meeting,
                                                                       sections=visitor_sections),
                                  review_panels=visitor_sections,
+                                 on_request=lambda n, limit: report('waiting', speaking='diplomat', round=round_number,
+                                                             call=n, call_limit=limit),
                                  round_number=round_number, court=False, report_retry=report_retry,
                                  on_thought=report_thought('diplomat'), replay=visitor_replay,
                                  on_usage=lambda stats,attempt:report('usage',speaking='diplomat',
@@ -1265,14 +1310,16 @@ class DiplomatSession(NativeSession):
                 if visiting['text']:
                     transcript.append({'speaker': 'diplomat', 'text': visiting['text']})
                     report('spoken', speaking='diplomat', round=round_number, text=visiting['text'])
-                elif visiting['done']:
+                visitor_replay.finish_speech(None, visiting['done'], transcript)
+                if not visiting['text'] and visiting['done']:
                     break
                 speaker = f'{host_name}{title}'
                 model = court.cfg['model']
-                report('waiting', speaking=role, round=round_number)
                 answer = reply(court, court_system, context, transcript,
                                panels=lambda: self._audience_panels(view, player, turn, host_name, sections=court_sections),
                                review_panels=court_sections,
+                               on_request=lambda n, limit: report('waiting', speaking=role, round=round_number,
+                                                           call=n, call_limit=limit),
                                round_number=round_number, court=True, closing=visiting['done'],
                                report_retry=report_retry, on_thought=report_thought(role),
                                replay=court_replay, on_award=lambda amount: record_court_reply('', amount),
@@ -1295,8 +1342,8 @@ class DiplomatSession(NativeSession):
         if minister:
             court.record_audience(court_replay.exchanges)
         self.diplomat_call('finish_audience', turn.actor, role, wire(transcript), interrupted=interrupted)
-        if dismissed_round is not None:
-            self._notify_audience_end(turn, host_name, role, dismissed_round, report)
+        if dismissed_round is not None and visitor_replay.calls < CALL_LIMIT:
+            self._notify_audience_end(turn, host_name, role, dismissed_round, report, visitor_replay, transcript)
         dialogue = dialogue_text(self.presentation.text, transcript, visitor, host_name)
         memory.record(turn.client.state.history, turn.period, dialogue)
         memory.record(court.state.history, turn.period, dialogue)
