@@ -7,11 +7,17 @@ FRANCHISE = 'franchise'
 ORCHESTRATION_VERSION = '2.0.0'
 _LEGACY_ORCHESTRATION_VERSION = '1.0.0'
 DIPLOMAT_COURT_DESCRIPTION = '查 diplomat_status 取得纵横家 ID。gift 远程赠金，letter 寄信。驻在本国的纵横家可 invite 召见（其同意后开谈）、accept 同意请见、decline 拒见、pay 支付资助、decline_funds 拒绝资助、spy 调查。接见自第 20 回合起在国事中进行，role 可选 monarch 或 minister。'
+COUNCIL = 'council'
 CATALOG = {
+    COUNCIL: {
+        'name': '议会审核', 'short_name': '议会',
+        'description': '议会审核模型和规则 AI 的国策。真人和双执政席位免审。规则 AI 需指定审查模型。',
+        'version': '1.0.0', 'clients': ['llm', 'rule'], 'editions': ['native'],
+    },
     ORCHESTRATION: {
         'name': '君主与首辅',
         'short_name': '君臣编排',
-        'description': '为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。',
+        'description': '为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。支持桌面和命令行。',
         'version': ORCHESTRATION_VERSION,
         'clients': ['llm'],
         'editions': ['native', 'experimental'],
@@ -61,6 +67,9 @@ def install(distribution, cfg):
     enabled = selection(cfg, distribution['Id'])
     if enabled:
         distribution['DLC'] = enabled
+    if COUNCIL in enabled:
+        from . import council
+        council.install(distribution)
     if DIPLOMATS in enabled:
         # One office owns the purse and save record in both configurations.
         if FRANCHISE in enabled:

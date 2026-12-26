@@ -30,6 +30,8 @@ public partial class MainMenu
     private bool ClientSupported(int client)=>SelectedEdition["clients"]!.AsArray().Any(c=>c!.ToString()==new[]{"rule","sim","llm","human"}[client]);
     private JsonObject EditionFeatures=>SelectedEdition["features"]!.AsObject();
     private JsonObject EditionDlc=>SelectedEdition["dlc"]!.AsObject();
+    private bool CouncilEnabled=>EditionDlc.ContainsKey("council") ? _dlcSelection.Contains("council")
+        : EditionFeatures.ContainsKey("council") && _featureSelection.GetValueOrDefault("council");
     private bool OrchestrationEnabled=>EditionDlc.ContainsKey(OrchestrationDlc)&&_dlcSelection.Contains(OrchestrationDlc);
     private JsonArray SelectedDlc()=>new(EditionDlc.Where(p=>_dlcSelection.Contains(p.Key)).Select(p=>(JsonNode?)JsonValue.Create(p.Key)).ToArray());
     private JsonObject SelectedFeatures()=>new(EditionFeatures.Select(p=>new KeyValuePair<string,JsonNode?>(p.Key,JsonValue.Create(_featureSelection[p.Key]))));
@@ -58,7 +60,7 @@ public partial class MainMenu
             check.Toggled+=on=>SelectFeature(key,on);
         }
         var reviewer=new OptionButton { Name="CouncilReviewer",TooltipText="议会启用时，规则AI使用所选档案审核；模型国家默认使用自己的模型。" };
-        experimental.AddChild(reviewer);_reviewerPickers.Add(reviewer);reviewer.ItemSelected+=i=>{_reviewerProfile=(int)i;_hint.Text="";RefreshEditionControls();};
+        _reviewerPickers.Add(reviewer);reviewer.ItemSelected+=i=>{_reviewerProfile=(int)i;_hint.Text="";RefreshEditionControls();};
         var dlc=new VBoxContainer();dlc.AddThemeConstantOverride("separation",4);parent.AddChild(dlc);_dlcPanels.Add(dlc);
         dlc.AddChild(FieldLabel("DLC"));
         var packages=_editions.SelectMany(e=>e!["dlc"]!.AsObject()).DistinctBy(pair=>pair.Key);
@@ -68,6 +70,7 @@ public partial class MainMenu
             check.AddThemeFontSizeOverride("font_size",16);dlc.AddChild(check);_dlcChecks.Add((check,key));
             check.Toggled+=on=>SelectDlc(key,on);
         }
+        dlc.AddChild(reviewer);
         var monarch=new OptionButton { Name="MonarchProfile",TooltipText="为选择沿用本局默认的模型国家指定君主。" };
         dlc.AddChild(monarch);_monarchPickers.Add(monarch);monarch.ItemSelected+=i=>{_monarchProfile=(int)i;_hint.Text="";RefreshEditionControls();};
         BuildDiplomatEditor(dlc);
@@ -95,7 +98,7 @@ public partial class MainMenu
         {
             pick.Clear();pick.AddItem("议会审查模型：未指定（模型国家默认使用自身）");
             foreach(var profile in _profiles)pick.AddItem("规则AI议会："+profile.Name);
-            pick.Select(_reviewerProfile);pick.Visible=EditionId=="experimental"&&_featureSelection.GetValueOrDefault("council");
+            pick.Select(_reviewerProfile);pick.Visible=CouncilEnabled;
         }
         _monarchProfile=Math.Clamp(_monarchProfile,0,_profiles.Count);
         foreach(var pick in _monarchPickers)
@@ -165,9 +168,9 @@ public partial class MainMenu
                 seat["monarch"]=monarch;
             }
         }
-        if(EditionId=="experimental")
+        if(CouncilEnabled)
         {
-            if(_reviewerProfile>0&&_featureSelection["council"])
+            if(_reviewerProfile>0)
             {
                 var profile=_profiles[_reviewerProfile-1];
                 var reviewer=new JsonObject { ["provider"]=profile.Provider,["base_url"]=profile.BaseUrl,["api_key"]=profile.ApiKey,["model"]=profile.Model };

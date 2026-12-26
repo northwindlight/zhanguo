@@ -19,6 +19,12 @@ ACTOR=Schema({'name':Field((str,)), 'client':Field((str,)),
 def require_ready(cfg,*,runtime):
     from clients.config import require_model_fields
     require_model_fields(cfg,clients=runtime.distribution.get('ClientFactories',{}))
+    if runtime.dlc_enabled(dlc.COUNCIL):
+        for index, item in enumerate(cfg['nations']):
+            if item.get('enabled', True) and item['client'] in ('llm','rule') and 'monarch' not in item:
+                reviewer = item['parliament']['reviewer']
+                require_model_fields({'nations': [{**reviewer, 'client':'llm', 'name':item['name']+'的议会审查模型'}]},
+                                     path=f'config.nations[{index}].parliament.reviewer')
     if runtime.dlc_enabled(dlc.DIPLOMATS):
         from mods.dlc.diplomats.config import require_ready as require_diplomats
         require_diplomats(cfg)

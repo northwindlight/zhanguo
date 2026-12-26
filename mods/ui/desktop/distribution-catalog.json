@@ -32,10 +32,24 @@
         }
       },
       "dlc": {
+        "council": {
+          "name": "议会审核",
+          "short_name": "议会",
+          "description": "议会审核模型和规则 AI 的国策。真人和双执政席位免审。规则 AI 需指定审查模型。",
+          "version": "1.0.0",
+          "clients": [
+            "llm",
+            "rule"
+          ],
+          "editions": [
+            "native"
+          ],
+          "enabled": false
+        },
         "model_orchestration": {
           "name": "君主与首辅",
           "short_name": "君臣编排",
-          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。",
+          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。支持桌面和命令行。",
           "version": "2.0.0",
           "clients": [
             "llm"
@@ -187,7 +201,7 @@
         "model_orchestration": {
           "name": "君主与首辅",
           "short_name": "君臣编排",
-          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。仅支持 CLI。",
+          "description": "为模型国家指定独立君主。首辅负责日常行动，君主被唤醒后可直接行动、交还首辅或立即亲政五回合。支持桌面和命令行。",
           "version": "2.0.0",
           "clients": [
             "llm"

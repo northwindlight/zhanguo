@@ -909,14 +909,19 @@ class TestOrchestration(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, '冲突'):
             GameHost.prepare({**options, 'dlc': []})
 
-    def test_cli_only_and_previous_dependency_rejected(self):
+    def test_desktop_start_resume_and_previous_dependency_rejected(self):
         from mods.ui.desktop_setup import validate
         for experimental in (False, True):
             options = cfg(experimental=experimental)
-            with self.assertRaisesRegex(ValueError, 'CLI'):
-                validate(options)
+            if experimental:
+                options['parliament'] = {'reviewer': {'model':'synthetic','api_key':'mock-key','base_url':'https://example.test/v1'}}
+            self.assertTrue(validate(options)['dlc'][ORCHESTRATION]['enabled'])
             with TemporaryDirectory() as tmp:
-                data = GameHost.new(options).to_save()
+                path = Path(tmp) / 'session.json'
+                host = GameHost.new(options)
+                host.save(path)
+                self.assertTrue(validate(options, path)['dlc'][ORCHESTRATION]['enabled'])
+                data = host.to_save()
                 data['dependencies']['distribution']['DLC'][ORCHESTRATION] = '1.0.0'
                 path = Path(tmp) / 'session.json'
                 path.write_text(json.dumps(data))

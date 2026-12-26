@@ -169,7 +169,8 @@ python3 mp_run.py --config mp_config.guide.json
 
 | 字段 / DLC | 作用 |
 | --- | --- |
-| `model_orchestration` | 君主与首辅 2.0.0，仅 CLI。首辅根据国策的唤醒条件请示，君主可当场行动后交还首辅，或从本回合起亲政五回合。在选定 `llm` 国家的对象中填写 `monarch`，以独立端点、密钥和模型配置君主。外部 Agent 席当前作为一个整体控制国家。 |
+| `council` | 原生版议会审核，默认关闭。规则 AI 需要配置 `parliament.reviewer`，模型国家默认自行审核，真人与双执政席位免审。实验版沿用原有议会开关。 |
+| `model_orchestration` | 君主与首辅 2.0.0，支持桌面和 CLI。首辅根据国策的唤醒条件请示，君主可当场行动后交还首辅，或从本回合起亲政五回合。在选定 `llm` 国家的对象中填写 `monarch`，以独立端点、密钥和模型配置君主。外部 Agent 席当前作为一个整体控制国家。 |
 | `diplomats` | 纵横家 DLC，至少四国开局。若顶层 `diplomats` 数组配置了角色，周王室 `scenario:zhou` 须开局登场。外部 Agent 纵横家可选 `codex`、`agy` 或 `claude`。 |
 | `franchise` | 《纵横家：特许经营》，配置 `"dlc": ["diplomats", "franchise"]`。基础纵横家不默认附带。存档严格检查已声明的 Mod、DLC 和其他依赖。依赖不满足时拒绝启动。 |
 | 纵横家条目的 `name`、`id`、`start_gold`、`max_steps` | 姓名必填且唯一。可指定 `diplomat:` 前缀 ID；开局金钱缺省 200，个人回合请求预算缺省 12。按 `llm` 字段配置模型，OpenCode 会话独立填写。 |

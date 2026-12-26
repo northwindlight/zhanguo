@@ -40,6 +40,12 @@ public partial class Desktop
             if(native?["mods"]?.ToString()!="mods.toml"||native["experimental_features"]!=null||native["dlc"]!=null)
                 throw new Exception("原生版默认配置错误："+error);
             if(StartupControl<CheckButton>("Dlc_model_orchestration").ButtonPressed)throw new Exception("君主与首辅 DLC 默认应关闭");
+            await PointerClick(StartupControl<CheckButton>("Dlc_council"));
+            var council=_menu.BuildConfig(out error,out _);
+            if(council?["dlc"]?.AsArray().SingleOrDefault()?.ToString()!="council"||
+                !StartupControl<OptionButton>("CouncilReviewer").IsVisibleInTree())
+                throw new Exception("原生议会 DLC 与审核模型选择未生效："+error);
+            await PointerClick(StartupControl<CheckButton>("Dlc_council"));
             var picker=StartupControl<OptionButton>("EditionPicker");picker.Select(1);picker.EmitSignal(OptionButton.SignalName.ItemSelected,1L);
             await PointerClick(StartupControl<Button>("StartGame"));
             await WaitFor(()=>_menu.SetupMessage.Contains("parliament.reviewer"),"议会缺少模型未在开局前说明",30);
@@ -158,7 +164,7 @@ public partial class Desktop
             CloseHumanGuide();
             OpenPauseMenu();
             if(!_gameRulesLabel.Visible||!_gameRulesLabel.Text.Contains("实验版")||_gameRulesLabel.Text.Contains(" 开")
-                ||!_gameRulesLabel.Text.Contains("DLC · 君主与首辅 1.0.0"))throw new Exception("游戏内未显示实际规则及 DLC");
+                ||!_gameRulesLabel.Text.Contains("DLC · 君主与首辅 2.0.0"))throw new Exception("游戏内未显示实际规则及 DLC");
             await Screenshot(path);
             _host!.StandardInput.WriteLine("{\"command\":\"disconnect\"}");
             await WaitFor(()=>_host.HasExited,"验收宿主未退出",30);

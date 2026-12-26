@@ -37,10 +37,7 @@ def catalog():
 
 
 def prepare_desktop(cfg):
-    prepared = GameHost.prepare(cfg)
-    if prepared.runtime.dlc_enabled('model_orchestration'):
-        raise ValueError('《君主与首辅》当前仅支持 CLI，请用 mp_run.py 启动。')
-    return prepared
+    return GameHost.prepare(cfg)
 
 
 def validate(cfg,session=None):

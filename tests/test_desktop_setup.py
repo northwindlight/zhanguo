@@ -25,6 +25,27 @@ class TestDesktopSetup(unittest.TestCase):
             self.assertEqual(edition['clients'],list(r.distribution['ClientFactories']))
             self.assertEqual(edition['version'],r.distribution['Version'])
 
+    def test_native_market_and_council_dlc(self):
+        cfg=config()
+        base=GameHost.new(cfg)
+        self.assertIn('native:market',base.runtime.units)
+        self.assertNotIn('council',base.services['scenario:other'])
+        cfg['dlc']=['council']
+        with self.assertRaisesRegex(ValueError, 'parliament.reviewer'):
+            validate(cfg)
+        cfg['parliament']={'reviewer': {'model':'fake','api_key':'mock','base_url':'https://example.test/v1'}}
+        self.assertTrue(validate(cfg)['dlc']['council']['enabled'])
+        host=GameHost.new(cfg)
+        self.assertIn('native:market',host.runtime.units)
+        self.assertIn('council',host.services['scenario:other'])
+        self.assertNotIn('council',host.services['scenario:human'])
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/'session.json'
+            host.save(path)
+            self.assertTrue(validate(cfg,path)['dlc']['council']['enabled'])
+            host=GameHost.load(path,cfg)
+        self.assertTrue(host.player('scenario:other').submit('plan',{'text':'先保障粮食供给'})['data']['approved'])
+
     def test_new_game_preflight_never_constructs_a_session(self):
         cfg=config('mods.experimental.toml');cfg['experimental_features']={'council':False,'scripts':False,'combat_research':False}
         with patch.object(GameHost,'__init__',side_effect=AssertionError('session created during preflight')):
