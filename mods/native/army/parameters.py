@@ -16,7 +16,8 @@ UNIT_TYPES = {
 }
 
 GARRISON = 'native:garrison-militia'
-UNIT_TYPES[GARRISON] = {**UNIT_TYPES['native:militia'], 'name_key': 'unit.native:garrison-militia.name',
+UNIT_TYPES[GARRISON] = {**UNIT_TYPES['native:infantry'], 'name_key': 'unit.native:garrison-militia.name',
+                        'recruit': dict(UNIT_TYPES['native:militia']['recruit']),
                         'glyph': 'G', 'speed': 0, 'supply': 0}
 
 # 军队属性

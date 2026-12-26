@@ -89,12 +89,15 @@ class CityGarrisonTests(unittest.TestCase):
         w.resources.consume(Q,'native:supply',999.5)
         w.resources.consume(Q,'native:equipment',100)
         guard=w.units.of(Q)[0]
+        infantry=w.units.of(Q)[1]
+        self.assertEqual((guard.hp,guard.atk()),(infantry.hp,infantry.atk()))
+        self.assertEqual((guard.hp,guard.atk()),(100,50))
         guard.take_damage(30)
         self.fx.cycle(w)
         self.assertEqual(w.resources.balance(Q,'native:supply'),0)
-        self.assertEqual(guard.hp,80)
+        self.assertEqual(guard.hp,100)
         self.fx.cycle(w)
-        self.assertEqual(guard.hp,80)
+        self.assertEqual(guard.hp,100)
         self.assertLess(w.units.of(Q)[1].hp,100)
 
     def test_upgrade_previous_save(self):
