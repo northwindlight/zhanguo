@@ -117,7 +117,8 @@ def sell_surplus(ledger, targets, profile):
     inventory = stocks(ledger)
     for key in dict(ledger.query('market')['sell_prices']):
         excess = max(0, inventory.get(key,0)-targets.get(key,0))
-        amount = math.ceil(excess*profile.release)
+        # Stocks and military reserves may contain half a ration. Trades are whole units.
+        amount = min(math.floor(excess), math.ceil(excess*profile.release))
         if amount and not ledger.full():
             ledger.do('sell', resource=key, quantity=amount)
 

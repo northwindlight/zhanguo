@@ -8,7 +8,7 @@ import unittest
 from host import GameHost, SaveFormatError
 from ruleai.v11plus.ledger import Ledger
 from ruleai.v13 import RuleClient, RuleState
-from ruleai.v13.economy import Planner, fund, operating_targets
+from ruleai.v13.economy import Planner, fund, operating_targets, sell_surplus
 from ruleai.v13.market import MarketModel
 from ruleai.v13.profiles import PROFILES
 
@@ -25,6 +25,14 @@ class TestRuleMarket(unittest.TestCase):
     def host(self):
         h=GameHost.new(self.cfg())
         return h,h.player('scenario:qin')
+
+    def test_half_ration_above_reserve_is_not_sold_as_a_whole_unit(self):
+        h,p=self.host()
+        ledger=Ledger(p)
+        targets={row['id']:row['amount'] for row in ledger.query('econ')['stocks']}
+        targets['native:supply']-=.5
+        sell_surplus(ledger,targets,PROFILES['merchant'])
+        self.assertFalse(ledger.acts)
 
     def test_random_profiles_differ_and_are_not_resampled_on_restore(self):
         profiles={RuleClient(seed=i).state.profile for i in range(80)}
