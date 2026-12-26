@@ -91,6 +91,15 @@ class TestRuleV14(unittest.TestCase):
                 self.assertGreaterEqual(actual[resource]+1e-5,value)
             else:self.assertAlmostEqual(actual[resource],value,places=5,msg=resource)
 
+    def test_half_ration_forecast_matches_stock(self):
+        h,p,l,site=self.fixture()
+        h.world.units.spawn('scenario:qin','native:infantry',*site['position'])
+        data,joint,plan=self.fixed_model(p)
+        self.assertTrue(plan.forecast,plan.certificate)
+        self.assertEqual(data['econ']['preview']['military']['need'],.5)
+        self.settle(h,l)
+        self.assert_stocks(p,plan.forecast[0]['stocks'])
+
     def test_initial_outage_and_new_plant_only_produces_next_period(self):
         h,p,l,site=self.fixture()
         data,joint,plan=self.fixed_model(p,2,{(site['id'],PLANT,0):1})

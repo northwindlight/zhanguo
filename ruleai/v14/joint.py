@@ -326,19 +326,23 @@ class Joint:
             for value in stock.values():m.limit(value,lower=0)
             self.production(t,stock)
             need=self.data['econ']['preview']['military']['need']
-            need+=self.data['units'].get('native:infantry',{}).get('supply',0)*added_army
+            # Recruits start at their barracks. Legacy barracks outside cities still pay full supply.
+            city_recruits=sum((v for (sid,tau),v in self.recruits.items() if tau<=t
+                               and self.counts.get((sid,'native:town-hall',0),0)),expr(0))
+            need+=self.data['units'].get('native:infantry',{}).get('supply',0)*(added_army-.5*city_recruits)
             maximum_need=self.data['econ']['preview']['military']['need']
             maximum_need+=self.data['desired_recruits']*self.data['units'].get('native:infantry',{}).get('supply',0)
             maximum_need=max(1,math.ceil(maximum_need))
             self.military_budget(t,need,added_army,prices[t],maximum_need)
-            served=self.automatic(need,stock,{SUPPLY:1},None,f'military_supply/{t}',max_count=maximum_need)
+            # Keep the solver's integer dispatch in half-rations, stocks in full units.
+            served=.5*self.automatic(2*need,stock,{SUPPLY:.5},None,f'military_supply/{t}',max_count=2*maximum_need)
             stock[SUPPLY]-=served;self.unserved+=need-served
             last_need=served
             if t==0:
                 repair=self.data['econ']['preview']['military']['equipment_need']
                 fed=m.var('fully_fed',upper=1,integer=True)
                 m.limit(need-served-maximum_need*(1-fed),upper=0)
-                m.limit(need-served+fed,lower=1)
+                m.limit(need-served+.5*fed,lower=.5)
                 restored=self.automatic(repair,stock,{EQUIPMENT:1},fed,'repair',max_count=max(1,repair))
                 stock[EQUIPMENT]-=restored;self.unserved+=repair-restored
             self.period_unserved.append(self.unserved-previous_shortfall)
