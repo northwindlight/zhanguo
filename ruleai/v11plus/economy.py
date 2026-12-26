@@ -49,7 +49,13 @@ def _cost(kind, level, site, existing, catalog):
     return base
 
 
+def _has_hall(existing):
+    return any(b['kind']=='native:town-hall' and not b['remaining'] for b in existing)
+
+
 def _legal(site, kind, row, existing, facts, catalog):
+    if kind=='native:barracks' and not _has_hall(existing):
+        return False
     count = len(existing)
     same = sum(b['kind'] == kind for b in existing)
     if len(row['costs_by_level']) > 1 and same >= len(row['costs_by_level']):
@@ -232,7 +238,7 @@ def run(ledger):
     wood_plant_cost = catalog.get('native:wood-power-plant', {}).get('costs_by_level', [{}])[0]
     barracks_cost = catalog.get('native:barracks', {}).get('costs_by_level', [{}])[0]
     want('native:wood', plant_count * wood_plant_cost.get('native:wood', 0))
-    barracks_to_build = min(max(0, want_barracks - barracks), sum(len(existing_by_site[s['id']]) >= 3 and not any(b['site'] == s['id'] for b in site_data['construction']) for s in sites))
+    barracks_to_build = min(max(0, want_barracks - barracks), sum(_has_hall(existing_by_site[s['id']]) and not any(b['site'] == s['id'] for b in site_data['construction']) for s in sites))
     want('native:wood', barracks_to_build * barracks_cost.get('native:wood', 0))
     # Keep one-turn recruitment affordable under the legacy income and supply gates.
     infantry = units.get('native:infantry', {})
@@ -284,7 +290,7 @@ def run(ledger):
     order = []
     for site in sorted(sites, key=lambda s: (-len(existing_by_site[s['id']]), tuple(s['position']))):
         current = existing_by_site[site['id']]
-        if barracks_left and len(current) >= 3:
+        if barracks_left and _has_hall(current):
             order.append((site, 'native:barracks'))
         if power + gen_add < power_need + demand_add and power_plants:
             order.append((site, 'native:wood-power-plant'))

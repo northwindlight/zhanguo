@@ -49,7 +49,7 @@ def settle(data,world):
         return stock_settle(data, world)
     alive=set(world.nation_actors);rows=[]
     event=data['host'].get('victory_event') or {}
-    weights={'native:infantry':1.0,'native:cavalry':1.5,'native:militia':.4}
+    weights={'native:infantry':1.0,'native:cavalry':1.5,'native:militia':.4,'native:garrison-militia':.4}
     for actor,entry in data['host']['roster'].items():
         spending=world.economy.spending(actor)
         expenses={category:value.known for category,value in spending.items()}

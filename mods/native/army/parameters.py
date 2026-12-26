@@ -15,6 +15,10 @@ UNIT_TYPES = {
            "recruit": {'native:gold': 50, 'native:food': 5}},
 }
 
+GARRISON = 'native:garrison-militia'
+UNIT_TYPES[GARRISON] = {**UNIT_TYPES['native:militia'], 'name_key': 'unit.native:garrison-militia.name',
+                        'glyph': 'G', 'speed': 0, 'supply': 0}
+
 # 军队属性
 ARMY_MAX_HP = 100
 
@@ -51,6 +55,7 @@ MOVE_COST = {
     'native:militia': {"native:plain": 1, "native:desert": 1, "native:hill": 1, "native:forest": 1, "native:mountain": 1},
     'native:cavalry': {"native:plain": 1, "native:desert": 1, "native:hill": 1, "native:forest": 2, "native:mountain": 2},
 }
+MOVE_COST[GARRISON] = dict.fromkeys(MOVE_COST['native:militia'])
 for _costs in MOVE_COST.values():
     _costs.update({'native:high-mountain': None, 'native:ocean': None})
 

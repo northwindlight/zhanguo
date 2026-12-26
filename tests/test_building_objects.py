@@ -103,6 +103,8 @@ class TestBuildings(unittest.TestCase):
             with self.subTest(site=site,kind=kind),self.assertRaises(ValueError):world.buildings.build('Qin',site,kind)
             self.assertEqual(self.state(world),before)
         world.buildings.seed('example:qin','native:farm',3)
+        with self.assertRaisesRegex(ValueError,'市政厅'):world.buildings.build('Qin','example:qin','native:barracks')
+        world.buildings.seed('example:qin','native:town-hall')
         world.buildings.build('Qin','example:qin','native:barracks')
         self.assertEqual(world.buildings.count('example:qin','native:barracks',completed_only=False),1)
 

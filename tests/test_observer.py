@@ -640,7 +640,7 @@ class TestObserver(unittest.TestCase):
             self.assertFalse(p.submit('building_economics',{'site':site['id']})['ok'])
             text=h.ui.console.action(0,'s:q','building_economics',{},p.submit('building_economics',{}),{'s:q':'秦'})
             for name in ('农场','林场','工程院','补给厂'):self.assertIn(name,text)
-            self.assertIn('每回合净收益',text);self.assertIn('需已有3座建筑',text)
+            self.assertIn('每回合净收益',text);self.assertIn('需已有4座建筑',text)
             self.assertNotIn('native:',text)
 
     def test_experimental_returns_preserve_old_basis_without_mutating_market(self):
@@ -679,7 +679,7 @@ class TestObserver(unittest.TestCase):
             rows=p.query('building_catalog')
             self.assertEqual(len(rows),16);self.assertEqual(h.to_save(),before)
             farm=next(r for r in rows if r['id']=='native:farm')
-            denied=p.submit('build',{**args,'kind':'barracks'})
+            denied=p.submit('build',{**args,'kind':'academy'})
             self.assertFalse(denied['ok'])
             self.assertEqual(denied['data']['reason'],'building_slots')
             self.assertEqual(denied['data']['block'],'min_existing')

@@ -83,6 +83,8 @@ class Joint:
                         existing=sum(n for (s,k,_),n in self.counts.items() if s==sid and k==kind)+sum(r['kind']==kind for r in pending)
                         m.limit(own_starts,upper=max(0,definition['max_per_site']-existing))
                     decision=self.x.get((sid,kind,t))
+                    if decision is not None and kind=='native:barracks':
+                        m.limit(decision-self.present(sid,'native:town-hall',t),upper=0)
                     if decision is not None and definition['min_slots']:
                         previous=sum((v for (s,k,tau),v in self.x.items() if s==sid and tau<t),expr(0))
                         m.limit(plan['occupied']+previous-definition['min_slots']*decision,lower=0)

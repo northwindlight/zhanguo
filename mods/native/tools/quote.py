@@ -70,7 +70,7 @@ def tools(runtime):
                 return {'action': 'build', 'kind': kind, 'error': str(exc)}
         if action == 'recruit':
             integer(count, 1)
-            kinds = [kind] if kind else ['native:infantry', 'native:militia']
+            kinds = [kind] if kind else ['native:infantry', 'native:militia', 'native:garrison-militia']
             if site is not None or x is not None or y is not None:
                 try:
                     site_id = _read(world.buildings.resolve_site, actor, site, x, y)

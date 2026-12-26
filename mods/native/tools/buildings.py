@@ -86,6 +86,8 @@ def tools(runtime):
 
 def _constraints(row, ctx):
     pieces = []
+    if row.get('id',row.get('kind'))=='native:barracks':
+        pieces.append(ctx.text('tool.build.constraint_hall'))
     if row.get('min_slots'):
         pieces.append(ctx.text('tool.build.constraint_slots', count=row['min_slots']))
     if row.get('site_resource'):

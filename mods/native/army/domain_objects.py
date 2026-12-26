@@ -13,7 +13,7 @@ from .objects import Unit
 from . import navigation
 from .defense import cover, defense_pct
 from .march_orders import MarchOrders
-from .parameters import ARMY_GID_BASE, ARMY_STARVE_DAMAGE, ARMY_HEAL_PER_TURN, HEAL_EQUIP_COST, COMBAT_DIE_MOD, RETREAT_ATK_PENALTY, RETREAT_DEF_COVER
+from .parameters import GARRISON, ARMY_GID_BASE, ARMY_STARVE_DAMAGE, ARMY_HEAL_PER_TURN, HEAL_EQUIP_COST, COMBAT_DIE_MOD, RETREAT_ATK_PENALTY, RETREAT_DEF_COVER
 
 
 @dataclass(frozen=True)
@@ -113,14 +113,30 @@ class Military(MarchOrders):
         if kind not in self._units.type_ids:raise ValueError(f'未知兵种：{kind}。可用兵种与短键见 unit_catalog')
         if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
         return tuple(deepcopy(self._units.spawn(owner,kind,x,y)) for _ in range(count))
+    @staticmethod
+    def _quota_key(period, site, kind):
+        # Preserve the original two pools and their save representation.
+        return period, site, GARRISON if kind==GARRISON else kind=='native:militia'
+
+    def _castle_quota(self, owner, place):
+        cap=self._call('native:buildings','count_role',place.id,'castle')
+        stationed=sum(u.owner==owner and u.alive and u.kind==GARRISON for u in self._units.at(*place.position))
+        used=self._recruited.get(self._quota_key(self._period(),place.id,GARRISON),0)
+        return cap,stationed,max(0,cap-max(stationed,used))
+
     def recruit_quote(self, owner, site: str, kind: str, count=1, *, energy_short=False):
         self._living(owner);integer(count,1)
         place=self._call('native:buildings','site',site)
         if place.owner!=owner:raise ValueError('只能在本国地块征召：该地块不属于你。用 land 查本国国土与坐标')
         if kind not in self._units.type_ids:raise ValueError(f'未知兵种：{kind}。可用兵种与短键见 unit_catalog')
-        period=self._period();key=(period,site,kind=='native:militia')
-        building=self._call('native:buildings','kind_with_role','militia' if kind=='native:militia' else 'recruiter')
-        effect=self._effect(site,building)
+        period=self._period();key=self._quota_key(period,site,kind)
+        if kind==GARRISON:
+            cap,stationed,quota=self._castle_quota(owner,place)
+            if not cap:raise ValueError('城防民兵只能在本国已落成的城堡征召')
+            if count>quota:raise ValueError(f'本格城防民兵名额不足：城堡 {cap} 级，现驻 {stationed} 支，本期还可征 {quota} 支')
+        else:
+            building=self._call('native:buildings','kind_with_role','militia' if kind=='native:militia' else 'recruiter')
+            effect=self._effect(site,building)
         if kind=='native:militia':
             # 说明书第十八条：民兵只能在自有已落成军屯征召；第十九条再核全国编制。
             if not effect.get('militia_cap'):raise ValueError(
@@ -130,19 +146,21 @@ class Military(MarchOrders):
             cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
             have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
             if have+count>cap:raise ValueError(f'全国民兵编制已满：军屯每座可驻 2 支，上限 {cap} 支，现有 {have} 支，本次还要再加 {count} 支。先增建军屯，或裁撤旧民兵')
-        else:
+        elif kind!=GARRISON:
             if not effect.get('recruit_cap'):raise ValueError(
                 '该地没有兵营：步兵与骑兵只能在自有已落成的兵营征召，每兵营每回合 1 支；'
                 '用 query(panel=quote, action=recruit) 查可征站点')
             per=effect.get('recruit_cap',0)
             if energy_short:raise ValueError('上期电网不足，征兵停摆：电网不足时补给厂/装备厂/兵营/市政厅全部停摆。先补燃料与电厂，结算后再征')
-        used=self._recruited.get(key,0)
-        if used+count>per:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一座兵营')
+        if kind!=GARRISON:
+            used=self._recruited.get(key,0)
+            quota=per-used
+            if count>quota:raise ValueError(f'该地本回合征兵额度已用尽：每地每回合 {per} 支，本回合已用 {used} 支，本次要 {count} 支。下回合再征，或换另一处征兵地')
         x,y=place.position;self._call('native:territory','check',x,y)
         if self._units.next_army_seq.get(owner,0)+count>=ARMY_GID_BASE:raise ValueError('本国军队编号已用尽，无法再新增军队')
         costs=self.recruit_costs(owner,kind,count)
         return {'site':site,'kind':kind,'count':count,'costs':costs,'position':(x,y),
-                'quota':per-self._recruited.get(key,0),'period':period}
+                'quota':quota,'period':period}
 
     def recruit_costs(self, owner, kind, count=1):
         overrides=self._parameter(owner,'recruit',{})
@@ -157,26 +175,32 @@ class Military(MarchOrders):
         wallet={key:self._stock(owner,key) for key in ('native:gold','native:food','native:equipment','native:supply')}
         short=self.grid_short(owner)
         for kind in self._units.type_ids:
-            militia=kind=='native:militia'
-            building=self._call('native:buildings','kind_with_role','militia' if militia else 'recruiter')
-            effect=self._effect(site,building)
-            per=effect.get('militia_per_turn' if militia else 'recruit_cap',0)
-            used=self._recruited.get((period,site,militia),0)
             costs=self.recruit_costs(owner,kind,count)
-            requirements=[{'text':'需要已落成的军屯' if militia else '需要已落成的兵营','met':per>0},
-                {'text':f'本回合剩余征兵额度 {max(0,per-used)}，本次征召 {count}','met':per-used>=count}]
-            if militia:
-                cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
-                have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
-                requirements.append({'text':f'全国民兵编制 {have}，上限 {cap}','met':have+count<=cap})
-            else:requirements.append({'text':'上期电网正常','met':not short})
+            if kind==GARRISON:
+                per,stationed,quota=self._castle_quota(owner,place)
+                requirements=[{'text':'需要已落成的城堡','met':per>0},
+                    {'text':f'本格城防民兵 {stationed}/{per}，本期还可征 {quota} 支','met':count<=quota}]
+            else:
+                militia=kind=='native:militia'
+                building=self._call('native:buildings','kind_with_role','militia' if militia else 'recruiter')
+                effect=self._effect(site,building)
+                per=effect.get('militia_per_turn' if militia else 'recruit_cap',0)
+                used=self._recruited.get((period,site,militia),0)
+                requirements=[{'text':'需要已落成的军屯' if militia else '需要已落成的兵营','met':per>0},
+                    {'text':f'本回合剩余征兵额度 {max(0,per-used)}，本次征召 {count}','met':per-used>=count}]
+                if militia:
+                    cap=sum(self._effect(s.id,building).get('militia_cap',0) for s in self._call('native:buildings','snapshot').sites if s.owner==owner)
+                    have=sum(u.kind==kind and u.alive for u in self._units.of(owner))
+                    requirements.append({'text':f'全国民兵编制 {have}，上限 {cap}','met':have+count<=cap})
+                else:requirements.append({'text':'上期电网正常','met':not short})
+                quota=max(0,per-used)
             for key,amount in costs.items():
                 balance=wallet[key] if key in wallet else self._stock(owner,key)
                 requirements.append({'text':'征召材料','resource':key,'current':balance,'required':amount,'met':balance>=amount})
             error=None;quote=None
             try:quote=self.recruit_quote(owner,site,kind,count,energy_short=short)
             except ValueError as exc:error=str(exc)
-            rows.append({'kind':kind,'costs':costs,'count':count,'quota':max(0,per-used),'has_facility':per>0,
+            rows.append({'kind':kind,'costs':costs,'count':count,'quota':quota,'has_facility':per>0,
                 'requirements':requirements,'available':error is None and all(r['met'] for r in requirements),'reason':error,'quote':quote})
         return rows
 
@@ -190,7 +214,7 @@ class Military(MarchOrders):
             raise ValueError('征兵材料不足：'+'、'.join(f'{resource.split(":",1)[-1]} 缺 {amount}' for resource,amount in missing.items()))
         self._call('native:resource-exchange','exchange',owner,costs,{})
         created=tuple(self._units.spawn(owner,kind,x,y,turn=period,newborn=True) for _ in range(count))
-        key=(period,site,kind=='native:militia')
+        key=self._quota_key(period,site,kind)
         self._recruited[key]=self._recruited.get(key,0)+count
         self._facts.append({'id':f'native:recruit/{owner.split(":",1)[1]}/{created[0].gid}', 'owner':owner,'period':period,'category':'recruit','inputs':tuple(costs.items())})
         return tuple(deepcopy(unit) for unit in created)
@@ -289,7 +313,8 @@ class Military(MarchOrders):
         envelopes={actor:self._action_envelope(actor) for actor in actors}
         recruits={actor:set() for actor in actors}
         facilities=set(self._call('native:buildings','kinds_with_role','recruiter'))
-        facilities.update(self._call('native:buildings','kinds_with_role','militia'))
+        for role in ('militia','castle'):
+            facilities.update(self._call('native:buildings','kinds_with_role',role))
         snapshot=self._call('native:buildings','snapshot')
         completed={building.site for building in snapshot.instances
                    if building.kind in facilities and not building.remaining}
@@ -488,24 +513,33 @@ class Military(MarchOrders):
         self.clear_march_orders(owner,[aid for nation,aid in self._march_orders if nation==owner])
         for unit in tuple(self._units.of(owner)):self._units.remove(unit)
     def _feeding(self,owner):
-        units=[u for u in self._units.of(owner) if u.alive];exempt=set()
+        units=[u for u in self._units.of(owner) if u.alive]
+        exempt={u.gid for u in units if u.kind==GARRISON}
+        halls=set()
         for tile in self._call('native:territory','owned',owner):
+            if self._call('native:buildings','count_role',tile.tile.id,'capital'):
+                halls.add(tile.tile.position)
             cap=self._call('native:buildings','effect_role',tile.tile.id,'militia','militia_cap')
-            eligible=[u for u in units if u.kind=='native:militia' and (u.x,u.y)==tile.tile.position]
-            exempt.update(u.gid for u in eligible[:cap])
+            if cap:
+                eligible=[u for u in units if u.kind=='native:militia' and (u.x,u.y)==tile.tile.position]
+                exempt.update(u.gid for u in eligible[:cap])
         eaters=[u for u in units if u.gid not in exempt]
-        need=sum(self._parameter(owner,'unit.supply.'+u.kind,u.definition['supply']) for u in eaters)
+        rates={}
+        for u in eaters:
+            rate=self._parameter(owner,'unit.supply.'+u.kind,u.definition['supply'])
+            rates[u.gid]=rate/2 if (u.x,u.y) in halls else rate
+        need=sum(rates.values())
         used=min(max(0,self._stock(owner,'native:supply')),need)
-        return units,eaters,need,used
+        return units,eaters,need,used,rates
 
     def supply_preview(self,owner):
         self._living(owner)
-        units,eaters,need,used=self._feeding(owner);short=need-used
-        loss=max(1,ARMY_STARVE_DAMAGE*short//need) if short else 0
+        units,eaters,need,used,rates=self._feeding(owner);short=need-used
+        loss=max(1,int(ARMY_STARVE_DAMAGE*short//need)) if short else 0
         plan=self._healing_plan(owner,units,bool(short))
         eaters_ids={u.gid for u in eaters}
         rows=[{**row,'position':(u.x,u.y),'kind':u.kind,'hp':u.hp,'max_hp':u.definition['hp'],
-               'supply_need':self._parameter(owner,'unit.supply.'+u.kind,u.definition['supply']) if u.gid in eaters_ids else 0,
+               'supply_need':rates.get(u.gid,0),
                'supply_exempt':u.gid not in eaters_ids,'starvation_damage':loss if u.gid in eaters_ids else 0}
               for u,row in zip(units,plan)]
         equipment_need=ceil(sum(row['equipment_need'] for row in rows))
@@ -525,7 +559,7 @@ class Military(MarchOrders):
 
     @staticmethod
     def healing_policy(kind):
-        return {'hp_per_turn':ARMY_HEAL_PER_TURN,'equipment_per_30hp':0 if kind=='native:militia' else HEAL_EQUIP_COST}
+        return {'hp_per_turn':ARMY_HEAL_PER_TURN,'equipment_per_30hp':0 if kind in ('native:militia',GARRISON) else HEAL_EQUIP_COST}
 
     def _healing_plan(self, owner, units, supply_short=False):
         """逐军队列恢复条件与等分装备容量；查询和结算共用，不改变库存。"""
@@ -564,12 +598,12 @@ class Military(MarchOrders):
                 self.disengage(effect[1]);self._call('native:territory','snapshot_cores',effect[1])
         reports=[]
         for owner in self._call('native:nation-inspection','ids'):
-            units,eaters,need,used=self._feeding(owner);short=need-used
+            units,eaters,need,used,rates=self._feeding(owner);short=need-used
             before=[dict(id=u.id,owner=u.owner,kind=u.kind,hp=u.hp,x=u.x,y=u.y,engaged=u.engaged) for u in units]
             costs={};operations=[]
             if used:costs['native:supply']=used
             if short:
-                loss=max(1,ARMY_STARVE_DAMAGE*short//need)
+                loss=max(1,int(ARMY_STARVE_DAMAGE*short//need))
                 for u in eaters:u.take_damage(loss)
                 self._event('supply',f'{self._name(owner)} 断粮：补给需{need}、实耗{used}、缺{short}；每支掉{loss}HP，饿毙{sum(not u.alive for u in eaters)}支。',parties=(owner,))
             healed,equipment=self._healing(owner,units) if not short else ([],0)
@@ -731,7 +765,7 @@ class Military(MarchOrders):
             return terrain_cache[p]
         for unit in self._units.troops:
             owner=self._call('native:territory','owner',unit.x,unit.y)
-            if unit.engaged or owner is None or owner==unit.owner or self._call('native:diplomacy','passage',unit.owner,owner):continue
+            if unit.kind==GARRISON or unit.engaged or owner is None or owner==unit.owner or self._call('native:diplomacy','passage',unit.owner,owner):continue
             if unit.owner not in homes:
                 homes[unit.owner]=[t.tile.position for n in self._call('native:nation-inspection','ids') if n==unit.owner or self._call('native:diplomacy','allied',unit.owner,n) for t in self._call('native:territory','owned',n)]
             home=homes[unit.owner]
@@ -779,7 +813,7 @@ class Military(MarchOrders):
         for row in data['recruited']:
             if not isinstance(row,dict) or set(row)!={'period','site','militia','count'}:raise ValueError('Invalid recruitment record')
             integer(row['period']);integer(row['count'],1);self._call('native:buildings','site',row['site'])
-            if type(row['militia']) is not bool:raise ValueError('Invalid militia flag')
+            if type(row['militia']) is not bool and row['militia']!=GARRISON:raise ValueError('Invalid militia flag')
             key=(row['period'],row['site'],row['militia'])
             if key in recruited:raise ValueError('Duplicate recruitment counter')
             recruited[key]=row['count']
@@ -813,7 +847,7 @@ class Military(MarchOrders):
         troops=self._units if units is None else units
         for owner,aid in marches:
             unit=troops.by_id(aid,owner)
-            if unit is None or not unit.alive:raise ValueError('March order has no living owned unit')
+            if unit is None or not unit.alive or unit.kind==GARRISON:raise ValueError('March order has no living owned unit')
         self._march_orders=marches
         self._recruited,self._facts,self._seed,self._rng=recruited,deepcopy(data['facts']),data['seed'],rng
         self._grid_short=dict(data['grid_short'])

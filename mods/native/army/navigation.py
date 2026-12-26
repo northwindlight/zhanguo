@@ -4,10 +4,16 @@ The caller supplies its map facts. Unknown cells may be optimistic in a
 preview; execution always supplies the actual world. No UI-specific rules.
 """
 import heapq
+from .parameters import GARRISON
+
+
+def stationary(unit):
+    return unit.get('kind', unit.get('type')) == GARRISON
 
 
 def action_reason(unit, period, *, attack=False, current=False, attacked=False):
     if unit.get('born_turn') == period:return '新兵本回合不能行动'
+    if stationary(unit):return '城防民兵只能在本格防守，不能移动或进攻'
     if attack and current:return ''
     if unit.get('moved_turn') == period:return '本回合已移动或已消耗行动额度'
     if unit.get('engaged'):return '正在交战，须先撤退'
@@ -16,6 +22,7 @@ def action_reason(unit, period, *, attack=False, current=False, attacked=False):
 
 
 def retreat_reason(unit, period, attacked):
+    if stationary(unit):return '城防民兵不能撤退'
     if unit.get('born_turn') == period:return '新兵本回合不能撤退'
     if unit.get('moved_turn') == period:return '本回合已移动或已提交撤退'
     if not (unit.get('engaged') or attacked):return '未交战、未受进攻，无需撤退；请用 move 调动'

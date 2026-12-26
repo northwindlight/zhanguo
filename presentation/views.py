@@ -66,7 +66,7 @@ def player_atlas(observation, text, key=lambda value:value):
         if unit.get('hp',1)<=0:continue
         army.setdefault((unit['x'],unit['y']),[]).append(unit)
     terrain=lambda value:text.resolve('atlas.terrain.'+value,key(value))
-    glyph={kind:text.resolve('atlas.glyph.'+kind,zh) for kind,zh in (('native:infantry','步'),('native:cavalry','骑'),('native:militia','民'))}
+    glyph={kind:text.resolve('atlas.glyph.'+kind,zh) for kind,zh in (('native:infantry','步'),('native:cavalry','骑'),('native:militia','民'),('native:garrison-militia','防'))}
 
     def line(row):
         x,y=row['position'];owner=row['owner']

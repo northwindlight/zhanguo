@@ -41,6 +41,7 @@ class MarchOrders:
         self._action(owner)
         if type(append) is not bool or type(auto_heal) is not bool:raise ValueError('append和auto_heal须为布尔值')
         units,items=self._selection(owner,ids);self._reject_batch(items)
+        if any(navigation.stationary(unit) for unit in units):raise ValueError('城防民兵不能加入移动队列')
         additions=self._waypoints(nodes);pending={};view=PlayerMap(observation,self._units.size)
         if view.owner!=owner:raise ValueError('军令规划必须使用本国观察')
         for node in additions:

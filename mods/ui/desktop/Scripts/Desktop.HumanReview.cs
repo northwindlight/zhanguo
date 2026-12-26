@@ -202,8 +202,9 @@ public partial class Desktop
             CloseDrawers(false);_map.SelectAndFocus(capital);await PointerClickAt(_map.CellCenter(capital));
             if(_humanPage!="tile")throw new Exception("地块点击未打开真人驻军面板");
             OpenHumanPage("build");await RtsReady();
-            if(!_rtsCards["native:barracks"].Disabled)throw new Exception("缺前置建筑的兵营未变暗");
-            await HoverRts(_rtsCards["native:barracks"]);
+            if(_rtsCards["native:barracks"].Disabled)throw new Exception("市政厅格无法建造兵营");
+            if(!_rtsCards["native:academy"].Disabled)throw new Exception("缺前置建筑的工程院未变暗");
+            await HoverRts(_rtsCards["native:academy"]);
             await WaitFor(()=>_rtsTooltip?.Visible==true,"变暗候选无法悬停解释条件");await Screenshot(stem+"-locked.png");
             await HoverRts(_rtsCards["native:militia-camp"]);
             await WaitFor(()=>_rtsTooltip?.Visible==true,"短悬停没有出现真实价格与条件");

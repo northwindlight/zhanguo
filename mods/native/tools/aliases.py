@@ -38,5 +38,6 @@ CONTENT_ALIASES = {
     # units
     '步兵': 'native:infantry', '步': 'native:infantry',
     '骑兵': 'native:cavalry', '骑': 'native:cavalry',
+    '城防民兵': 'native:garrison-militia', '城防': 'native:garrison-militia',
     '民兵': 'native:militia', '民': 'native:militia',
 }

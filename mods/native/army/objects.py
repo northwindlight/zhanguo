@@ -6,7 +6,7 @@ from collections.abc import Mapping, MutableMapping
 import math
 from engine.state import active_unit, own, freeze
 from engine.runtime import ModError
-from .parameters import ARMY_GID_BASE
+from .parameters import ARMY_GID_BASE, GARRISON
 from .content import native_unit_definitions
 
 @dataclass(eq=False)
@@ -71,15 +71,16 @@ class Unit(MutableMapping):
             value=getattr(self,key)
             if value is not None and (type(value) is not int or value < (-1 if key=='born_turn' else 0)): raise ValueError(f'部队 {key} 非法')
         if self.retreat_to is not None:
+            if self.kind == GARRISON:raise ValueError('城防民兵不能撤退')
             if len(self.retreat_to)!=2 or any(type(v) is not int or v < 0 or size is not None and v>=size for v in self.retreat_to): raise ValueError('部队撤退目标非法')
 
     @property
     def alive(self): return self.hp > 0
     @property
     def definition(self): return (self._definitions if self._definitions is not None else native_unit_definitions())[self.kind]
-    def can_act(self, turn): return self.alive and self.born_turn != turn and self.moved_turn != turn and not self.engaged
+    def can_act(self, turn): return self.kind != GARRISON and self.alive and self.born_turn != turn and self.moved_turn != turn and not self.engaged
     def can_attack(self, turn, x, y):
-        return self.alive and self.born_turn != turn and ((self.x,self.y)==(x,y) or self.can_act(turn))
+        return self.kind != GARRISON and self.alive and self.born_turn != turn and ((self.x,self.y)==(x,y) or self.can_act(turn))
     def atk(self, stats=None): return (self.definition if stats is None else stats[self.kind])['atk'] if self.alive else 0
     def move_to(self,x,y,turn):
         self._write()
@@ -132,6 +133,8 @@ class Unit(MutableMapping):
     def update(self,*args,**kwargs):
         self._write()
         changes=dict(*args,**kwargs)
+        if self.kind == GARRISON and (changes.get('x',self.x),changes.get('y',self.y)) != (self.x,self.y):
+            raise ValueError('城防民兵不能移动')
         if set(changes)-set(self.FIELDS): raise ValueError('部队记录含未知字段')
         if self._collection is not None and any(
                 key in changes and changes[key] != getattr(self,self.ATTRS.get(key,key))

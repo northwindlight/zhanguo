@@ -16,7 +16,7 @@ public static class SquadView
         public string DefenseText=>DefenseKnown?$"{Defense}% 地块防御":"地块防御未确认";
         public float Fraction=>Maximum<=0?0:(float)Math.Clamp(Hp/Maximum,0,1);
         public string Health=>$"{Hp:G4}/{(Maximum>0?Maximum.ToString("G4",System.Globalization.CultureInfo.InvariantCulture):"—")}";
-        public string Strength=>(Kind.EndsWith("cavalry",StringComparison.Ordinal)?"骑兵":Kind.EndsWith("militia",StringComparison.Ordinal)?"民兵":Kind.EndsWith("infantry",StringComparison.Ordinal)?"步":DesktopScene.UnitName(Kind))+"×"+Count;
+        public string Strength=>(Kind.EndsWith("cavalry",StringComparison.Ordinal)?"骑兵":Kind.EndsWith("infantry",StringComparison.Ordinal)?"步":DesktopScene.UnitName(Kind))+"×"+Count;
     }
     private static int I(JsonNode? node)=>int.TryParse(node?.ToString(),out int value)?value:0;
     private static double F(JsonNode? node)=>double.TryParse(node?.ToString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double value)?value:0;

@@ -73,7 +73,8 @@ class TestHumanPlanning(unittest.TestCase):
 
     def test_missing_facility_and_slot_prerequisites_disable_candidates(self):
         data=self.read()
-        self.assertFalse(self.item(data,'barracks')['available'])
+        self.assertTrue(self.item(data,'barracks')['available'])
+        self.assertFalse(self.item(self.read(self.second_site()),'barracks')['available'])
         self.assertFalse(self.item(data,'infantry','units')['available'])
         self.assertFalse(self.item(data,'militia','units')['available'])
         self.assertTrue(all(not r['has_facility'] for r in data['units']))
