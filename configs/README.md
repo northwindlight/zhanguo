@@ -61,7 +61,7 @@ python3 mp_run.py --config mp_config.guide.json
 | `start_gold`、`start_supply`、`start_cavalry` | 交给特殊政体模块的初始金钱、补给、骑兵数量。普通诸侯用 `resources` 配置库存。 |
 | `color` | 界面国色，接受 `#RRGGBB` 或六位 RGB 十六进制。 |
 | `nickname` | 真人席的昵称，缺省「玩家」。原生与实验版只允许一名真人，且须在开局登场；使用桌面入口操作。 |
-| `extra_prompt`、`extra_prompt_file` | 补充背景或 UTF‑8 文本文件。直接 API 席在第 0–19 回合发送这段背景；外部 Agent 在开启会话时收到它。直接填写的非空文本优先。 |
+| `extra_prompt`、`extra_prompt_file` | 补充背景或 UTF‑8 文本文件。直接 API 席在第 0–19 回合发送这段背景。外部 Agent 在开启会话时收到它。直接填写的非空文本优先。双执政下，单独填写的 `monarch.extra_prompt` 只在君主下一次履职时补充一次，允许中途更新。留空字符串可阻止君主继承首辅背景。 |
 | `extra_summary`、`extra_summary_file` | 长期背景或目标，可从 UTF‑8 文件读取。直接 API 席放在系统提示中；外部 Agent 将它纳入新会话的初始任务。剧本文案也会加入长期背景。 |
 | `system_prompt` | 直接 API 席的附加系统指令，拼接在游戏内置指令后、长期背景前。按席位填。 |
 
@@ -90,9 +90,9 @@ python3 mp_run.py --config mp_config.guide.json
 }
 ```
 
-删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。首辅用文字战情，每次请求启动一次 CLI，默认超时 300 秒，用 `api_timeout` 调整。可用 `agent_executable` 指定 CLI 路径。战国负责回放、压缩和主存档，允许一次回复提交多项 MCP 动作。战国启动 CodeBuddy 时关闭 CLI 长期记忆，不改全局设置。
+删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。首辅用文字战情，每次尝试启动一次 CLI。首包等待 `api_ttft_timeout` 缺省 600 秒，后续相邻模型事件等待 `api_chunk_timeout` 缺省 180 秒。未单独配置的时限可由 `api_timeout` 统一指定。暂时性失败按 `api_retries` 和 `api_retry_wait` 重试。可用 `agent_executable` 指定 CLI 路径。战国负责回放、压缩和主存档，允许一次回复提交多项 MCP 动作。战国启动 CodeBuddy 时关闭 CLI 长期记忆，不改全局设置。
 
-游戏关闭 CLI 内置工具，禁止模型用文件、命令和搜索工具。示例另外启用 `codebuddy_sandbox`（默认关闭），要求 Linux、bubblewrap、系统 Python 3、Node.js 和 npm 版 CodeBuddy。进程只挂载运行环境、登录所需文件和本次临时目录，不挂载战国仓库、存档目录和个人工作区。外部 Agent 模式另挂载该席位的会话目录。隔离启动失败即中断，不自动降级。
+游戏关闭 CLI 内置工具，禁止模型用文件、命令和搜索工具。示例另外启用 `codebuddy_sandbox`（默认关闭），要求 Linux、bubblewrap、系统 Python 3、Node.js 和 npm 版 CodeBuddy。进程只挂载运行环境、只读的官方登录与设备信息和本次临时目录，不挂载战国仓库、存档目录和个人工作区。外部 Agent 模式另挂载该席位的会话目录。隔离启动失败即中断，不自动降级。
 
 ### 外部 Agent
 

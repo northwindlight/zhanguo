@@ -73,16 +73,132 @@ class CodeBuddyTest(unittest.TestCase):
         with self.assertRaises(EndpointError):
             parse(tool,tool,ack)
         with self.assertRaises(EndpointError):
+            parse(tool,ack,ack)
+        with self.assertRaises(EndpointError):
+            parse(ack)
+        with self.assertRaises(EndpointError):
             parse({**tool,'name':PREFIX+'plan'},ack)
         end['errors'].append('quota')
         with self.assertRaises(EndpointError):
             parse(tool,ack)
+
+    def test_unwraps_accidental_arguments_envelope_unless_declared_in_schema(self):
+        end = dict(type='result', subtype='error_during_execution', errors=[LIMIT], is_error=True)
+
+        def run(raw_input, properties):
+            tool = dict(type='tool_use', id='a', name=PREFIX+'query', input=raw_input)
+            ack = dict(type='tool_result', tool_use_id='a', is_error=False)
+            events = [dict(type='assistant', message={'content': [tool]}),
+                      dict(type='user', message={'content': [ack]}), end]
+            schemas = [{'name': 'query', 'inputSchema': {'type': 'object', 'properties': properties}}]
+            msg, _ = parse_reply('\n'.join(map(json.dumps, events)), ['query'], schemas=schemas)
+            return json.loads(msg['tool_calls'][0]['function']['arguments'])
+
+        minister_props = {'panel': {'type': 'string'}, 'x': {'type': 'integer'}, 'y': {'type': 'integer'}}
+        self.assertEqual(run({'arguments': {'panel': 'site_planning', 'x': 7, 'y': 7}}, minister_props),
+                         {'panel': 'site_planning', 'x': 7, 'y': 7})
+        self.assertEqual(run({'arguments': '{"panel":"market"}'}, minister_props),
+                         {'panel': 'market'})
+        diplomat_props = {'panel': {'type': 'string'}, 'arguments': {'type': 'object'}}
+        self.assertEqual(run({'arguments': {'target': 'scenario:qin'}}, diplomat_props),
+                         {'arguments': {'target': 'scenario:qin'}})
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
+    def test_streaming_chunks_extend_watchdog_and_transient_timeouts_retry(self):
+        from clients.codebuddy import CodeBuddy
+        script = r'''
+import json, pathlib, sys, time
+counter_file = pathlib.Path(__file__).with_name('attempts.txt')
+attempt = int(counter_file.read_text()) + 1 if counter_file.exists() else 1
+counter_file.write_text(str(attempt))
+_ = sys.stdin.read()
+if attempt == 1:
+    time.sleep(10)
+    sys.exit(0)
+for piece in ('思考一', '思考二', '思考三'):
+    time.sleep(0.18)
+    print(json.dumps({'type': 'stream_event', 'event': {
+        'type': 'content_block_delta', 'delta': {'type': 'thinking_delta', 'thinking': piece}
+    }}), flush=True)
+time.sleep(0.18)
+print(json.dumps({'type': 'stream_event', 'event': {
+    'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': '已就绪'}
+}}), flush=True)
+print(json.dumps({'type': 'assistant', 'message': {'content': [
+    {'type': 'thinking', 'thinking': '思考一思考二思考三'},
+    {'type': 'text', 'text': '已就绪'},
+]}}), flush=True)
+print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False,
+                  'result': '已就绪', 'usage': {'input_tokens': 50, 'output_tokens': 10}}), flush=True)
+'''
+        with TemporaryDirectory() as temp:
+            exe = Path(temp) / 'codebuddy'
+            exe.write_text(f'#!{sys.executable}\n' + script, encoding='utf-8')
+            exe.chmod(0o700)
+            cb = CodeBuddy({'agent_executable': str(exe)})
+            retries, deltas = [], []
+            msg, stats = cb.chat_turn(
+                [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'hi'}],
+                [],
+                {'model': 'hy4.1-flash-paid', 'api_ttft_timeout': 0.35, 'api_chunk_timeout': 0.4,
+                 'api_retries': 3, 'api_retry_wait': 0.05},
+                on_retry=lambda attempt, tag, wait, total: retries.append((attempt, tag)),
+                on_delta=lambda kind, text: deltas.append((kind, text)),
+            )
+            self.assertEqual(len(retries), 1)
+            self.assertIn('首包超过', retries[0][1])
+            self.assertEqual(msg['content'], '已就绪')
+            self.assertEqual(msg['reasoning_content'], '思考一思考二思考三')
+            # Total streamed time (~0.72s) exceeded single chunk_timeout (0.4s) without dying,
+            # and deltas were emitted exactly once after the retry reset.
+            after_last_reset = deltas[len(deltas) - 1 - deltas[::-1].index(('reset', '')) + 1:]
+            self.assertEqual(after_last_reset, [
+                ('thinking', '思考一'), ('thinking', '思考二'), ('thinking', '思考三'),
+                ('body', '已就绪'),
+            ])
+            self.assertGreater(stats['wall'], 0.65)
+
+    def test_login_failure_on_nonzero_exit_does_not_retry(self):
+        from clients.codebuddy import CodeBuddy, _run_streaming
+        script = """import sys
+print('{"type":"result","is_error":true,"result":"Authentication required"}')
+sys.exit(1)
+"""
+        with TemporaryDirectory() as directory:
+            def login(*args, **kwargs):
+                return _run_streaming([sys.executable, '-c', script], cwd=directory, env=os.environ.copy(),
+                                      payload=b'', ttft_timeout=3, chunk_timeout=1)
+            cb = CodeBuddy({'agent_executable': sys.executable})
+            with patch.object(cb, '_turn_once', side_effect=login) as attempt:
+                with self.assertRaisesRegex(EndpointError, '需要登录'):
+                    cb.chat_turn([], [], {'api_retries': 3, 'api_retry_wait': 0})
+                self.assertEqual(attempt.call_count, 1)
+
+    def test_cli_noise_does_not_renew_watchdog(self):
+        from clients.codebuddy import _run_streaming
+        script = """
+import time
+for _ in range(16):
+    print('{"type":"system"}', flush=True)
+    print('{"type":"stream_event","event":{"type":"ping"}}', flush=True)
+    time.sleep(.05)
+"""
+        with TemporaryDirectory() as directory:
+            for start, phase in [('', '首包'), ("""print('{"type":"assistant"}', flush=True)""", '流内')]:
+                with self.subTest(phase=phase), self.assertRaisesRegex(TimeoutError, phase):
+                    _run_streaming([sys.executable, '-c', start + script], cwd=directory,
+                                   env=os.environ.copy(), payload=b'', ttft_timeout=1 if start else .3,
+                                   chunk_timeout=.3)
 
     def test_file_sandbox_mounts_only_private_turn_and_runtime(self):
         with TemporaryDirectory() as root, patch('clients.codebuddy.which',return_value='/usr/bin/node'):
             base = Path(root).resolve()
             home, seat = base/'account', base/'turn'
             home.mkdir()
+            public = home/'.local/share/CodeBuddyExtension/Data/Public'
+            for folder in ('auth', 'security', 'other'):
+                (public/folder).mkdir(parents=True)
+            (home/'.codebuddy-session.json').touch()
             seat.mkdir()
             cli = home/'npm/codebuddy-code/bin/codebuddy'
             server = {'command':sys.executable,'args':[__file__,'--stage','tools.json']}
@@ -91,6 +207,10 @@ class CodeBuddyTest(unittest.TestCase):
                                         sandbox=True,persist=False)
             self.assertNotIn('OTHER_KEY',env)
             self.assertNotIn(str(home), cmd)
+            for folder in ('auth', 'security'):
+                self.assertEqual(cmd[cmd.index(str(public/folder))-1], '--ro-bind')
+            for path in (public, public/'other', home/'.codebuddy-session.json'):
+                self.assertNotIn(str(path), cmd)
             self.assertNotIn(str(home/'.codebuddy/projects'),cmd)
             self.assertNotIn(str(Path(__file__).parent),cmd)
             self.assertIn('--unshare-pid',cmd)
@@ -123,7 +243,7 @@ class CodeBuddyTest(unittest.TestCase):
             executable.chmod(0o700)
             options = cfg()
             options['nations'][0].update(provider='codebuddy',agent_executable=str(executable),
-                                         reasoning_effort='high',model='hy4.1-flash-paid')
+                                         reasoning_effort='high',model='hy4.1-flash-paid',api_retry_wait=0)
             prepared = require_ready(GameHost.prepare(options))
             self.assertNotIn('api_key',prepared.data['nations'][0])
             host = GameHost.new(options)
