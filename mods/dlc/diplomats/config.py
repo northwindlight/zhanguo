@@ -2,7 +2,7 @@
 import hashlib
 
 from clients.config import normalize as normalize_llm, model_issues
-from clients.external_agent_cli import executable_path
+from clients.external_agent_cli import AGENTS, executable_path
 from engine.config import ConfigError, Field, Schema
 from engine.identifiers import content_id
 
@@ -15,7 +15,7 @@ SCHEMA = Schema({'name': Field((str,)), 'id': Field((str,)),
 
 
 EXTERNAL_SCHEMA = Schema({
-    'agent': Field((str,), choices=('codex','agy','claude')),
+    'agent': Field((str,), choices=tuple(AGENTS)),
     'agent_executable': Field((str,)),
     'agent_timeout': Field((int,), minimum=1),
     'agent_trim_uncommitted': Field((bool,)),

@@ -74,6 +74,26 @@ python3 mp_run.py --config mp_config.guide.json
 | `rule_seed` | 席位策略种子，缺省或 `null` 时从地图种子和席位 ID 推导。 |
 | `max_actions` | 每回合传给规则 AI 的动作上限。省略或 `null` 时没有这一层的额外动作上限，游戏行动规则仍有效。 |
 
+### CodeBuddy 担任首辅
+
+在已启用 `model_orchestration` 的 `llm` 席位上保留原有 `monarch`，把首辅字段改成下列值。先在运行游戏的账户中登录 CodeBuddy Code，模型名以 `/model` 列表为准。付费模型须有对应额度。
+
+```json
+{
+  "client": "llm",
+  "provider": "codebuddy",
+  "model": "hy4.1-flash-paid",
+  "codebuddy_sandbox": true,
+  "reasoning_effort": "high",
+  "ctx_window": 300000,
+  "ctx_fill": 0.7
+}
+```
+
+删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。首辅用文字战情，每次请求启动一次 CLI，默认超时 300 秒，用 `api_timeout` 调整。可用 `agent_executable` 指定 CLI 路径。战国负责回放、压缩和主存档，允许一次回复提交多项 MCP 动作。战国启动 CodeBuddy 时关闭 CLI 长期记忆，不改全局设置。
+
+游戏关闭 CLI 内置工具，禁止模型用文件、命令和搜索工具。示例另外启用 `codebuddy_sandbox`（默认关闭），要求 Linux、bubblewrap、系统 Python 3、Node.js 和 npm 版 CodeBuddy。进程只挂载运行环境、登录所需文件和本次临时目录，不挂载战国仓库、存档目录和个人工作区。外部 Agent 模式另挂载该席位的会话目录。隔离启动失败即中断，不自动降级。
+
 ### 外部 Agent
 
 例如，把席位切换为 RPi 5 的 Codex。Antigravity 和 Claude Code 分别使用 `"agent": "agy"` 和 `"agent": "claude"`。
@@ -92,12 +112,12 @@ python3 mp_run.py --config mp_config.guide.json
 
 | 字段 | 作用 |
 | --- | --- |
-| `agent` | `agy`（缺省）、`codex` 或 `claude`。使用对应 CLI 的本机登录配置。 |
+| `agent` | `agy`（缺省）、`codex`、`claude` 或 `codebuddy`。使用对应 CLI 的本机登录配置。 |
 | `agent_executable` | 可执行文件名或路径。RPi 5 上优先使用现有 `~/bin/codex` wrapper，沿用它的出网代理。可以填写绝对路径显式指定其他入口。 |
 | `model` | 该 CLI 的模型标识。Antigravity 缺省 `gemini-4-neon-medium`，Codex 和 Claude Code 省略时使用 CLI 的默认模型。切换 CLI 时一并修改或去掉原模型名。 |
 | `agent_timeout` | 每次外部 Agent 回合的时限，单位为秒，缺省 300。 |
 | `max_steps` | 单回合游戏动作预算，缺省 28。达到预算后仍可提交结束回合。 |
-| `agent_trim_uncommitted` | 缺省 `false`。开启后可裁掉 Codex、Claude Code 已验证的 JSONL 会话尾部，完整原件保存在对应 CLI 配置目录的 `zhanguo-session-backups`。 |
+| `agent_trim_uncommitted` | 缺省 `false`。开启后可裁掉 Codex、Claude Code、CodeBuddy 已验证的 JSONL 会话尾部，完整原件保存在对应 CLI 配置目录的 `zhanguo-session-backups`。 |
 
 战国在主存档里保留提示、工具回执、最终回复、会话 ID 和用量。连续回合只提交新战情和事件，CLI 管理历史与缓存。续档先核对外部会话检查点，吻合时接回原会话；缺失或不一致时，从读档战情开启新会话。AGY 的 SQLite 会话通过文件指纹校验。以前的 `client: "agy"` 仍可使用 `agy_executable` 和 `agy_timeout`。
 
@@ -120,7 +140,7 @@ python3 mp_run.py --config mp_config.guide.json
 
 | 字段 | 作用 |
 | --- | --- |
-| `provider` | `openai`（缺省，对应 Chat Completions）、`responses`、`anthropic` 或 `gemini`。根据端点明确选择。 |
+| `provider` | `openai`（缺省，对应 Chat Completions）、`responses`、`anthropic`、`gemini` 或 `codebuddy`。CodeBuddy 通过本机 CLI 接入。 |
 | `base_url`、`api_key`、`model` | 端点基址、其密钥和模型名，三个都是直连席位的必填项。OpenAI 兼容基址保留服务所需的 `/v1` 等前缀，战国再拼接相应请求路径。原生 Gemini 示例可填 `https://generativelanguage.googleapis.com`。 |
 | `opencode_session` | OpenCode Go 使用的会话 ID，随 `x-opencode-session` 发送。不同角色各用独立值，续局沿用原角色的值。 |
 | `thinking`、`reasoning_effort` | 思考开关/模式与强度。`thinking` 接受 `enabled`、`disabled`、`adaptive`；实际支持取决于模型和协议。`reasoning_effort` 只填服务支持的档位。 |
@@ -171,7 +191,7 @@ python3 mp_run.py --config mp_config.guide.json
 | --- | --- |
 | `council` | 原生版议会审核，默认关闭。规则 AI 需要配置 `parliament.reviewer`，模型国家默认自行审核，真人与双执政席位免审。实验版沿用原有议会开关。 |
 | `model_orchestration` | 君主与首辅 2.0.0，支持桌面和 CLI。首辅根据国策的唤醒条件请示，君主可当场行动后交还首辅，或从本回合起亲政五回合。在选定 `llm` 国家的对象中填写 `monarch`，以独立端点、密钥和模型配置君主。外部 Agent 席当前作为一个整体控制国家。 |
-| `diplomats` | 纵横家 DLC，至少四国开局。若顶层 `diplomats` 数组配置了角色，周王室 `scenario:zhou` 须开局登场。外部 Agent 纵横家可选 `codex`、`agy` 或 `claude`。 |
+| `diplomats` | 纵横家 DLC，至少四国开局。若顶层 `diplomats` 数组配置了角色，周王室 `scenario:zhou` 须开局登场。外部 Agent 纵横家可选 `codex`、`agy`、`claude` 或 `codebuddy`。 |
 | `franchise` | 《纵横家：特许经营》，配置 `"dlc": ["diplomats", "franchise"]`。基础纵横家不默认附带。存档严格检查已声明的 Mod、DLC 和其他依赖。依赖不满足时拒绝启动。 |
 | 纵横家条目的 `name`、`id`、`start_gold`、`max_steps` | 姓名必填且唯一。可指定 `diplomat:` 前缀 ID；开局金钱缺省 200，个人回合请求预算缺省 12。按 `llm` 字段配置模型，OpenCode 会话独立填写。 |
 | `private_persona`、`persona_since` | 前者是纵横家私有人设。后者是信箱、活动记录和部分证据的可读历史起始回合，战略书的筛选从该回合开始。新开对局时可省略旧局的历史起点。 |

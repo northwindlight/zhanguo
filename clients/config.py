@@ -5,7 +5,8 @@ from clients.context import CTX_KEYS
 TRANSPORT_FIELDS={key:Field((str,)) for key in (
     'base_url','api_key','model','reasoning_effort','anthropic_version','opencode_session')}
 TRANSPORT_FIELDS.update({
-    'provider':Field((str,),choices=('openai','responses','anthropic','gemini')),
+    'codebuddy_sandbox':Field((bool,)),
+    'provider':Field((str,),choices=('openai','responses','anthropic','gemini','codebuddy')),
     'gemini_api_version':Field((str,),choices=('v1','v1beta','v1alpha')),
     'gemini_thinking_budget':Field((int,),minimum=-1),
     'gemini_legacy_tool_batches':Field((int,),minimum=0),
@@ -33,7 +34,15 @@ LLM_SCHEMA=Schema({**TRANSPORT_FIELDS,**CONTEXT_FIELDS,'max_steps':Field((int,),
 
 
 def normalize(cfg,*,defaults=None,overrides=None,path='config',runtime=None):
-    return LLM_SCHEMA.normalize(cfg,defaults=defaults,overrides=overrides,path=path)
+    result=LLM_SCHEMA.normalize(cfg,defaults=defaults,overrides=overrides,path=path)
+    if result.get('provider')=='codebuddy':
+        for key in ('base_url','api_key','opencode_session'):
+            result.pop(key,None)
+        if result.get('vision'):
+            raise ConfigError(f'{path}.vision: CodeBuddy MCP 使用文字战情，请关闭图片地图')
+        if 'agent_executable' in result:
+            Field((str,)).check(result['agent_executable'],path+'.agent_executable')
+    return result
 
 
 normalize.fields=LLM_SCHEMA.fields
@@ -59,6 +68,11 @@ def _placeholder(value):
     return any(mark.lower() in lowered for mark in PLACEHOLDER_MARKS)
 
 
+def _missing_fields(profile):
+    keys=('model',) if profile.get('provider')=='codebuddy' else MODEL_FIELDS
+    return [key for key in keys if _placeholder(profile.get(key))]
+
+
 def model_issues(cfg,*,path='config'):
     """列出配置里所有模型接入的缺口：[(位置, 缺哪些字段)]。
 
@@ -72,10 +86,10 @@ def model_issues(cfg,*,path='config'):
         if str(nation.get('client') or '').strip().lower()!='llm':continue
         location=f'{path}.nations[{index}]'
         name=nation.get('name') or ''
-        missing=[key for key in MODEL_FIELDS if _placeholder(nation.get(key))]
+        missing=_missing_fields(nation)
         if missing:issues.append((location,name,missing))
         if 'monarch' in nation:
-            missing=[key for key in MODEL_FIELDS if _placeholder(nation['monarch'].get(key))]
+            missing=_missing_fields(nation['monarch'])
             if missing:issues.append((location+'.monarch',name+'的君主',missing))
     return issues
 

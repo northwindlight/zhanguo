@@ -19,6 +19,21 @@ ACTOR=Schema({'name':Field((str,)), 'client':Field((str,)),
 def require_ready(cfg,*,runtime):
     from clients.config import require_model_fields
     require_model_fields(cfg,clients=runtime.distribution.get('ClientFactories',{}))
+    from clients.external_agent_cli import executable_path
+    for index,item in enumerate(cfg['nations']):
+        if not item.get('enabled', True):
+            continue
+        for suffix,role in (('',item),('.monarch',item.get('monarch',{}))):
+            if item['client']=='llm' and role.get('provider')=='codebuddy':
+                profile={**role,'agent':'codebuddy'}
+            elif role.get('client')=='external_agent' and role.get('agent')=='codebuddy':
+                profile=role
+            else:
+                continue
+            try:
+                executable_path(profile)
+            except FileNotFoundError as exc:
+                raise ConfigError(f'config.nations[{index}]{suffix}: {exc}') from exc
     if runtime.dlc_enabled(dlc.COUNCIL):
         for index, item in enumerate(cfg['nations']):
             if item.get('enabled', True) and item['client'] in ('llm','rule') and 'monarch' not in item:

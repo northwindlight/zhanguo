@@ -22,6 +22,7 @@ from engine.session import SaveFormatError
 SCHEMA = Schema({
     'agent': Field((str,), choices=tuple(AGENTS)),
     'agent_executable': Field((str,)),
+    'codebuddy_sandbox': Field((bool,)),
     'agent_timeout': Field((int,), minimum=1),
     'agent_trim_uncommitted': Field((bool,)),
     'model': Field((str,)),
@@ -350,7 +351,8 @@ class ExternalAgentClient:
         label = AGENTS[agent]
         command, env, packet = prepare(agent, str(Path(executable).absolute()), directory,
                                         BRIDGE, address, self.cfg.get('model'), timeout,
-                                        self._conversation, prompt, effort=self.cfg.get('reasoning_effort'))
+                                        self._conversation, prompt, effort=self.cfg.get('reasoning_effort'),
+                                        codebuddy_sandbox=self.cfg.get('codebuddy_sandbox', False))
         with TemporaryFile() as incoming, TemporaryFile() as output, TemporaryFile() as errors:
             incoming.write((packet + '\n').encode('utf-8'))
             incoming.seek(0)

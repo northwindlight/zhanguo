@@ -37,6 +37,12 @@ elif agent == 'codex':
     server = {key.rsplit('.', 1)[-1]: json.loads(value) for key, value in values.items()}
 else:
     assert '--strict-mcp-config' in sys.argv
+    if agent == 'codebuddy':
+        assert os.environ['CODEBUDDY_MEMORY_ENABLED'] == '0'
+        assert os.environ['CODEBUDDY_DISABLE_AUTO_MEMORY'] == '1'
+        assert os.environ['CODEBUDDY_DEFER_TOOL_LOADING'] == 'false'
+        assert sys.argv[sys.argv.index('--tools')+1] == ''
+        assert '--no-session-persistence' not in sys.argv
     flag = '--resume'
     prompt = sys.stdin.read()
     config = json.loads(Path('mcp.json').read_text())
@@ -97,7 +103,7 @@ else:
     print(json.dumps({'type': 'result', 'subtype': 'success', 'session_id': conversation,
                       'result': response, 'usage': {'cache_read_input_tokens': cached,
                                                    'cache_creation_input_tokens': 5,
-                                                   'input_tokens': 45 - cached}}))
+                                                   'input_tokens': 50 if agent == 'codebuddy' else 45 - cached}}))
 '''
 
 
@@ -194,7 +200,7 @@ class AntigravitySeatTest(unittest.TestCase):
         self.qin.pop('agy_timeout')
         self.qin.pop('agy_executable')
         self.qin.update(client='external_agent', agent_timeout=10, extra_prompt='FIRST_ONLY')
-        for agent in ('agy', 'codex', 'claude'):
+        for agent in ('agy', 'codex', 'claude', 'codebuddy'):
             with self.subTest(agent=agent):
                 directory = self.save.parent
                 fixture = directory / f'{agent}-fixture'

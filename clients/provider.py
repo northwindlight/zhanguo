@@ -1743,9 +1743,12 @@ def make_backend(cfg: dict):
         return ResponsesCompat(cfg)
     if prov == "anthropic":
         return AnthropicCompat(cfg)
+    if prov == "codebuddy":
+        from clients.codebuddy import CodeBuddy
+        return CodeBuddy(cfg)
     if prov == "gemini":
         from clients.gemini import GeminiNative
         return GeminiNative(cfg)
-    raise ValueError(f"未知 provider：{prov!r}（支持 openai / responses / anthropic / gemini；"
+    raise ValueError(f"未知 provider：{prov!r}（支持 openai / responses / anthropic / gemini / codebuddy；"
                      f"deepseek、ark、vLLM 等 OpenAI 兼容端点一律写 openai）")
 

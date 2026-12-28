@@ -14,6 +14,9 @@ def context_file(agent, conversation):
     elif agent == 'codex':
         root = Path(os.environ.get('CODEX_HOME') or home / '.codex')
         matches = (root / 'sessions').glob(f'*/*/*/*-{conversation}.jsonl')
+    elif agent == 'codebuddy':
+        root = Path(os.environ.get('CODEBUDDY_CONFIG_DIR') or home / '.codebuddy')
+        matches = (root / 'projects').glob(f'*/{conversation}.jsonl')
     else:
         root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude')
         matches = (root / 'projects').glob(f'*/{conversation}.jsonl')

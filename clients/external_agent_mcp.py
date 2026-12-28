@@ -30,5 +30,37 @@ def run(address):
         sys.stdout.buffer.flush()
 
 
+def stage(schema_file):
+    """Advertise this request's tools without executing anything in the CLI.
+
+    The host validates the entire model batch and submits it through LLMClient.
+    """
+    with open(schema_file, encoding='utf-8') as stream:
+        tools = json.load(stream)
+    allowed = {tool['name'] for tool in tools}
+    for line in sys.stdin.buffer:
+        request = json.loads(line)
+        if 'id' not in request:
+            continue
+        method = request.get('method')
+        params = request.get('params') or {}
+        reply = {'jsonrpc': '2.0', 'id': request['id']}
+        if method == 'initialize':
+            reply['result'] = {'protocolVersion': params['protocolVersion'], 'capabilities': {'tools': {}},
+                               'serverInfo': {'name': 'zhanguo_turn', 'version': '1.0'}}
+        elif method == 'tools/list':
+            reply['result'] = {'tools': tools}
+        elif method == 'tools/call' and params.get('name') in allowed:
+            reply['result'] = {'content': [{'type': 'text', 'text': '待战国校验并执行'}]}
+        elif method == 'ping':
+            reply['result'] = {}
+        else:
+            reply['error'] = {'code': -32601, 'message': '未开放的工具或方法'}
+        print(json.dumps(reply), flush=True)
+
+
 if __name__ == '__main__':
-    run(sys.argv[1])
+    if sys.argv[1] == '--stage':
+        stage(sys.argv[2])
+    else:
+        run(sys.argv[1])

@@ -586,13 +586,14 @@ def report_config(cfg,runtime=None):
         print(f'      客户端：{client or "（未声明）"}')
         if client=='llm':
             missing=issues.get(f'config.nations[{index}]',[])
-            endpoint=nation.get('base_url') or '（缺）'
+            endpoint='CodeBuddy MCP' if nation.get('provider')=='codebuddy' else nation.get('base_url') or '（缺）'
             model=nation.get('model') or '（缺）'
             print(f'      端点：{endpoint}    模型：{model}')
             print('      状态：' + ('缺 ' + '、'.join(missing) if missing else '就绪'))
             if monarch:=nation.get('monarch'):
                 missing=issues.get(f'config.nations[{index}].monarch',[])
-                print(f'      君主：{monarch.get("base_url") or "（缺）"}    模型：{monarch.get("model") or "（缺）"}')
+                target='CodeBuddy MCP' if monarch.get('provider')=='codebuddy' else monarch.get('base_url') or '（缺）'
+                print(f'      君主：{target}    模型：{monarch.get("model") or "（缺）"}')
                 print('      君主状态：' + ('缺 ' + '、'.join(missing) if missing else '就绪'))
         elif client=='rule':
             print('      状态：就绪（内置规则 AI，不需要密钥）')
