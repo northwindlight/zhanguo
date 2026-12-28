@@ -107,6 +107,35 @@ class TestOrchestration(unittest.TestCase):
                     self.assertIn(phrase, first_prompt)
                 self.assertNotIn(expected[-1], self.monarch.requests[-1][0]['content'])
 
+    def test_private_ruler_update_is_delivered_once_across_reload(self):
+        options = cfg()
+        nation = options['nations'][0]
+        nation['extra_prompt'] = 'MINISTER_HANDOVER'
+        nation['monarch']['extra_prompt'] = 'RULER_UPDATE'
+        host = GameHost.new(options)
+        with TemporaryDirectory() as folder:
+            for i, expected in enumerate((1, 0, 1)):
+                if i:
+                    if i == 2:
+                        nation['monarch']['extra_prompt'] = 'REVISED_INSTRUCTIONS'
+                    host = GameHost.load(path, options)
+                self.minister.responses = [reply(call('ask', 'ask_monarch', reason='请定国策')),
+                                           reply(call('end', 'end_turn', summary='已落实'))]
+                self.monarch.responses = [reply(*policy_calls(), call('return', 'hand_back', summary='交还'))]
+                host.cycle()
+                seat = host.clients[QIN]
+                first = seat.monarch.state.replay[-1]['messages'][0]['content']
+                self.assertEqual(first.count(nation['monarch']['extra_prompt']), expected)
+                self.assertNotIn('MINISTER_HANDOVER', first)
+                self.assertNotIn(nation['monarch']['extra_prompt'], seat.state.replay[-1]['messages'][0]['content'])
+                path = Path(folder) / 'saved.json'
+                host.save(path)
+        # Sliding all history out of a minister's window must not revive an expired notice.
+        seat.state.replay.clear()
+        obs = host.player(QIN).observe()
+        obs['period'] = 20
+        self.assertNotIn('MINISTER_HANDOVER', seat._tail(obs, {'items': []}, 0)[0])
+
     def test_observer_shows_deliberation_receipts_and_switches_model_protocol(self):
         host = GameHost.new(cfg())
         self.minister.responses = [

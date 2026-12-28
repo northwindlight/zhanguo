@@ -339,7 +339,7 @@ class ModelView:
             return text+'\n\n'+self.text('brief.strategic_queries')+'\n\n'+tip
         return text+'\n\n'+tip
 
-    def state(self,observation,events,*,strategic=False,plan_in_replay=False,panel_sections=None,omitted_hint=None):
+    def state(self,observation,events,*,strategic=False,plan_in_replay=False,panel_sections=None,omitted_hint=None,include_extra=None):
         facts=self._remember(observation)
         for site in facts.get('building_sites',{}).get('sites',[]):self.sites[site['id']]=list(site['position'])
         self.period=observation['period']
@@ -351,7 +351,8 @@ class ModelView:
         tail=self.briefing_text(observation,events,cues,lambda text:est_tokens(text)<=cap,
                                 strategic=strategic,plan_in_replay=plan_in_replay,
                                 panel_sections=panel_sections,omitted_hint=omitted_hint)
-        if observation['period']<20 and self.cfg.get('extra_prompt'):
+        show_extra=(observation['period']<20) if include_extra is None else bool(include_extra)
+        if show_extra and self.cfg.get('extra_prompt'):
             tail+='\n'+self.text('llm.background',text=self.cfg['extra_prompt'])
         legend,image=self.map_context(observation)
         return tail+legend,image

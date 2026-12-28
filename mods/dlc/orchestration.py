@@ -368,6 +368,7 @@ class MonarchClient(LLMClient):
         self.term = None
         self.period = 0
         self._private_meeting = ''
+        self.has_private_prompt = False
         self._rejected_route = None
         self._approved_route_text = None
 
@@ -554,7 +555,8 @@ class MonarchClient(LLMClient):
         in_replay = bool(strategic and text and self.state.replay and any(
             isinstance(message.get('content'), str) and text in message['content']
             for message in self.state.replay[-1]['messages']))
-        tail, image = self.ui.state(obs, batch['items'], strategic=strategic, plan_in_replay=in_replay)
+        tail, image = self.ui.state(obs, batch['items'], strategic=strategic, plan_in_replay=in_replay,
+                                    include_extra=False if self.has_private_prompt else None)
         update = self._control_context(obs.get('action_state', {}))
         if update:
             tail += '\n\n' + update
@@ -564,7 +566,16 @@ class MonarchClient(LLMClient):
             tail += '\n\n' + self.ui.text('orchestration.governing_brief', **self.term.describe())
         else:
             tail += '\n\n' + self.ui.text('orchestration.brief', reason=self.reason)
-        return tail + self._private_meeting + self._opening_actions(), image
+        full_tail = tail + self._private_meeting + self._opening_actions()
+        # Monarch replay is retained in full. Only a delivered briefing counts,
+        # never an assistant response, a tool result or a passing mention.
+        if self.has_private_prompt and self.cfg.get('extra_prompt'):
+            note = self.ui.text('llm.background', text=self.cfg['extra_prompt'])
+            if not any(record['messages'] and record['messages'][0].get('role') == 'user'
+                       and note in record['messages'][0].get('content', '')
+                       for record in self.state.replay):
+                full_tail += '\n\n' + note
+        return full_tail, image
 
     def _opening_dialogue(self, messages):
         system, opening = super()._opening_dialogue(messages)
@@ -799,6 +810,7 @@ class OrchestratedClient(LLMClient):
             budget_text=lambda period: self._budget_text(self._budget(period)),
             review_handback=self._review_handback,
         )
+        self.monarch.has_private_prompt = 'extra_prompt' in cfg['monarch']
         self._emit = None
         self._stream = None
         self._switch = False
