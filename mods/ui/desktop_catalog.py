@@ -48,6 +48,10 @@ def present(ui, planning, state):
         kind=row['kind'];unit=unit_catalog[kind]
         row['label']=label(kind);row['order']=index
         row['description']=f'生命 {unit["hp"]} · 攻击 {unit["atk"]} · 行动力 {unit["speed"]}\n每期补给 {unit["supply"]}；新兵本回合不能行动。'
+        if kind=='native:garrison-militia':
+            row['description']='生命 {hp} · 攻击 {atk}\n只守本格，不能移动或撤退。免补给，回血不耗装备。'.format(**unit)
+        elif unit['supply']:
+            row['description']+=' 驻本国市政厅格补给减半，免供优先。'
         row['stats']={k:unit[k] for k in ('hp','atk','speed','supply')}
         describe_requirements(row)
     for key in ('buildings','units'):data[key].sort(key=lambda row:(not row['available'],row['order']))

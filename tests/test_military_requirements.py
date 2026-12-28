@@ -27,7 +27,7 @@ class TestMilitaryRequirements(unittest.TestCase):
         self.assertEqual([r['equipment_used'] for r in rows],[0.5,0,0.5])
         self.assertEqual([r['healing_hp'] for r in rows],[15,30,15])
         self.assertEqual([r['healing_status'] for r in rows],['equipment_shortage','ready','equipment_shortage'])
-        self.assertEqual((plan['need'],plan['used'],plan['exempt_count']),(2,2,1))
+        self.assertEqual((plan['need'],plan['used'],plan['exempt_count']),(1,1,1))
         self.assertEqual((plan['equipment_need'],plan['healing_equipment'],plan['equipment_shortfall']),(2,1,1))
         hp={u.id:u.hp for u in w.units.of(Q)};supply=w.resources.balance(Q,'native:supply')
         w.military.supply()
@@ -41,7 +41,7 @@ class TestMilitaryRequirements(unittest.TestCase):
             unit=w.military.seed(Q,kind,1,1)[0];w.units.by_id(unit.id,Q).take_damage(30)
         w.resources.consume(Q,'native:supply',w.resources.balance(Q,'native:supply'))
         plan=w.call_tool(Q,'logistics',{});rows=plan['units']
-        self.assertEqual([r['supply_need'] for r in rows],[0,1])
+        self.assertEqual([r['supply_need'] for r in rows],[0,.5])
         self.assertEqual([r['healing_status'] for r in rows],['supply_shortage']*2)
         self.assertEqual([r['starvation_damage'] for r in rows],[0,35])
         equipment=w.resources.balance(Q,'native:equipment');hp=[u.hp for u in w.units.of(Q)]

@@ -8,7 +8,7 @@ public partial class Desktop
 {
     private bool HasRecruitFacility(JsonObject tile)
     {
-        var kinds=HumanFacts["building_catalog"]!.AsArray().Where(b=>b!["roles"]!.AsArray().Any(r=>S(r) is "recruiter" or "militia")).Select(b=>S(b!["id"])).ToHashSet();
+        var kinds=HumanFacts["building_catalog"]!.AsArray().Where(b=>b!["roles"]!.AsArray().Any(r=>S(r) is "recruiter" or "militia" or "castle")).Select(b=>S(b!["id"])).ToHashSet();
         return tile["building_instances"]!.AsArray().Any(b=>kinds.Contains(S(b!["kind"]))&&I(b["remaining"])==0);
     }
     private void RenderHumanInventory(JsonObject tile)

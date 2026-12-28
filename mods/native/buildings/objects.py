@@ -400,6 +400,9 @@ class Buildings(ConstructionQueue):
         if not queued and self._orders[site_id]==self.period:raise ValueError('One construction order per site per period')
         if not queued and not starting and self._pending_at(site_id):raise ValueError('本格已有待建队列，请先执行或取消前面的条目')
         existing,same = self._check_slots(site,cls,include_queue=not starting)
+        if kind=='native:barracks' and not self.count_role(site_id,'capital'):
+            raise DomainRejection('兵营只能建在本国已落成的市政厅所在格', {
+                'site':site_id,'kind':kind,'block':'town_hall','position':list(site.position)})
         if len(existing)<cls.MIN_SLOTS:
             raise DomainRejection('现有建筑数量不足', {'reason': 'building_slots', 'block': 'min_existing',
                 'site': site.id, 'position': list(site.position), 'kind': kind,
@@ -439,6 +442,8 @@ class Buildings(ConstructionQueue):
             def requirement(text,met):return {'text':text,'met':bool(met)}
             requirements=[requirement('每地块每回合只能施工一次；后续条目按期动工' if queued else '每地块每回合只能施工一次',queued or not ordered),
                 requirement(f'建筑位 {len(existing)}/{site.capacity}',len(existing)<site.capacity)]
+            if kind=='native:barracks':
+                requirements.append(requirement('本格已有落成的市政厅',self.count_role(site_id,'capital')))
             if cls.MIN_SLOTS:requirements.append(requirement(f'已有建筑 {len(existing)}/{cls.MIN_SLOTS}',len(existing)>=cls.MIN_SLOTS))
             if cls.MAX_PER_SITE is not None:requirements.append(requirement(f'本格同类数量 {same}/{cls.MAX_PER_SITE}',same<cls.MAX_PER_SITE))
             if cls.SITE_RESOURCE is not None:

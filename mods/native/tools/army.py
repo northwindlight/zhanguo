@@ -106,7 +106,7 @@ def tools(runtime):
 
     recruit_tool = Action('recruit', recruit, owner='native:army', api=('recruit',),
                         content_parameters=('kind',),
-                        description='在本国已落成的兵营或军屯征兵，材料当场扣除并立刻出兵。整批必须满足本期额度、编制和材料。新兵本回合只能留在原地防守并计入补给。site 给地名或 "x y" 坐标串，也可给 x、y。征召条件查 quote，兵种属性查 unit_catalog。')
+                        description='在本国已落成的兵营、军屯或城堡征兵，材料当场扣除并立刻出兵。整批必须满足本期额度、编制和材料。新兵本回合只能留在原地防守并计入补给。site 给地名或 "x y" 坐标串，也可给 x、y。征召条件查 quote，兵种属性查 unit_catalog。')
     parameters = location_parameters(recruit_tool.schema()['function']['parameters'])
     kinds = sorted(key for key, value in runtime.content.definitions()
                    if isinstance(value, Mapping) and value.get('category') == 'unit')
@@ -179,7 +179,7 @@ def tools(runtime):
         Tool('frontier', frontier, owner='native:army', api=('frontier',), read_only=True, fact=True, panel=True,
              description='全国可见无主地总数、本回合可行动军队逐支可及格数（units）、并集目的地与可达无主地（可能有野人守军，进攻前用 tile 复核）；无需坐标。'),
         Tool('logistics', logistics, owner='native:army', api=('logistics',), read_only=True, panel=True,
-             description='军需面板：逐军队列补给需求、军屯免供、断粮损伤、回血装备需求/预计消耗和预计恢复HP，再汇总补给与装备库存、总需求、消耗和缺口。民兵回血不耗装备。只读预演，不扣资源，不含后续生产与行动，无需参数。'),
+             description='军需面板：逐军队列补给需求、市政厅半供、免供、断粮损伤、回血装备需求/预计消耗和预计恢复HP，再汇总补给与装备库存、总需求、消耗和缺口。民兵回血不耗装备。只读预演，不扣资源，不含后续生产与行动，无需参数。'),
         Tool('unit_catalog', unit_catalog, owner='native:army', api=('unit_catalog',), read_only=True, fact=True, panel=True,
              description='全部兵种目录：征召材料、满编HP、攻击、速度、地形移动代价与补给；应用本国政策，无需坐标。 含每种兵种的恢复上限及装备规则；每件装备提供30HP总恢复量，由合格正规军平均分配，民兵免费恢复。'),
         Tool('threats', threats, owner='native:army', api=('threats',), read_only=True, fact=True, panel=True,

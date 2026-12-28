@@ -40,6 +40,33 @@ QUEUE_MODULE_VERSIONS={
 }
 
 
+def _before_garrison(current):
+    """Rebuild just the previous native contract, retaining all DLC and feature choices."""
+    previous=deepcopy(current)
+    if previous['content'].pop('native:garrison-militia',None)!='native:army':return None
+    versions={'native:army':('2.18.0','2.17.0'),'native:buildings':('2.15.0','2.14.0')}
+    for row in previous['mods']:
+        if row['id'] in versions:
+            new,old=versions.pop(row['id'])
+            if row['version']!=new:return None
+            row['version']=row['declaration']['Mod']['Version']=old
+    if versions:return None
+    for tool in previous['tools']:
+        f=tool['function']
+        if f['name'] not in ('military','query'):continue
+        props=f['parameters']['properties']
+        if f['name']=='military':
+            kinds=props['kind']['enum']
+            if 'native:garrison-militia' not in kinds:return None
+            kinds.remove('native:garrison-militia')
+            action=props['action']
+            action['description']=action['description'].replace('兵营、军屯或城堡征兵','兵营或军屯征兵')
+        else:
+            panel=props['panel']
+            panel['description']=panel['description'].replace('市政厅半供、免供','军屯免供')
+    return previous
+
+
 def _previous_recruitment_manifest(old, current):
     """Recognize the previous queue contract across the configured feature combinations."""
     if not isinstance(old,dict) or old.keys()!=current.keys():return False
@@ -106,9 +133,12 @@ def prepare_upgrade(data, cfg):
     runtime=configured.runtime
     manifest=runtime.dependency_manifest()
     old_dependencies=canonical_dependencies(data.get('dependencies'))
-    previous_queue=_previous_recruitment_manifest(old_dependencies,manifest)
+    prior=_before_garrison(manifest)
+    compatible=prior is not None and old_dependencies==prior
+    previous_queue=_previous_recruitment_manifest(old_dependencies,manifest) or (
+        prior is not None and _previous_recruitment_manifest(old_dependencies,prior))
     edition=LEGACY_MANIFESTS.get(digest) or PRODUCTION_MANIFESTS.get(digest) or CURRENT_MANIFESTS.get(digest)
-    if previous_queue:edition=runtime.distribution['Id']
+    if compatible or previous_queue:edition=runtime.distribution['Id']
     if edition is None:raise SaveFormatError('不是已知存档清单，拒绝猜测升级；请保留对应旧发行包')
     filename='mods.toml' if edition=='native' else 'mods.experimental.toml'
     canonical=Runtime.load(ROOT/filename,configuration=cfg) if runtime.distribution['Id']==edition else None
@@ -125,12 +155,12 @@ def prepare_upgrade(data, cfg):
     candidate=deepcopy(data);candidate['dependencies']=manifest
     try:
         military=candidate['modules']['native:army']['military']
-        if not previous_queue and digest not in CURRENT_MANIFESTS and 'march_orders' in military:raise SaveFormatError('旧依赖下已有新版军令字段，拒绝覆盖')
+        if not compatible and not previous_queue and digest not in CURRENT_MANIFESTS and 'march_orders' in military:raise SaveFormatError('旧依赖下已有新版军令字段，拒绝覆盖')
         if digest in LEGACY_MANIFESTS:
             if 'queued' in candidate['modules']['native:buildings'] or {'recruit_queue','next_recruit_order'} & military.keys():
                 raise SaveFormatError('旧依赖下已有新版队列字段，拒绝覆盖或猜测状态')
             candidate['modules']['native:buildings']['queued']=[]
-        if not previous_queue and digest not in CURRENT_MANIFESTS:military['march_orders']=[]
+        if not compatible and not previous_queue and digest not in CURRENT_MANIFESTS:military['march_orders']=[]
         orders=military.pop('recruit_queue',[])
         next_order=military.pop('next_recruit_order',1)
     except (KeyError,TypeError,AttributeError) as exc:raise SaveFormatError('旧存档模块结构不完整') from exc

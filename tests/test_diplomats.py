@@ -813,7 +813,7 @@ class TestDiplomats(TestCase):
             self.assertIn('矿石', inputs)
             self.assertNotIn('补给', inputs)
             self.assertNotIn('装备', inputs)
-            self.assertIn('合计补给：需求1', board)
+            self.assertIn('合计补给：需求0.5', board)
             self.assertNotIn('只给周朝廷读的信', board)
             self.assertIn('【苏秦个人面板', personal)
             self.assertIn(f'你个人的钱袋现在有{203 if su_calls > 1 else 200}金', personal)

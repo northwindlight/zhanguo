@@ -217,9 +217,9 @@ class TestReviewRepairs(unittest.TestCase):
         obs = h.player(Q).observe(); preview = obs['facts']['econ']['preview']
         self.assertEqual(before, w.runtime.save_mod_state(w))
         self.assertEqual(preview['military']['healing_equipment'], 0)
-        self.assertEqual(preview['inputs']['native:supply'], 1)
-        self.assertEqual(preview['shortfalls']['native:supply'], 1)
-        self.assertEqual(preview['military']['shortfall'], 1)
+        self.assertEqual(preview['inputs']['native:supply'], .5)
+        self.assertEqual(preview['shortfalls']['native:supply'], .5)
+        self.assertEqual(preview['military']['shortfall'], .5)
         self.assertNotIn('native:supply', preview['production_inputs'])
         self.assertNotIn('native:equipment', preview['production_inputs'])
         self.assertNotIn('native:supply', preview['production_shortfalls'])

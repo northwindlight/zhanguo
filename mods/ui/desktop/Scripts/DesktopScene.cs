@@ -83,7 +83,7 @@ public static class DesktopScene
     }
     public static int SquadFigures(int units)=>Math.Clamp(units*8,8,48);
     public static string PriceText(double? value)=>value is double price?price.ToString("G5",System.Globalization.CultureInfo.InvariantCulture):"无货";
-    public static string UnitName(string kind)=>kind switch { "native:cavalry"=>"骑兵","native:infantry"=>"步兵","native:militia"=>"民兵",_=>kind };
+    public static string UnitName(string kind)=>kind switch { "native:cavalry"=>"骑兵","native:infantry"=>"步兵","native:militia"=>"民兵","native:garrison-militia"=>"城防民兵",_=>kind };
     private static int I(JsonNode? n)=>n?.GetValue<int>()??0;
     private static double F(JsonNode? n)=>double.TryParse(n?.ToString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double value)?value:0;
 }

@@ -111,7 +111,7 @@ public partial class Desktop
                 RenderHumanCapacities(tile);
                 HumanButton("在这里建设",()=>OpenHumanPage("build"),"build");
                 if(HasRecruitFacility(tile))HumanButton("在这里征兵",()=>OpenHumanPage("recruit"),"army");
-                else HumanText("征兵需要本格已落成的兵营／军屯。",color:"a2ad9d");
+                else HumanText("征兵需要本格已落成的兵营、军屯或城堡。",color:"a2ad9d");
             }
         }
     }
@@ -184,7 +184,7 @@ public partial class Desktop
             var p=new Vector2I(group.Key.X,group.Key.Y);double hp=group.Sum(u=>F(u["hp"]));
             HumanButton($"({p.X}, {p.Y}) · {group.Count()} 支 · HP {hp:G5}",()=>{_humanCell=p;_map.SelectAndFocus(p);OpenHumanPage("tile");},"pin");
         }
-        if(!OwnArmies.Any())HumanText("暂无军队。先建设兵营或军屯，落成后再征召。",color:"d6cba7");
+        if(!OwnArmies.Any())HumanText("暂无军队。先建设兵营、军屯或城堡，落成后再征召。",color:"d6cba7");
         HumanButton("征召军队",()=>{_humanOperation="recruit";OpenHumanPage("recruit");},"army");
     }
     private void RenderHumanNation()
@@ -376,7 +376,7 @@ public partial class Desktop
             var b=HumanFacts["building_catalog"]!.AsArray().FirstOrDefault(b=>S(b!["id"])==S(args["kind"]));
             _humanPreview.Text=$"基础材料：{Resources(b?["costs_by_level"]?[0])}\n门槛：已有建筑≥{b?["min_slots"]}，每格上限 {b?["max_per_site"]?.ToString()??"不限"}\n资源要求：{(b?["site_resource"]==null?"无":HumanLabel(S(b["site_resource"])))} · 本期末落成，下期起生产。\n投入 {Resources(b?["inputs"])} → 产出 {Resources(b?["outputs"])}\n地形、等级与折扣后的实付金额可用预览核对。";
         }
-        else if(_formOperation=="recruit")_humanPreview.Text="只在已落成的兵营／军屯征召；实际额度和材料见预览。新兵本回合不能行动。";
+        else if(_formOperation=="recruit")_humanPreview.Text="只在已落成的兵营、军屯或城堡征召；实际额度和材料见预览。新兵本回合不能行动。";
         else if(_formOperation is "buy" or "sell")
         {
             string resource=S(args["resource"]);var p=_map.Frame!["market"]!.AsArray().FirstOrDefault(p=>S(p!["id"])==resource);

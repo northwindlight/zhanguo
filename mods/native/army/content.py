@@ -1,7 +1,7 @@
 """Army interprets unit definitions; the engine only registers their IDs."""
 from collections.abc import Mapping
 from engine.identifiers import content_id
-from .parameters import UNIT_TYPES, MOVE_COST
+from .parameters import UNIT_TYPES, MOVE_COST, GARRISON
 
 
 def native_unit_definitions():
@@ -15,7 +15,7 @@ def unit_definitions(content):
         if not isinstance(definition, Mapping) or definition.get('category') != 'unit':
             continue
         for field in ('hp', 'speed', 'supply', 'atk'):
-            minimum = 1 if field in ('hp', 'speed') else 0
+            minimum = 1 if field == 'hp' or (field == 'speed' and key != GARRISON) else 0
             if type(definition.get(field)) is not int or definition[field] < minimum:
                 raise ValueError(f'Invalid {field} for unit {key}')
         if not isinstance(definition.get('name_key'), str) or not definition['name_key']:

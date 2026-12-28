@@ -59,7 +59,7 @@ from mods.ui.desktop_catalog import present
 p=GameHost.new({'map_size':12,'seed':73,'nations':[{'id':'scenario:human','name':'玩家','client':'human','color':'66b6a7'},{'id':'scenario:other','name':'楚'}]})
 a=HumanAPI(p);site=a.state('scenario:human')['facts']['building_sites']['sites'][0]
 cards=present(p.ui,a.site_options('scenario:human',*site['position']),a.state('scenario:human'))
-assert len(cards['buildings'])==16 and len(cards['units'])==3
+assert len(cards['buildings'])==16 and {u['kind'] for u in cards['units']}=={'native:infantry','native:cavalry','native:militia','native:garrison-militia'}
 from mods.ui.desktop_review import build_extinction_fixture
 e=build_extinction_fixture()
 old=next(t for t in e['frames'][0]['frame']['visual']['tiles'] if t['position']==e['position'])

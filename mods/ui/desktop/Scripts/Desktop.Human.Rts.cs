@@ -114,7 +114,7 @@ public partial class Desktop
                 RenderHumanPage();
                 if(editing){_rtsRestoreFocusEpoch=_rtsEpoch;_rtsRestoreCaret=caret;}
             };
-            if(!data["units"]!.AsArray().Any(u=>Yes(u!["has_facility"])))HumanText("本格缺少已落成的兵营／军屯。先建造所需设施。",color:"e0b49b");
+            if(!data["units"]!.AsArray().Any(u=>Yes(u!["has_facility"])))HumanText("本格缺少已落成的兵营、军屯或城堡。先建造所需设施。",color:"e0b49b");
         }
         var hint=HumanText(recruit?"点击后当场扣料出兵 · 新兵本期可在原地防守":ConstructionQueueEnabled?"点击入队并预付 · 待开工取消全退，已开工拆除返还50%":"当场扣料开工 · 已开工拆除返还50%",color:"a3b7ad");
         hint.AddThemeFontSizeOverride("font_size",14);

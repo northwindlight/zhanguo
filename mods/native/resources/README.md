@@ -18,7 +18,7 @@
 | Ore | `native:ore` | 矿石库存，同上。 |
 | Oil | `native:oil` | 石油库存，同上。 |
 | Equipment | `native:equipment` | 装备库存，同上。 |
-| Supply | `native:supply` | 补给库存，同上。 |
+| Supply | `native:supply` | 补给库存，市政厅驻军可消耗半份。 |
 
 子类覆盖 `TYPE_ID / NAME_KEY`，并可重写 `validate_amount / value_of` 等行为。规则数字继续属于各域的声明式数值表，资源对象负责数量与消费行为。
 
@@ -56,7 +56,7 @@ class ExtraContent(GameMod):
 
 ## army 的具体依赖
 
-army 模块与部队集合门面 ID 为 `native:army`；兵种内容 ID 为 `native:infantry / native:cavalry / native:militia`。army 声明 `native:gold / native:food / native:equipment / native:supply`，每种仅允许 `balance / consume / value`。征兵、补给、回血与军费计价都走这些对象接口，已退出 `World.res / add_res / _mval`。
+army 模块与部队集合门面 ID 为 `native:army`；兵种内容 ID 为 `native:infantry / native:cavalry / native:militia / native:garrison-militia`。army 声明 `native:gold / native:food / native:equipment / native:supply`，每种仅允许 `balance / consume / value`。征兵、补给、回血与军费计价都走这些对象接口，已退出 `World.res / add_res / _mval`。
 
 第四种兵通过相同注册表声明 `category = "unit"`、名称键、HP、速度、补给、攻击、征兵资源配方和移动代价。army 负责验证字段，部队集合、征兵、伤害、回血、查询与存档使用登记的定义。世界对应的征兵 schema 枚举全部登记兵种。
 

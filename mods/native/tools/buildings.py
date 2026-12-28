@@ -86,6 +86,8 @@ def tools(runtime):
 
 def _constraints(row, ctx):
     pieces = []
+    if row.get('id',row.get('kind'))=='native:barracks':
+        pieces.append(ctx.text('tool.build.constraint_hall'))
     if row.get('min_slots'):
         pieces.append(ctx.text('tool.build.constraint_slots', count=row['min_slots']))
     if row.get('site_resource'):
@@ -100,6 +102,9 @@ def _constraints(row, ctx):
 def _behavior(row, ctx):
     effects = row.get('effects', {})
     pieces = []
+    kind=row.get('id',row.get('kind'))
+    if kind=='native:castle':pieces.append(ctx.text('tool.build.effect_garrison'))
+    if kind=='native:town-hall':pieces.append(ctx.text('tool.build.effect_half_supply'))
     if effects.get('gold_base') is not None:
         pieces.append(ctx.text('tool.build.effect_gold', base=effects['gold_base'], per_slot=effects.get('gold_per_slot', 0)))
     elif row.get('outputs'):

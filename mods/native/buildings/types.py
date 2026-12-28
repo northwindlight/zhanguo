@@ -95,7 +95,7 @@ class EquipmentFactory(NativeBuilding):
 
 class Barracks(NativeBuilding):
     TYPE_ID='native:barracks';NAME_KEY='building.native:barracks.name';ROLES=('recruiter',)
-    GOLD_COSTS=(175,);WOOD_COST=40;MIN_SLOTS=3;ENERGY_USE=1
+    GOLD_COSTS=(175,);WOOD_COST=40;ENERGY_USE=1
     EFFECTS=MappingProxyType({'recruit_cap':1,'recruit_food':10,'recruit_equipment':5})
 
 

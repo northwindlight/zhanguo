@@ -178,7 +178,7 @@ public partial class Desktop
             }
             _outlinerCount.Text=$"本国军队 {OwnArmies.Count()} 支 · 筛选结果 {displayed} 处驻地";
         }
-        if(displayed==0)_outlinerList.AddChild(new Label { Text=_outlinerArmies&&!OwnArmies.Any()?"暂无军队\n建造军屯或兵营后征召。":"没有符合条件的项目。",AutowrapMode=TextServer.AutowrapMode.WordSmart,Modulate=new Color("b7c4ad") });
+        if(displayed==0)_outlinerList.AddChild(new Label { Text=_outlinerArmies&&!OwnArmies.Any()?"暂无军队\n建造军屯、兵营或城堡后征召。":"没有符合条件的项目。",AutowrapMode=TextServer.AutowrapMode.WordSmart,Modulate=new Color("b7c4ad") });
     }
     private JsonObject? OutlinerSpace(Vector2I p)=>(HumanFacts["building_sites"]?["capacities"] as JsonArray)?.FirstOrDefault(s=>I(s!["position"]![0])==p.X&&I(s["position"]![1])==p.Y)?.AsObject();
     private string SpaceDescription(JsonObject? space)
