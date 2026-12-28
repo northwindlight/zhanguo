@@ -578,10 +578,14 @@ class TestOrchestration(unittest.TestCase):
         ]
         for _ in range(4):
             self.minister.responses.append(reply(call('ask', 'ask_monarch', reason='请求定调')))
+        delay = '第0回合唤醒机会耗尽，错过购粮报价。建议战时亲政，放权首辅采购百金以内军粮。'
+        self.minister.responses.append(reply(call('delay', 'record_wake_delay', text=delay)))
         self.minister.responses.append(reply(call('end', 'end_turn', summary='执行国策并记录实际进展')))
         with patch('engine.session.AUDIT_LIMIT', 2), TemporaryDirectory() as tmp:
             result = host.cycle()
             self.assertEqual([r['ok'] for r in result if r['action'] == 'ask_monarch'], [True, True, True, False])
+            blocked = next(r for r in result if r.get('code') == 'help_limit')
+            self.assertIn('record_wake_delay', blocked['message'])
             self.assertEqual(len(self.monarch.requests), 22)
             self.assertEqual(len(client.monarch.state.replay), 3)
             for request in self.monarch.requests[20:]:
@@ -609,6 +613,11 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(client.requests, [11, 0, 0])
             brief = self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT, 1)[0]
             self.assertIn('【国策规划】', brief)
+            self.assertIn('第 0 回合记录：' + delay, brief)
+            self.assertIn('考虑亲政五回合', brief)
+            self.assertIn('set_authority', brief)
+            self.assertNotIn('record_wake_delay', self.monarch.tools[-1])
+            self.assertNotIn(delay, client.monarch._opening_actions())
             self.assertIn(advice, brief)
             # The briefing may point to the full policy in the previous replay.
             self.assertTrue(any(current_policy in (m.get('content') or '') for m in self.monarch.requests[-1]))

@@ -585,8 +585,19 @@ class MonarchClient(LLMClient):
         rows = self.action_log[cursor:total]
         if not rows:
             return ''
-        return '\n\n' + '\n'.join([self.ui.text('orchestration.log_snapshot'),
-                                   *(self.ui.receipts.action_record(row) for row in rows)])
+        delays, actions = [], []
+        for row in rows:
+            if row['action'] == 'record_wake_delay' and row['receipt'].get('ok'):
+                delays.append(self.ui.text('orchestration.delay_entry', period=row['period'],
+                                           text=row['arguments']['text']))
+            else:
+                actions.append(self.ui.receipts.action_record(row))
+        blocks = []
+        if delays:
+            blocks.append('\n'.join([self.ui.text('orchestration.delay_brief'), *delays]))
+        if actions:
+            blocks.append('\n'.join([self.ui.text('orchestration.log_snapshot'), *actions]))
+        return ''.join('\n\n' + block for block in blocks)
 
     def _replay_record(self, period, messages, notes):
         record = super()._replay_record(period, messages, notes)
@@ -957,6 +968,9 @@ class OrchestratedClient(LLMClient):
         schemas += [schema('ask_monarch', self.ui.text('orchestration.help_tool'),
                            {'reason': {'type': 'string', 'minLength': 1, 'maxLength': 1200,
                                        'description': self.ui.text('orchestration.help_reason')}}, ('reason',))]
+        schemas.append(schema('record_wake_delay', self.ui.text('orchestration.delay_tool'),
+                              {'text': {'type': 'string', 'minLength': 1, 'maxLength': 1200,
+                                        'description': self.ui.text('orchestration.delay_text')}}, ('text',)))
         if self._handover:
             schemas.append(log_schema('control_history', self.ui.text('orchestration.handover_tool'),
                                       after_description=self.ui.text('orchestration.log_after_param'),
@@ -1059,8 +1073,8 @@ class OrchestratedClient(LLMClient):
                      if used is None or period - used >= cooldown), None)
         if slot is None:
             budget = self._budget(period)
-            return local_receipt(player, period, 'ask_monarch',
-                                 self._budget_text(budget), code='help_limit', data=budget)
+            message = self._budget_text(budget) + ' ' + self.ui.text('orchestration.delay_hint')
+            return local_receipt(player, period, 'ask_monarch', message, code='help_limit', data=budget)
         if not self.begin_consultation(player, period):
             return local_receipt(player, period, 'ask_monarch',
                                  self.ui.text('orchestration.inactive'), code='unavailable_action')
@@ -1137,6 +1151,16 @@ class OrchestratedClient(LLMClient):
             report = getattr(player, 'report_model', None)
             if report:
                 report('receipt', action=action, arguments=arguments, receipt=receipt)
+            return receipt
+        if action == 'record_wake_delay':
+            if not player.action_state()['can_act']:
+                return local_receipt(player, period, action, self.ui.text('orchestration.inactive'),
+                                     code='unavailable_action')
+            if not isinstance(arguments, dict) or set(arguments) != {'text'} or not valid_reason(arguments['text']):
+                return local_receipt(player, period, action, self.ui.text('orchestration.delay_text'),
+                                     code='invalid_arguments')
+            receipt = local_receipt(player, period, action, self.ui.text('orchestration.delay_saved'))
+            self.record_action(action, {'text': arguments['text'].strip()}, receipt, None)
             return receipt
         if action == 'ask_monarch':
             receipt = self._ask(player, period, arguments)
