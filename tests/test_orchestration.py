@@ -31,6 +31,7 @@ POLICY = {
     'military': '扩军前先锁定补给，保持当前防御兵力',
     'intelligence': '先核实对方是否集结，确认后再决定动员',
     'authority': '遇宣战可就地防守并举债不超过200金，普通议案自行表决，主动宣战与割地须请示',
+    'control_conditions': '敌军逼近国都且需多线指挥时建议亲政',
     'wake_conditions': '总路线前提失效或面临超出授权底线的战和抉择时请示',
 }
 
@@ -43,7 +44,7 @@ def policy_calls(prefix='policy', **overrides):
     values = {**POLICY, **overrides}
     result = []
     for key in ('direction', 'victory_route', 'economy', 'diplomacy', 'military',
-                'intelligence', 'authority', 'wake_conditions', 'details'):
+                'intelligence', 'authority', 'wake_conditions', 'control_conditions', 'details'):
         if key not in values:
             continue
         if key == 'economy':
@@ -190,7 +191,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('valid_until', policy)
         for text in ('【总路线】（第 0 回合）', '【经济定调】（第 0 回合）', '【外交定调】（第 0 回合）',
                      '【军事定调】（第 0 回合）', '【情报定调】（第 0 回合）', '【授权与底线】（第 0 回合）',
-                     '【唤醒条件】（第 0 回合）', '15.5%'):
+                     '【唤醒条件】（第 0 回合）', '【亲政条件】（第 0 回合）', '15.5%'):
             self.assertIn(text, policy['text'])
         self.assertNotIn('【具体计划】', policy['text'])
         self.assertNotIn('【胜利路线】', policy['text'])
@@ -198,7 +199,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('plan', self.minister.tools[0])
         self.assertNotIn('plan', self.monarch.tools[0])
         for tool_name in ('set_direction', 'set_economy', 'set_diplomacy', 'set_military',
-                          'set_intelligence', 'set_authority', 'set_wake_conditions', 'set_details'):
+                          'set_intelligence', 'set_authority', 'set_wake_conditions', 'set_control_conditions', 'set_details'):
             self.assertIn(tool_name, self.monarch.tools[0])
         self.assertNotIn('set_victory_route', self.monarch.tools[0])
         self.assertEqual(set(self.monarch.tools[0]['set_economy']['parameters']['required']),
@@ -210,6 +211,10 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn('共享看板', self.monarch.requests[0][0]['content'])
         self.assertIn('君主唤醒机会余 2/3', brief)
         self.assertIn('第 50 回合才解锁', self.monarch.tools[0]['set_direction']['description'])
+        self.assertIn('任何事由', self.minister.requests[0][0]['content'])
+        self.assertIn('任何事由', self.minister.tools[0]['ask_monarch']['description'])
+        self.assertIn('明确建议君主亲政', self.minister.requests[0][0]['content'])
+        self.assertIn('明确建议君主亲政', self.minister.tools[0]['ask_monarch']['description'])
         self.assertIn('reason', self.minister.tools[0]['ask_monarch']['parameters']['properties'])
         self.assertIn('description', self.minister.tools[0]['ask_monarch']['parameters']['properties']['reason'])
         self.assertIn('description', self.monarch.tools[0]['hand_back']['parameters']['properties']['summary'])
@@ -258,7 +263,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn('【具体计划】', updated)
 
         # Turn 14: wake monarch for a quick decision; existing valid policy allows direct hand_back without set_*.
-        self.minister.responses = [reply(call('ask2', 'ask_monarch', reason='请批示是否接纳边界小股来使')),
+        self.minister.responses = [reply(call('ask2', 'ask_monarch', reason='请问例行汇报要不要附上木材库存？')),
                                    reply(call('end2', 'end_turn', summary='按君主批答办结'))]
         self.monarch.responses = [reply(call('back2', 'hand_back', summary='国策无须改动，照授权拒绝即可'))]
         host.cycle()
@@ -593,7 +598,10 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(host.clock(), 11)
             self.assertEqual(client._budget(11)['remaining'], 1)
             self.assertEqual(client._budget(11)['restore_periods'], [12, 15])
-            self.minister.responses = [reply(call('ask', 'ask_monarch', reason='局势变化请调整总路线')),
+            current_policy = host.player(QIN).query('government')['plan']['text']
+            self.assertIn(POLICY['control_conditions'], current_policy)
+            advice = '敌军已逼近国都，需多线指挥，符合亲政条件，建议君主亲政。'
+            self.minister.responses = [reply(call('ask', 'ask_monarch', reason=advice)),
                                        reply(call('end', 'end_turn', summary='按新总路线继续实施'))]
             self.monarch.responses = [reply(call('d', 'set_direction', text='巩固东境并伺机结盟'),
                                             call('delegate', 'hand_back', summary='请按新路线执行'))]
@@ -601,7 +609,10 @@ class TestOrchestration(unittest.TestCase):
             self.assertEqual(client.requests, [11, 0, 0])
             brief = self.monarch.requests[-1][-1]['content'].split(ACTION_SNAPSHOT, 1)[0]
             self.assertIn('【国策规划】', brief)
-            self.assertIn(POLICY['direction'], brief)
+            self.assertIn(advice, brief)
+            # The briefing may point to the full policy in the previous replay.
+            self.assertTrue(any(current_policy in (m.get('content') or '') for m in self.monarch.requests[-1]))
+            self.assertIn(POLICY['control_conditions'], host.player(QIN).query('government')['plan']['text'])
 
     def test_planner_failure_and_exhaustion_raise_without_creating_a_policy_or_ending_turn(self):
         host = GameHost.new(cfg()); player = host.player(QIN); client = host.clients[QIN]
@@ -741,20 +752,23 @@ class TestOrchestration(unittest.TestCase):
         host = GameHost.new(cfg())
         self.minister.responses = [reply(call('ask', 'ask_monarch', reason='请亲自落实')),
                                    reply(call('end', 'end_turn', summary='已接手并完成其余国事'))]
-        partial_calls = [c for c in policy_calls('missing') if c['function']['name'] != 'set_wake_conditions']
+        partial_calls = [c for c in policy_calls('missing') if c['function']['name'] not in ('set_wake_conditions', 'set_control_conditions')]
         self.monarch.responses = [
             reply(*partial_calls, call('early-back', 'hand_back', summary='缺唤醒条件')),
-            reply(call('wake', 'set_wake_conditions', text=POLICY['wake_conditions'])),
+            reply(call('wake', 'set_wake_conditions', text=POLICY['wake_conditions']),
+                  call('still-early', 'hand_back', summary='缺亲政条件')),
+            reply(call('control', 'set_control_conditions', text=POLICY['control_conditions'])),
             reply(call('early', 'end_turn', summary='不能越权结束'),
                   call('buy', 'economy', action='buy', resource='wood', quantity=2)),
             reply(call('return', 'hand_back', summary='已买木头，安排建设'),
                   call('late', 'economy', action='buy', resource='wood', quantity=10)),
         ]
         host.cycle()
-        self.assertEqual(len(self.monarch.requests), 4)
+        self.assertEqual(len(self.monarch.requests), 5)
         self.assertIn('已买木头，安排建设', str(self.minister.requests[-1]))
         self.assertIn('木头×2', str(self.minister.requests[-1]))
         self.assertIn(POLICY['wake_conditions'], str(self.minister.requests[-1]))
+        self.assertIn(POLICY['control_conditions'], str(self.minister.requests[-1]))
         self.assertEqual([(r['action'], r['model']) for r in host.audit
                           if r['actor'] == QIN and r['action'] in ('plan', 'economy', 'end_turn')],
                          [('plan', 'monarch-b'), ('economy', 'monarch-b'), ('end_turn', 'minister-a')])
@@ -805,6 +819,21 @@ class TestOrchestration(unittest.TestCase):
                                         call('back', 'hand_back', summary='已局部修订'))]
         self.assertTrue(client.consult(restored.player(QIN), '旧档续局议事')['ok'])
         self.assertIn('旧档局部修订外交', restored.player(QIN).query('government')['plan']['text'])
+
+        # A seven-section policy remains valid on reload and can gain direct rule conditions later.
+        self.monarch.responses = [reply(call('authority', 'set_authority', text=POLICY['authority']),
+                                        call('back', 'hand_back', summary='补充授权'))]
+        self.assertTrue(client.consult(restored.player(QIN), '补充授权')['ok'])
+        self.minister.responses = [reply(call('end', 'end_turn', summary='按新授权执行'))]
+        restored.cycle()
+        resumed = GameHost(GameHost.prepare(options))
+        resumed.session.restore(restored.to_save())
+        self.monarch.responses = [reply(call('control', 'set_control_conditions', text=POLICY['control_conditions']),
+                                        call('back', 'hand_back', summary='补充亲政条件'))]
+        self.assertTrue(resumed.clients[QIN].consult(resumed.player(QIN), '补充亲政条件')['ok'])
+        policy = resumed.player(QIN).query('government')['plan']['text']
+        self.assertIn(POLICY['control_conditions'], policy)
+        self.assertIn('旧档局部修订外交', policy)
 
         # Also check orchestration/1 migration without control_term or policy.
         v1 = GameHost.new(options).to_save()

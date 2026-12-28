@@ -23,11 +23,11 @@ REPLAY_PAGE_CHARS = 4000
 HANDOVER_SUMMARY_CHARS = 240
 LEGACY_POLICY_SECTIONS = ('direction', 'economy', 'diplomacy', 'military', 'intelligence', 'wake_conditions')
 REQUIRED_POLICY_SECTIONS = (
-    'direction', 'economy', 'diplomacy', 'military', 'intelligence', 'authority', 'wake_conditions',
+    'direction', 'economy', 'diplomacy', 'military', 'intelligence', 'authority', 'wake_conditions', 'control_conditions',
 )
 ALL_POLICY_SECTIONS = (
     'direction', 'victory_route', 'economy', 'diplomacy', 'military',
-    'intelligence', 'authority', 'wake_conditions', 'details',
+    'intelligence', 'authority', 'wake_conditions', 'control_conditions', 'details',
 )
 POLICY_SECTIONS = REQUIRED_POLICY_SECTIONS
 POLICY_TOOLS = {f'set_{key}': key for key in ALL_POLICY_SECTIONS}
@@ -40,6 +40,7 @@ POLICY_HEADINGS = (
     ('intelligence', '【情报定调】'),
     ('authority', '【授权与底线】'),
     ('wake_conditions', '【唤醒条件】'),
+    ('control_conditions', '【亲政条件】'),
     ('details', '【具体计划】'),
 )
 POLICY_HEADINGS_EN = (
@@ -59,6 +60,7 @@ POLICY_HEADINGS_EN = (
     ('authority', '[Authority and Red Lines]'),
     ('wake_conditions', '[Wake conditions]'),
     ('wake_conditions', '[Wake Conditions]'),
+    ('control_conditions', '[Direct rule conditions]'),
     ('details', 'Implementation details'),
     ('details', '[Implementation Details]'),
 )
@@ -378,10 +380,12 @@ class MonarchClient(LLMClient):
             if parsed['sections']:
                 self.policy.update(parsed)
 
-    def _missing_sections(self, candidate=None):
+    def _missing_sections(self, published_plan, candidate=None):
         target = self.policy if candidate is None else candidate
         required = LEGACY_POLICY_SECTIONS if target.get('legacy_without_authority') else REQUIRED_POLICY_SECTIONS
-        return [key for key in required if key not in target['sections']]
+        # Previously published policies remain valid without direct rule conditions.
+        return [key for key in required if key not in target['sections']
+                and not (published_plan and key == 'control_conditions')]
 
     def _section_names(self, keys):
         return '、'.join(self.ui.text('orchestration.policy_head.' + key) for key in keys)
@@ -593,7 +597,7 @@ class MonarchClient(LLMClient):
     def _check_handover(self, player, action, summary):
         government = player.query('government')
         self._sync_policy(government)
-        missing = self._missing_sections()
+        missing = self._missing_sections(government.get('plan'))
         if missing or not government.get('plan'):
             needed = missing or list(REQUIRED_POLICY_SECTIONS)
             return local_receipt(player, self.period, action,
@@ -695,7 +699,7 @@ class MonarchClient(LLMClient):
             if key == 'authority':
                 candidate['legacy_without_authority'] = False
 
-        missing = self._missing_sections(candidate)
+        missing = self._missing_sections(player.query('government').get('plan'), candidate)
         head = self.ui.text('orchestration.policy_head.' + key)
         if missing:
             self.policy.clear()
@@ -1089,7 +1093,7 @@ class OrchestratedClient(LLMClient):
 
     def _consultation_result(self, player, period, budget, start, receipt, mandate):
         gov_plan = (player.query('government') or {}).get('plan')
-        has_plan = bool(gov_plan) and not self.monarch._missing_sections()
+        has_plan = bool(gov_plan) and not self.monarch._missing_sections(gov_plan)
         if mandate:
             self.control_term = mandate
             self._switch = True
