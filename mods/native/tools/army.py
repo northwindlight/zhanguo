@@ -148,7 +148,7 @@ def tools(runtime):
                              description=reachable_tool.description + ' 军队选择统一为 id 单个正整数或 ids 非空、不重复的正整数数组；id 也可写数组、ids 也可写单值，两者指向不同军队时才报错。批量行动先校验整批，批量可达查询按军队编号分组返回。')
 
     tile_tool = Tool('tile', tile, owner='native:army', api=('tile',), read_only=True, panel=True,
-                     description='唯一按单格查询的工具：place 给地名或 "x y"，或两个整数 x、y；返回可见单格详情（有主地块显示地名，无主只显示坐标）。本国及物化无主遗址显示资源、容量、施工与建筑；他国仅显示地形、归属、公开城堡和市政厅及可见军队。迷雾不可查。')
+                     description='按单格查询可见地块详情：place/site 给地名或 "x y"，或两个整数 x、y；返回可见单格详情（有主地块显示地名，无主只显示坐标）。本国及物化无主遗址显示资源、容量、施工与建筑；他国仅显示地形、归属、公开城堡和市政厅及可见军队。迷雾不可查。')
     tile_params = location_parameters(tile_tool.schema()['function']['parameters'])
     tile_tool = replace(tile_tool, parameters=tile_params, adapter=place_arguments)
 

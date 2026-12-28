@@ -44,7 +44,7 @@
   "tools.unit_catalog.description": "All unit types: recruitment resources, full HP, attack, speed, terrain movement cost and supply under national policy. Includes healing cap and equipment rule per type: each equipment supplies 30 total HP, shared equally among eligible regular wounded units; militia heals free.",
   "tools.threats.description": "All other nations' units in view and current relations, excluding this nation and barbarians; no coordinates.",
   "tools.battle.description": "All visible or own-participating battles: sides, per-kind counts, base output, terrain/castle reduction and retreat. Blind battles show only own units and do not leak enemies; not a per-target forecast.",
-  "tools.tile.description": "The only per-tile query: place is a name or \"x y\" string, or integers x and y; returns visible details (named tiles show their name, unowned tiles only coordinates). Own and materialized unowned sites show resources, capacity, construction and buildings; foreign tiles show only terrain, owner, public castles/town halls and visible units. Fog cannot be queried.",
+  "tools.tile.description": "Per-tile query for visible tile details: place/site is a name or \"x y\" string, or integers x and y; returns visible details (named tiles show their name, unowned tiles only coordinates). Own and materialized unowned sites show resources, capacity, construction and buildings; foreign tiles show only terrain, owner, public castles/town halls and visible units. Fog cannot be queried.",
   "tool.caption.recruit": "Recruit",
   "tool.caption.move": "Move {units} → {place}",
   "tool.caption.attack": "Attack {units} → {place}",

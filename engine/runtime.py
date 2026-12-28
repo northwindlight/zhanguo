@@ -174,7 +174,10 @@ class Tool:
             allowed = set(parameters.get('properties') or ())
             unknown = sorted(k for k in arguments if k not in allowed)
             if unknown:
-                raise ToolArgumentError('未知参数：' + '、'.join(unknown),
+                msg = '未知参数：' + '、'.join(unknown)
+                if 'arguments' in unknown:
+                    msg += '（请直接平铺传入各参数字段，不要外包 arguments）'
+                raise ToolArgumentError(msg,
                                         {'reason': 'bad_argument', 'unknown': unknown,
                                          'available': sorted(allowed)})
         missing=[key for key in parameters.get('required',()) if key not in arguments]

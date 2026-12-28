@@ -203,14 +203,19 @@ class AuditRepairs(unittest.TestCase):
             self.assertEqual([r['id'] for r in data['host']['history']['audit']],list(range(1,7)))
 
     def test_compression_reuses_tool_table_when_it_fits_the_input_budget(self):
-        for window in (16384,32768):
+        for window in (12288,16384,32768):
             with self.subTest(window=window):
                 f,w=self.world();backend=FakeBackend()
                 client=LLMClient({'ctx_full_turns':1,'ctx_window':window,'max_tokens':1024},backend=backend)
                 for _ in range(6):client.play(w.runtime.player(w,Q));f.cycle(w)
                 prompt,tools,cap=backend.compressions[0]
                 self.assertIs(cap,NO_OUTPUT_LIMIT)
-                self.assertEqual(tools,backend.tool_tables[-1] if window==32768 else [])
+                table=backend.tool_tables[-1]
+                minimum=(context.SAFETY_TOKENS+context.msg_tokens(prompt[0])+context.msg_tokens(prompt[-1])
+                         +context.est_tokens(json.dumps(table,ensure_ascii=False)))
+                self.assertEqual(tools,table if minimum<=window else [])
+                if window==12288:self.assertFalse(tools)
+                if window==32768:self.assertTrue(tools)
                 tool_tokens=context.est_tokens(json.dumps(tools,ensure_ascii=False)) if tools else 0
                 self.assertLessEqual(context.messages_tokens(prompt)+context.SAFETY_TOKENS+tool_tokens,window)
                 self.assertNotIn('"messages":',prompt[-1]['content'])

@@ -67,6 +67,46 @@ def _before_garrison(current):
     return previous
 
 
+def _before_query_slimming(runtime, current):
+    """Rebuild the exact previous read-only contract, including optional panels."""
+    previous = deepcopy(current)
+    query = next(t['function'] for t in previous['tools'] if t['function']['name'] == 'query')
+    query['description'] = ('只读查询统一入口：panel 选面板，其余参数、必填项和说明见对应分支。'
+                            '已有资料无需重复查询；唯一按单格查询的是 tile。')
+    params = query['parameters']
+    names = params['properties']['panel']['enum']
+    properties, branches, lines = {}, [], []
+    for name in names:
+        tool = runtime.panel_map['view' if name == 'map' else name]
+        branch = tool.schema()['function']['parameters']
+        description = tool.description
+        if name == 'tile':
+            description = description.replace('按单格查询可见地块详情：place/site', '唯一按单格查询的工具：place')
+        elif name == 'site_planning':
+            branch.pop('oneOf')
+            for key in ('site', 'place'):
+                del branch['properties'][key]
+            branch['required'] = ['x', 'y']
+            description = '本国地块的建设与征兵候选、实际价格变化、要求、材料缺口和本期额度；只读，不扣款，不查询他国或未知地块。'
+        elif name == 'quote':
+            description = '只读预览：action=build 看地块实付造价；action=recruit 看可征站点/材料/额度；action=letter 看信件费用；action=borrow 看授信/手续费/是否可借。不改变世界。'
+        lines.append(name + '：' + description)
+        for key, prop in branch.get('properties', {}).items():
+            if key in tool.content_parameters and 'enum' in prop:
+                prop['enum'] = [runtime.content.key(k) for k in prop['enum']]
+            current_prop = properties.setdefault(key, prop)
+            variants = current_prop.get('anyOf', [current_prop])
+            if current_prop != prop and prop not in variants:
+                properties[key] = {'anyOf': [*variants, prop]}
+        branch.setdefault('properties', {})['panel'] = {'enum': [name]}
+        branch['required'] = ['panel', *branch.get('required', ())]
+        branch.pop('additionalProperties', None)
+        branches.append(branch)
+    properties['panel'] = {'type': 'string', 'enum': names, 'description': '\n'.join(lines)}
+    params.update(properties=properties, oneOf=branches)
+    return previous
+
+
 def _previous_recruitment_manifest(old, current):
     """Recognize the previous queue contract across the configured feature combinations."""
     if not isinstance(old,dict) or old.keys()!=current.keys():return False
@@ -135,6 +175,9 @@ def prepare_upgrade(data, cfg):
     old_dependencies=canonical_dependencies(data.get('dependencies'))
     prior=_before_garrison(manifest)
     compatible=prior is not None and old_dependencies==prior
+    if not compatible and runtime.distribution['Id'] in ('native','experimental'):
+        previous=_before_query_slimming(runtime,manifest)
+        compatible=old_dependencies==previous or (prior is not None and old_dependencies==_before_garrison(previous))
     previous_queue=_previous_recruitment_manifest(old_dependencies,manifest) or (
         prior is not None and _previous_recruitment_manifest(old_dependencies,prior))
     edition=LEGACY_MANIFESTS.get(digest) or PRODUCTION_MANIFESTS.get(digest) or CURRENT_MANIFESTS.get(digest)

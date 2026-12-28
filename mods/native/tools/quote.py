@@ -1,9 +1,9 @@
 """Read-only build/recruit/letter/borrow previews, exposed as query(panel=quote)."""
 from engine.building import integer
-from engine.runtime import Tool
+from engine.runtime import Tool, ToolArgumentError
 from engine.state import unit_context
 
-from ..locations import site_arguments
+from ..locations import location_parameters, site_arguments
 from .arguments import contact_reference
 
 
@@ -31,9 +31,19 @@ def tools(runtime):
         return unit is not None and 'planning' in unit.mod.declaration.get('PlayerAPI',{}).get('ReadOnly',())
     build_planning=supports('native:buildings');army_planning=supports('native:army')
 
-    def site_planning(world, actor, x, y, count=1):
-        data=_read(runtime.player_api(world,'native:buildings').planning,actor,x,y) if build_planning else {}
-        data['units']=_read(runtime.player_api(world,'native:army').planning,actor,x,y,count) if army_planning else []
+    def site_planning(world, actor, site=None, place=None, x=None, y=None, count=1):
+        if site is None and (x is None or y is None):
+            missing = [k for k, v in (('x', x), ('y', y)) if v is None]
+            raise ToolArgumentError(
+                '缺少参数：' + '、'.join(missing) + '（也可传 site 或 place 指定本国地名/坐标）',
+                {'reason': 'bad_argument', 'missing': missing,
+                 'available': ['count', 'place', 'site', 'x', 'y']},
+            )
+        if site is not None:
+            site_id = _read(runtime.object_call, world, 'native:buildings', 'resolve_site', actor, site, None, None)
+            x, y = _read(runtime.object_call, world, 'native:buildings', 'site', site_id).position
+        data = _read(runtime.player_api(world, 'native:buildings').planning, actor, x, y) if build_planning else {}
+        data['units'] = _read(runtime.player_api(world, 'native:army').planning, actor, x, y, count) if army_planning else []
         return data
 
     def site_rows(world, actor):
@@ -108,11 +118,26 @@ def tools(runtime):
                 return {'action': 'letter', 'target': target, 'error': str(exc)}
         return {'action': 'borrow', **_read(world.bank.borrow_quote, actor)}
 
-    planning=(Tool('site_planning',site_planning,owner='native:buildings' if build_planning else 'native:army',api=('planning',),
-             covers=(('native:army','planning'),) if build_planning and army_planning else (),read_only=True,panel=True,hidden=True,
-             parameters={'type':'object','properties':{'x':{'type':'integer'},'y':{'type':'integer'},
-                 'count':{'type':'integer','minimum':1}},'required':['x','y'],'additionalProperties':False},
-             description='本国地块的建设与征兵候选、实际价格变化、要求、材料缺口和本期额度；只读，不扣款，不查询他国或未知地块。'),) if build_planning or army_planning else ()
+    planning_params = location_parameters({
+        'type': 'object',
+        'properties': {
+            'x': {'type': 'integer'},
+            'y': {'type': 'integer'},
+            'count': {'type': 'integer', 'minimum': 1},
+        },
+        'required': [],
+        'additionalProperties': False,
+    })
+    planning = (Tool(
+        'site_planning', site_planning,
+        owner='native:buildings' if build_planning else 'native:army',
+        api=('planning',),
+        covers=(('native:army', 'planning'),) if build_planning and army_planning else (),
+        read_only=True, panel=True, hidden=True,
+        adapter=site_arguments,
+        parameters=planning_params,
+        description='按单格预览指定本国地块的建设与征兵候选、实付造价、要求、材料缺口和本期额度（传 site/place 或 x、y）；只读，不扣款，不查询他国或未知地块。',
+    ),) if build_planning or army_planning else ()
     return planning+(
         Tool('quote', quote, owner='native:buildings', read_only=True, panel=True, hidden=True,
              adapter=site_arguments, content_parameters=('kind',), normalizers={'target': contact_reference},
@@ -128,7 +153,7 @@ def tools(runtime):
                  'text': {'type': 'string', 'description': '信件正文（仅用于计费）'},
                  'text_length': {'type': 'integer', 'minimum': 0},
              }, 'required': ['action'], 'additionalProperties': False},
-             description='只读预览：action=build 看地块实付造价；action=recruit 看可征站点/材料/额度；action=letter 看信件费用；action=borrow 看授信/手续费/是否可借。不改变世界。'),
+             description='只读预览：action=build（需 kind，可选 site）看实付造价；action=recruit（可选 kind、site、count）看可征站点/材料/额度；action=letter（需 target，可选 text/text_length）看信件费用；action=borrow 看授信/手续费/是否可借。不改变世界。'),
     )
 
 
