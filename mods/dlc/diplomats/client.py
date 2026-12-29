@@ -186,12 +186,21 @@ class DiplomatClient(LLMClient):
         if not obs['can_act']:
             return []
         from clients.external_agent import TurnInputError
-        from clients.provider import EndpointError
 
         limit = self.cfg['max_steps'] if max_steps is None else max_steps
         actions = self._schemas(player)
         allowed = {tool['function']['name'] for tool in actions}
         receipts = []
+
+        def record(action, arguments, receipt):
+            receipts.append(receipt)
+            if on_result:
+                on_result(action, arguments, receipt)
+            if on_call:
+                on_call(len(receipts)-1, receipts)
+            if receipt['ok']:
+                memory.record(self.state.history, player.period, self.ui.receipt(receipt, arguments))
+            return receipt
 
         def submit(action, arguments):
             if player.ended:
@@ -204,15 +213,7 @@ class DiplomatClient(LLMClient):
                     message = ('本期动作额度已用完，请先用 revise_strategy 补修到期战略书，再调用 end_turn'
                                if review_due else '本期动作额度已用完，请调用 end_turn')
                     raise TurnInputError(message)
-            receipt = self._submit(player, action, arguments)
-            receipts.append(receipt)
-            if on_result:
-                on_result(action, arguments, receipt)
-            if on_call:
-                on_call(len(receipts)-1, receipts)
-            if receipt['ok']:
-                memory.record(self.state.history, player.period, self.ui.receipt(receipt, arguments))
-            return receipt
+            return record(action, arguments, self._submit(player, action, arguments))
 
         self.ui.receipts._names = obs['facts']['names']
         context = {'period': player.period, 'personal_panel': personal_panel(self.ui.receipts, obs['facts'])}
@@ -225,7 +226,11 @@ class DiplomatClient(LLMClient):
         self.guide_revision = GUIDE_REVISION
         player.report_model('usage', **self.request_usage(stats, period=player.period, phase='external_activity', step=1))
         if not player.ended:
-            raise EndpointError('外部纵横家未完成 end_turn 或出行')
+            fallback = '纵横家返回时未调用 end_turn 或出行，自动结束本期活动；已执行行动以回执为准，其余计划下回合继续。'
+            arguments = {'summary': fallback}
+            receipt = record('end_turn', arguments, player.submit('end_turn', arguments, auto_end=True))
+            if not receipt['ok']:
+                player.ended = True
         return receipts
 
     def _usage(self, stats):
@@ -507,7 +512,9 @@ class DiplomatTurn:
     def strategy_review_due(self):
         return self.strategy_enabled and self._office('strategy_status')['review_due']
 
-    def submit(self, action, arguments):
+    def submit(self, action, arguments, *, auto_end=False):
+        # auto_end 只由引擎在外部纵横家未结束时收尾调用：豁免战略书待修订门槛，
+        # 但照常生成 end_turn 回执，保证本回合能进入结算。
         base = {'api': API_VERSION, 'actor': self.actor, 'period': self.period, 'action': action}
         try:
             with self.session.lock:
@@ -517,7 +524,7 @@ class DiplomatTurn:
                     raise ValueError('途中自动跳过个人回合，抵达后再行动。')
                 if not isinstance(action, str) or action not in self.tools:
                     raise ValueError('此动作不属于纵横家')
-                if action in ('end_turn', 'travel') and self.strategy_review_due():
+                if action in ('end_turn', 'travel') and not (auto_end and action == 'end_turn') and self.strategy_review_due():
                     raise ValueError('纵横战略书待修订。请用 revise_strategy 提交正文，再出行或结束回合。')
                 data = self.tools[action].call(self, self.actor, arguments)
             if action == 'request_meeting':

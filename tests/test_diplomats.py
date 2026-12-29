@@ -291,6 +291,81 @@ class TestDiplomats(TestCase):
         self.assertEqual([row['action'] for row in receipts], ['query','revise_strategy','end_turn'])
         self.assertTrue(turn.ended)
 
+    def test_external_diplomat_without_end_turn_auto_ends_activity(self):
+        import sys
+        from uuid import uuid4
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+
+        cfg = config()
+        cfg['diplomats'][1].update(client='external_agent', agent='agy', agent_executable=sys.executable)
+        host = self.start(cfg, {model: lambda *_: reply() for model in ('zhou', 'su', 'zhang')})
+        player = host.diplomat_clients[ZHANG]
+        turn = DiplomatTurn(host.session, player, ZHANG, ZHOU)
+        events = []
+
+        def run(agent, executable, directory, address, server, prompt):
+            receipt = server.dispatch('tools/call', {
+                'name': 'submit', 'arguments': {'action': 'query', 'arguments': {'panel': 'state'}}})
+            self.assertFalse(receipt.get('isError'), receipt)
+            return {'conversation_id': str(uuid4()), 'response': '先看看形势，没有调用 end_turn。'}
+
+        with patch.object(ExternalDiplomatAgent, '_run', autospec=True, side_effect=run):
+            receipts = player.play(turn, on_result=lambda action, arguments, receipt: events.append((action, receipt)))
+        self.assertTrue(turn.ended)
+        self.assertEqual([row['action'] for row in receipts], ['query', 'end_turn'])
+        self.assertTrue(receipts[-1]['ok'])
+        self.assertIn('自动结束', receipts[-1]['data']['text'])
+        self.assertEqual([action for action, _ in events], ['query', 'end_turn'])
+
+    def test_external_diplomat_auto_end_bypasses_due_strategy_review(self):
+        import sys
+        from uuid import uuid4
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+
+        cfg = config()
+        cfg['diplomat_strategy_book'] = True
+        cfg['diplomats'][1].update(client='external_agent', agent='agy', agent_executable=sys.executable)
+        host = self.start(cfg, {model: lambda *_: reply() for model in ('zhou', 'su', 'zhang')})
+        player = host.diplomat_clients[ZHANG]
+        turn = DiplomatTurn(host.session, player, ZHANG, ZHOU)
+        self.assertTrue(turn.strategy_review_due())
+        self.assertEqual(turn.submit('end_turn', {'summary': '抢先结束'})['code'], 'invalid_arguments')
+
+        def run(agent, executable, directory, address, server, prompt):
+            return {'conversation_id': str(uuid4()), 'response': '无暇修订战略书。'}
+
+        with patch.object(ExternalDiplomatAgent, '_run', autospec=True, side_effect=run):
+            receipts = player.play(turn)
+        self.assertTrue(turn.ended)
+        self.assertEqual([row['action'] for row in receipts], ['end_turn'])
+        self.assertTrue(receipts[-1]['ok'])
+        self.assertIn('自动结束', receipts[-1]['data']['text'])
+        self.assertTrue(host.diplomat_call('strategy_status', ZHANG)['review_due'])
+
+    def test_incomplete_external_diplomat_does_not_abort_cycle(self):
+        import sys
+        from uuid import uuid4
+        from mods.dlc.diplomats.external import ExternalDiplomatAgent
+
+        cfg = config()
+        for row in cfg['diplomats']:
+            for key in ('api_key', 'base_url', 'provider'):
+                row.pop(key)
+            row.update(client='external_agent', agent='agy', model='gemini-4-neon-high',
+                       agent_executable=sys.executable, reasoning_effort='high')
+        host = self.start(cfg, {'zhou': idle_court})
+        require_ready(GameHost.prepare(cfg))
+
+        def run(agent, executable, directory, address, server, prompt):
+            return {'conversation_id': str(uuid4()), 'response': '本轮未调用任何动作。'}
+
+        with patch.object(ExternalDiplomatAgent, '_run', autospec=True, side_effect=run):
+            host.cycle()
+        self.assertEqual(host.clock(), 1)
+        for client in host.diplomat_clients.values():
+            self.assertEqual(len(client.external_agent.history), 1)
+            self.assertTrue(any('自动结束' in row['text'] for row in client.state.history))
+
     def test_external_diplomats_use_national_mcp_session_without_sending_old_history(self):
         import sys
         from uuid import uuid4
