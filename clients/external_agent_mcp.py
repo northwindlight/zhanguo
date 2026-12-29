@@ -4,7 +4,7 @@ import socket
 import sys
 
 
-def run(address):
+def run(address, timeout=180):
     for line in sys.stdin.buffer:
         try:
             request = json.loads(line)
@@ -14,7 +14,7 @@ def run(address):
             continue
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as turn:
-                turn.settimeout(180)
+                turn.settimeout(timeout)
                 turn.connect(address)
                 turn.sendall(line)
                 with turn.makefile('rb') as stream:
@@ -62,5 +62,8 @@ def stage(schema_file):
 if __name__ == '__main__':
     if sys.argv[1] == '--stage':
         stage(sys.argv[2])
+    elif sys.argv[1] == '--live':
+        # A minister can be waiting for an entire monarch phase. The game owns the deadline.
+        run(sys.argv[2], timeout=None)
     else:
         run(sys.argv[1])

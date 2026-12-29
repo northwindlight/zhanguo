@@ -85,14 +85,19 @@ python3 mp_run.py --config mp_config.guide.json
   "model": "hy4.1-flash-paid",
   "codebuddy_sandbox": true,
   "reasoning_effort": "high",
-  "ctx_window": 300000,
-  "ctx_fill": 0.7
+  "codebuddy_context_window": 65536
 }
 ```
 
-删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。首辅用文字战情，每次尝试启动一次 CLI。首包等待 `api_ttft_timeout` 缺省 600 秒，后续相邻模型事件等待 `api_chunk_timeout` 缺省 180 秒。未单独配置的时限可由 `api_timeout` 统一指定。暂时性失败按 `api_retries` 和 `api_retry_wait` 重试。可用 `agent_executable` 指定 CLI 路径。战国负责回放、压缩和主存档，允许一次回复提交多项 MCP 动作。战国启动 CodeBuddy 时关闭 CLI 长期记忆，不改全局设置。
+删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。可用 `agent_executable` 指定 CLI 路径。
 
-游戏关闭 CLI 内置工具，禁止模型用文件、命令和搜索工具。示例另外启用 `codebuddy_sandbox`（默认关闭），要求 Linux、bubblewrap、系统 Python 3、Node.js 和 npm 版 CodeBuddy。进程只挂载运行环境、只读的官方登录与设备信息和本次临时目录，不挂载战国仓库、存档目录和个人工作区。外部 Agent 模式另挂载该席位的会话目录。隔离启动失败即中断，不自动降级。
+**费用提醒**　每国首辅的常规行动阶段启动一次 CLI，单次可产生多次计费请求，包括查询、收到工具回执后的继续决策、结束语和 CLI 自动压缩。历史由 CLI 管理，发送给模型的历史仍可能计费。密谈和交还复核还会单独调用。每席的 `max_steps` 传给 CLI 的 `--max-turns`，`codebuddy_context_window` 默认 65536，和 `ctx_window` 取较小值传给 CLI。两项均不保证积分上限。
+
+每位首辅独立续接会话。战国发送本期文字战情，使用 `actions` 按需查参数，使用 `submit` 执行动作并立即收取回执。战国不回灌旧对话，也不另调模型压缩首辅行动历史。旧档首次载入、会话文件缺失或校验失败时，从当前局面开始新会话。
+
+首包等待 `api_ttft_timeout` 缺省 600 秒，后续相邻模型事件等待 `api_chunk_timeout` 缺省 180 秒。未单独配置的时限可由 `api_timeout` 统一指定。实时行动中断时，战国不会按 `api_retries` 重跑本席。读档重玩时，之前已产生的费用仍可能计入账单。
+
+游戏关闭 CLI 长期记忆、内置工具和其他 MCP 服务，不改全局设置。示例额外启用 `codebuddy_sandbox`（默认关闭），要求 Linux、bubblewrap、系统 Python 3、Node.js 和 npm 版 CodeBuddy。进程挂载运行环境、只读的官方登录与设备信息和本次临时目录。持久会话还挂载该席位自己的会话目录。沙箱不挂载战国仓库、存档目录和个人工作区。隔离启动失败即中断，不自动降级。
 
 ### 外部 Agent
 

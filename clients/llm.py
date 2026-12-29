@@ -23,19 +23,24 @@ class LLMState:
     event_cursor:int=0
     generation:int=0
     thoughts:list=field(default_factory=list)
+    codebuddy:dict|None=None
 
     def to_save(self):
         data={'replay':self.replay,'summaries':self.summaries,'blocks':self.blocks,
               'long_memory':self.long_memory,'usage':self.usage,'event_cursor':self.event_cursor,
               'generation':self.generation,'history':self.history}
         if self.thoughts:data['thoughts']=self.thoughts
+        if self.codebuddy is not None:data['codebuddy']=self.codebuddy
         return deepcopy(data)
 
     @classmethod
     def from_save(cls,data):
         fields={'replay','summaries','blocks','long_memory','usage','event_cursor','generation','history'}
-        if not isinstance(data,dict) or not fields <= data.keys() <= fields | {'thoughts'}:
+        if not isinstance(data,dict) or not fields <= data.keys() <= fields | {'thoughts','codebuddy'}:
             raise ValueError('Invalid LLM state')
+        if 'codebuddy' in data:
+            from clients.codebuddy_turn import validate_checkpoint
+            validate_checkpoint(data['codebuddy'])
         thoughts=data.get('thoughts', [])
         if not isinstance(thoughts,list) or any(
                 not isinstance(row,dict) or row.keys()!={'period','phase','generation','text','interrupted'}

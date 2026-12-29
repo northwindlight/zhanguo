@@ -1,4 +1,4 @@
-"""CodeBuddy Code as a stateless, one-reply MCP model for ordinary LLM seats."""
+"""CodeBuddy CLI transport. Ministers use codebuddy_turn for live game actions."""
 import json
 import os
 from pathlib import Path
@@ -110,6 +110,8 @@ def _unwrap_input(raw, properties):
 def _check_login(event):
     if event.get('type') == 'result' and (event.get('is_error') or event.get('errors')):
         detail = str(event.get('errors')) + str(event.get('result'))
+        if '额度已用尽' in detail or 'insufficient_quota' in detail.lower():
+            raise EndpointError('CodeBuddy 额度已用尽，停止调用', status_code=402)
         if 'authentication required' in detail.lower():
             raise EndpointError('CodeBuddy 需要登录', status_code=401)
 
@@ -167,11 +169,7 @@ def parse_reply(output, names, schemas=None):
     if not stopped and (result.get('is_error') or result.get('errors') or result.get('subtype') != 'success'):
         errors = str(result.get('errors') or result.get('subtype'))
         raise EndpointError('CodeBuddy 调用失败：' + errors[-400:])
-    usage = result.get('usage') or {}
-    hit = usage.get('cache_read_input_tokens') or 0
-    stats = {'hit': hit, 'miss': max(0, (usage.get('input_tokens') or 0) - hit),
-             'out_tokens': usage.get('output_tokens') or 0, 'usage_reported': bool(usage),
-             'stop_reason': 'tool_calls' if calls else 'stop'}
+    stats = usage_stats(result, 'tool_calls' if calls else 'stop')
     # CLI-generated ids may recur across independent processes.
     for call in calls:
         call['id'] = 'cb_' + uuid4().hex
@@ -179,6 +177,14 @@ def parse_reply(output, names, schemas=None):
     if thinking:
         msg['reasoning_content'] = ''.join(thinking)
     return msg, stats
+
+
+def usage_stats(event, stop):
+    usage = event.get('usage') or {}
+    hit = usage.get('cache_read_input_tokens') or 0
+    return {'hit': hit, 'miss': max(0, (usage.get('input_tokens') or 0) - hit),
+            'out_tokens': usage.get('output_tokens') or 0, 'usage_reported': bool(usage),
+            'stop_reason': stop}
 
 
 def _terminate_proc(proc):
@@ -197,7 +203,8 @@ def _terminate_proc(proc):
         pass
 
 
-def _run_streaming(command, *, cwd, env, payload, ttft_timeout, chunk_timeout, on_delta=None):
+def _run_streaming(command, *, cwd, env, payload, ttft_timeout, chunk_timeout, on_delta=None,
+                   turn_socket=None, on_event=None):
     started = monotonic()
     proc = subprocess.Popen(
         command, cwd=cwd, env=env,
@@ -239,8 +246,17 @@ def _run_streaming(command, *, cwd, env, payload, ttft_timeout, chunk_timeout, o
             try:
                 if remaining <= 0:
                     raise Empty
-                raw = events.get(timeout=remaining)
+                raw = events.get(timeout=min(remaining, .04) if turn_socket else remaining)
             except Empty as exc:
+                if turn_socket and remaining > 0:
+                    # Execute on the owning game thread, including nested royal consultations.
+                    # Waiting for a king or a private audience is not CLI silence.
+                    before = monotonic()
+                    turn_socket.handle_request()
+                    if turn_socket.failure:
+                        raise turn_socket.failure
+                    last_at += monotonic() - before
+                    continue
                 phase = (f'首包超过 {timeout:g}s 未响应' if first_at is None
                          else f'流内超过 {timeout:g}s 无输出')
                 raise TimeoutError(f'CodeBuddy MCP 等待模型回复超时（{phase}）') from exc
@@ -261,6 +277,8 @@ def _run_streaming(command, *, cwd, env, payload, ttft_timeout, chunk_timeout, o
                     'message_start', 'message_delta', 'message_stop',
                 ):
                     continue
+                if on_event and inner.get('type') == 'message_start':
+                    on_event(event)
                 delta = inner.get('delta')
                 if isinstance(delta, dict):
                     if delta.get('type') == 'thinking_delta' and delta.get('thinking'):
@@ -271,7 +289,10 @@ def _run_streaming(command, *, cwd, env, payload, ttft_timeout, chunk_timeout, o
                         _stream_notify(on_delta, 'body', delta['text'])
             elif kind in ('assistant', 'user', 'result'):
                 _check_login(event)
-                kept_lines.append(line)
+                if on_event:
+                    on_event(event)
+                else:
+                    kept_lines.append(line)
             else:
                 continue
             now = monotonic()

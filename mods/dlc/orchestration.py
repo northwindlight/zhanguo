@@ -854,7 +854,8 @@ class OrchestratedClient(LLMClient):
                    {'reason': {'type': 'string', 'minLength': 1, 'maxLength': 1200,
                                'description': self.ui.text('orchestration.reject_route_reason')}}, ('reason',)),
         ]
-        prefix = self._paired_action_prefix()
+        live = self.cfg.get('provider') == 'codebuddy'
+        prefix = [{'role': 'system', 'content': self._system(player)}] if live else self._paired_action_prefix()
         if prefix is None:
             prefix, _ = super()._context(player, obs, player.events(self.state.event_cursor), review_tools)
             board_snapshot = ''
@@ -873,7 +874,9 @@ class OrchestratedClient(LLMClient):
 
         for attempt in (1, 2):
             try:
-                msg, stats = self._chat_turn(review_messages, review_tools, period=period, phase='交还复核')
+                msg, stats = self._chat_turn(review_messages, review_tools, period=period, phase='交还复核',
+                                             private_context=(0, '') if live else None,
+                                             request_overrides={'api_retries': 1} if live else None)
             except (EndpointError, TimeoutError) as exc:
                 exc.abort_turn = True
                 raise
@@ -967,6 +970,10 @@ class OrchestratedClient(LLMClient):
         self._emit = emit
         self._stream = kwargs.get('on_stream')
         try:
+            if self.cfg.get('provider') == 'codebuddy':
+                from clients.codebuddy_turn import play_minister
+                return play_minister(self, player, emit=emit, **kwargs)
+            self.state.codebuddy = None
             return super().play(player, emit=emit, **kwargs)
         finally:
             self._emit = None

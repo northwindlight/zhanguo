@@ -79,8 +79,14 @@ def panel_updates(baseline, current):
             if kind!='equal']
 
 
+def _live_minister(client):
+    return client.cfg.get('provider') == 'codebuddy' and client.ui.role == 'minister'
+
+
 def _meeting_history(client, system, tools, opening):
     """Select this speaker's archive and replay without advancing the normal action window."""
+    if _live_minister(client):
+        return [{'role': 'system', 'content': system}, *opening]
     active = getattr(client, '_meeting_actions', [])
     if active:
         # Don't replay an incomplete tool batch, or repeat the live action board and inbox.
@@ -255,7 +261,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
     state = replay if replay is not None else AudienceReplay()
     additions = [{'role': 'user', 'content': packed({'public_transcript_entry': row})}
                  for row in transcript[state.transcript_cursor:]]
-    if not external and replay is not None and not state.messages:
+    if not external and replay is not None and not state.messages and not _live_minister(client):
         notes = client._thought_context()
         if notes:
             additions.append({'role': 'user', 'content': notes})
@@ -376,7 +382,7 @@ def reply(client, system, context, transcript, *, panels, round_number, court, r
                     f"推理字符数={len(reasoning) if isinstance(reasoning, str) else 0}，"
                     f"工具调用数={len(calls) if isinstance(calls, list) else 0}"
                 )
-            if not court and isinstance(exc, (EndpointError, TimeoutError)):
+            if (not court or _live_minister(client)) and isinstance(exc, (EndpointError, TimeoutError)):
                 # A guest may be speaking inside a monarch consultation.
                 exc.abort_turn = True
                 raise

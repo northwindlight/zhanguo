@@ -21,40 +21,64 @@ import json, os, sys, subprocess
 from pathlib import Path
 def arg(flag):
     return sys.argv[sys.argv.index(flag)+1]
-assert '--no-session-persistence' in sys.argv and arg('--max-turns') == '1'
+assert '--no-session-persistence' not in sys.argv and int(arg('--max-turns')) > 1
 assert os.environ['CODEBUDDY_MEMORY_ENABLED'] == '0' and os.environ['CODEBUDDY_DISABLE_AUTO_MEMORY'] == '1'
 assert os.environ['CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD'] == '1'
 assert arg('--setting-sources') == '' and arg('--tools') == '' and arg('--permission-mode') == 'dontAsk'
 assert arg('--model') == 'hy4.1-flash-paid' and arg('--effort') == 'high'
 assert '只有君主有权' in Path(arg('--system-prompt-file')).read_text()
-history = json.load(sys.stdin)
-assert 'local-test' not in str(history)
+prompt = sys.stdin.read()
+assert 'local-test' not in prompt and 'PRIVATE_OLD_REPLAY' not in prompt and 'FAKE_THINKING' not in prompt
+fixture=Path(__file__)
+session=arg('--resume') if '--resume' in sys.argv else arg('--session-id')
+project = Path(os.environ['CODEBUDDY_CONFIG_DIR'])/'projects'/str(Path.cwd()).strip('/').replace('/', '-')
+project.mkdir(parents=True,exist_ok=True)
+history=project/(session+'.jsonl')
+assert history.exists() == ('--resume' in sys.argv)
+with fixture.with_suffix('.calls').open('a') as f:
+    print(json.dumps([session,'--resume' in sys.argv,str(Path.cwd()),arg('--context-window')]),file=f)
+with history.open('a') as f:
+    print('FAKE_THINKING',file=f)
 server = json.loads(Path(arg('--mcp-config')).read_text())['mcpServers']['zhanguo_turn']
 with subprocess.Popen([server['command'], *server['args']], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, text=True) as p:
     def request(method, **params):
         print(json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)),file=p.stdin,flush=True)
-        return json.loads(p.stdout.readline())
+        return json.loads(p.stdout.readline())['result']
+    def submit(name, **args):
+        return request('tools/call',name='submit',arguments=dict(action=name,arguments=args))
+    def read(res):
+        return json.loads(res['content'][0]['text'])
     request('initialize',protocolVersion='2025-06-18')
-    tools = {t['name'] for t in request('tools/list')['result']['tools']}
+    assert {t['name'] for t in request('tools/list')['tools']} == {'actions','submit'}
+    catalog = read(request('tools/call', name='actions'))
+    assert all(set(item)=={'name','required'} for item in catalog)
+    detail = read(request('tools/call', name='actions', arguments={'name':'ask_monarch'}))
+    assert len(detail)==1 and 'reason' in detail[0]['parameters']['properties']
+    tools = {t['name'] for t in catalog}
     assert 'ask_monarch' in tools and 'plan' not in tools and 'set_direction' not in tools
-    assert 'error' in request('tools/call',name='plan')
-    if 'ask_monarch' not in str(history):
-        actions = [('ask_monarch', {'reason':'请发国策'})]
-    else:
-        assert '先发展后择机' in str(history)
-        actions = [('economy',{'action':'buy','resource':'wood','quantity':2}),
-                   ('economy',{'action':'buy','resource':'food','quantity':1}),
-                   ('end_turn',{'summary':'本期完成粮木采购'})]
-    for i,(name,args) in enumerate(actions):
-        assert 'result' in request('tools/call',name=name,arguments=args)
-        block=dict(type='tool_use',id=str(i),name='mcp__zhanguo_turn__'+name,input=args)
-        print(json.dumps(dict(type='assistant',message=dict(content=[block]))))
-        block=dict(type='tool_result',tool_use_id=str(i),is_error=False)
-        print(json.dumps(dict(type='user',message=dict(content=[block]))))
+    assert submit('plan',text='越权')['isError']
+    def start():
+        tokens=60 if '第 0 回合，' in prompt else 120
+        print(json.dumps(dict(type='assistant',message={'usage':dict(input_tokens=tokens,cache_read_input_tokens=tokens*2//3),'content':[{'type':'thinking','thinking':'FAKE_THINKING'}]})),flush=True)
+    start()
+    takeover=False
+    if '第 0 回合，' in prompt:
+        returned = read(submit('ask_monarch', reason='请发国策'))
+        takeover=returned['control_returned']
+        if not takeover:assert '先发展后择机' in returned['message'], returned
+        start()
+    if not takeover:
+        assert read(submit('economy',action='buy',resource='wood',quantity=2))['ok']
+        if fixture.with_suffix('.fail').exists():
+            p.stdin.close()
+            sys.exit(1)
+        assert read(submit('economy',action='buy',resource='food',quantity=1))['ok']
+        assert read(submit('end_turn',summary='本期完成粮木采购'))['ok']
+    assert submit('economy',action='buy',resource='wood',quantity=5)['isError']
     p.stdin.close()
-print(json.dumps(dict(type='result',subtype='error_during_execution',is_error=True,
-                      errors=['Max turns (1) exceeded'],usage=dict(input_tokens=120,cache_read_input_tokens=80))))
+print(json.dumps(dict(type='result',subtype='success',session_id=session,
+                      usage=dict(input_tokens=960,cache_read_input_tokens=640))))
 '''
 
 
@@ -174,6 +198,16 @@ sys.exit(1)
                     cb.chat_turn([], [], {'api_retries': 3, 'api_retry_wait': 0})
                 self.assertEqual(attempt.call_count, 1)
 
+    def test_quota_does_not_retry(self):
+        from clients.codebuddy import CodeBuddy
+        cb = CodeBuddy({'agent_executable': sys.executable})
+        def exhausted(*args, **kwargs):
+            return parse_reply(json.dumps(dict(type='result', is_error=True, errors=['429 额度已用尽'])), [])
+        with patch.object(cb, '_turn_once', side_effect=exhausted) as attempt:
+            with self.assertRaisesRegex(EndpointError, '额度已用尽'):
+                cb.chat_turn([], [], {'api_retries': 30, 'api_retry_wait': 0})
+            self.assertEqual(attempt.call_count, 1)
+
     def test_cli_noise_does_not_renew_watchdog(self):
         from clients.codebuddy import _run_streaming
         script = """
@@ -235,35 +269,124 @@ for _ in range(16):
             path.touch()
             self.assertEqual(context_file('codebuddy','saved'), path)
 
+    def minister(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        env = patch.dict(os.environ, CODEBUDDY_CONFIG_DIR=temp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        self.exe = self.folder/'codebuddy'
+        self.exe.write_text(f'#!{sys.executable}\n'+CLI, encoding='utf-8')
+        self.exe.chmod(0o700)
+        self.options = cfg()
+        self.options['nations'][0].update(provider='codebuddy', agent_executable=str(self.exe),
+                                         reasoning_effort='high', model='hy4.1-flash-paid',
+                                         api_retries=30, api_retry_wait=0, ctx_window=300000)
+        self.save = self.folder/'session.json'
+        host = GameHost.new(self.options)
+        seat = host.clients[QIN]
+        seat.monarch._backend = RecordingBackend([
+            reply(*policy_calls(),call('hand','hand_back',summary='照此执行'))])
+        return host, seat
+
+    def calls(self):
+        return [json.loads(l) for l in self.exe.with_suffix('.calls').read_text().splitlines()]
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
     def test_minister_asks_king_batches_and_reloads(self):
-        with TemporaryDirectory() as temp:
-            executable = Path(temp)/'codebuddy'
-            executable.write_text(f'#!{sys.executable}\n'+CLI,encoding='utf-8')
-            executable.chmod(0o700)
-            options = cfg()
-            options['nations'][0].update(provider='codebuddy',agent_executable=str(executable),
-                                         reasoning_effort='high',model='hy4.1-flash-paid',api_retry_wait=0)
-            prepared = require_ready(GameHost.prepare(options))
-            self.assertNotIn('api_key',prepared.data['nations'][0])
-            host = GameHost.new(options)
-            seat = host.clients[QIN]
-            seat.monarch._backend = RecordingBackend([
-                reply(*policy_calls(),call('hand','hand_back',summary='照此执行'))])
-            actions = [r for r in host.cycle() if r['actor']==QIN]
+        host, seat = self.minister()
+        self.assertNotIn('api_key', require_ready(GameHost.prepare(self.options)).data['nations'][0])
+        seat.state.replay.append({'turn': 0, 'messages': [{'role':'user','content':'PRIVATE_OLD_REPLAY'}]})
+        with patch.object(seat, '_compact', side_effect=AssertionError('paid compaction')):
+            batches = []
+            def record(actor, step, results):
+                if actor == QIN:
+                    batches.append((step, len(results)))
+            actions = [r for r in host.cycle(on_call=record) if r['actor']==QIN]
+            self.assertEqual(batches, [(0, 1), (1, 4)])
             self.assertEqual([r['action'] for r in actions],['ask_monarch','economy','economy','end_turn'])
             self.assertTrue(all(r['ok'] for r in actions))
             trades = [r['arguments']['resource'] for r in seat.action_log if r['action']=='economy']
             self.assertEqual(trades,['wood','food'])
-            self.assertEqual((seat.state.usage['hit'],seat.state.usage['miss']),(160,80))
-            save = Path(temp)/'session.json'
-            host.save(save)
-            previous = save.read_bytes()
-            with patch('clients.codebuddy.parse_reply',side_effect=EndpointError('incomplete')):
-                with self.assertRaises(EndpointError):
-                    host.cycle()
-            self.assertEqual(previous,save.read_bytes())
-            loaded = GameHost.load(save,options)
-            loaded.cycle()
-            self.assertEqual(loaded.clients[QIN].requests,[0,None,None])
-            self.assertEqual(loaded.clients[QIN].state.usage['hit'],240)
+            self.assertEqual((seat.state.usage['hit'],seat.state.usage['miss']),(80,40))
+            host.cycle()
+        host.save(self.save)
+        loaded = GameHost.load(self.save,self.options)
+        loaded.cycle()
+        self.assertEqual(loaded.clients[QIN].requests,[0,None,None])
+        self.assertEqual(loaded.clients[QIN].state.usage['hit'],240)
+        first,second,third=self.calls()
+        self.assertFalse(first[1])
+        self.assertEqual(second, [first[0], True, first[2], '65536'])
+        self.assertEqual(second,third)
+        self.assertEqual(len(loaded.clients[QIN].state.replay),1)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
+    def test_failure_never_retries_live_orders_or_resumes_uncommitted_history(self):
+        host,seat=self.minister()
+        host.cycle()
+        host.save(self.save)
+        previous=self.save.read_bytes()
+        flag=self.exe.with_suffix('.fail')
+        flag.touch()
+        with self.assertRaises(EndpointError):
+            host.cycle()
+        self.assertEqual(len(self.calls()),2)
+        self.assertEqual(self.save.read_bytes(),previous)
+        flag.unlink()
+        loaded=GameHost.load(self.save,self.options)
+        loaded.cycle()
+        first,failed,after=self.calls()
+        self.assertTrue(failed[1])
+        self.assertFalse(after[1])
+        self.assertNotEqual(first[0],after[0])
+        self.assertEqual(sum(r['action']=='economy' for r in loaded.clients[QIN].action_log),4)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
+    def test_royal_control_interrupts_agent_then_returns_to_same_minister(self):
+        host,seat=self.minister()
+        seat.monarch._backend=RecordingBackend([
+            reply(call('request','request_control',reason='亲自主持')),
+            reply(*policy_calls()), *[reply(call('end','end_turn',summary='亲政')) for _ in range(5)]])
+        for _ in range(5):
+            host.cycle()
+        self.assertEqual(len(self.calls()),1)
+        self.assertFalse(any(r['action']=='economy' for r in seat.action_log))
+        host.cycle()
+        self.assertTrue(self.calls()[1][1])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
+    def test_two_ministers_have_separate_histories(self):
+        self.minister()
+        nations = self.options['nations']
+        nations[1] = dict(nations[0], id='scenario:chu', name='楚')
+        host = GameHost.new(self.options)
+        for seat in host.clients.values():
+            seat.monarch._backend = RecordingBackend([
+                reply(*policy_calls(), call('hand', 'hand_back', summary='照此执行'))])
+        host.cycle()
+        a, b = self.calls()
+        self.assertNotEqual(a[0], b[0])
+        self.assertNotEqual(a[2], b[2])
+        host.cycle()
+        self.assertEqual({row[0] for row in self.calls()[2:] if row[1]}, {a[0], b[0]})
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Executable Python CLI fixture')
+    def test_private_tasks_do_not_inject_national_history(self):
+        from mods.dlc.diplomats.session import _meeting_history
+        host, seat = self.minister()
+        seat._backend = RecordingBackend([reply(call('ok', 'accept_handback'))])
+        seat._remember_thought(0, '行动', 'FAKE_THINKING')
+        old = [{'role': 'user', 'content': 'PRIVATE_OLD_REPLAY'}]
+        seat.state.replay.append({'turn': 0, 'messages': old})
+        seat._action_messages = seat._meeting_actions = old
+        seat._audience_messages = []
+        opening = [{'role': 'user', 'content': '本场密谈'}]
+        messages = _meeting_history(seat, '密谈规则', [], opening)
+        self.assertEqual(messages, [{'role': 'system', 'content': '密谈规则'}, *opening])
+        self.assertEqual(seat._review_handback(host.player(QIN), '本次路线', '本次交接'), (True, ''))
+        sent = str(seat._backend.requests)
+        self.assertIn('本次路线', sent)
+        self.assertNotIn('PRIVATE_OLD_REPLAY', sent)
+        self.assertNotIn('FAKE_THINKING', sent)

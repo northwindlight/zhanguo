@@ -183,6 +183,14 @@ class ExternalAgentClient:
                 return
         self._conversation, self._next_turn = conversation, turn
 
+    def _begin_conversation(self, turn, *, allow_gap=False):
+        if self._saved_turn is not None:
+            self._resume_checkpoint(turn, allow_gap=allow_gap)
+        if self._next_turn != turn:
+            self._reset_conversation()
+        if self._workspace is None:
+            self._open_workspace(uuid4())
+
     def play(self, player, *, emit=None, head=None, on_call=None):
         if not player.action_state()['can_act']:
             return []
@@ -207,12 +215,7 @@ class ExternalAgentClient:
                     ('agent', 'model', 'agent_executable', 'extra_summary', 'extra_prompt', 'max_steps')}
         settings_key = sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
         turn = (obs['period'], player.generation, settings_key)
-        if self._saved_turn is not None:
-            self._resume_checkpoint(turn)
-        if self._next_turn != turn:
-            self._reset_conversation()
-        if self._workspace is None:
-            self._open_workspace(uuid4())
+        self._begin_conversation(turn)
         receipts, exchanges = [], []
         max_steps = self.cfg['max_steps']
 
@@ -287,6 +290,9 @@ class ExternalAgentClient:
             emit(f'【{self.cfg["name"]}】{label} 缓存读取 {cached:,} token，输入计数 {total:,} token')
         return receipts
 
+    def _describe_actions(self, tools, name):
+        return [item['function'] for item in tools if name in item['function']['name']]
+
     def _exchange(self, executable, prompt, actions, submit, *, exchanges=None):
         def dispatch(method, params):
             if not isinstance(params, dict):
@@ -313,7 +319,7 @@ class ExternalAgentClient:
                     name = args.get('name', '')
                     if not isinstance(name, str):
                         raise TurnInputError('动作名必须是字符串')
-                    result = [item['function'] for item in actions() if name in item['function']['name']]
+                    result = self._describe_actions(actions(), name)
                 elif params.get('name') == 'submit':
                     result = submit(args.get('action'), args.get('arguments', {}))
                 else:
