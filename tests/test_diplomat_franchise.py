@@ -18,15 +18,15 @@ class TestDiplomatFranchise(TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict('os.environ', {'ZHANGUO_DIPLOMAT_LIBRARY': str(Path(directory) / 'books.sqlite3')}))
 
-    def start(self):
+    def start(self, *, ministers=False):
         self.enterContext(patch('mods.dlc.diplomats.office.COURT_OPENS', 0))
         self.enterContext(patch('mods.dlc.diplomats.office.DEBUT_TURN', 0))
-        handlers = {'zhou': idle_court, 'su': franchise_end, 'zhang': franchise_end}
+        handlers = {'zhou': idle_court, 'king': idle_court, 'su': franchise_end, 'zhang': franchise_end}
 
         def factory(profile):
             return Backend(handlers[profile['model']])
         self.enterContext(patch('clients.llm.make_backend', side_effect=factory))
-        cfg = config()
+        cfg = config(ministers=ministers)
         cfg['dlc'].append('franchise')
         return GameHost.new(cfg)
 
@@ -52,6 +52,32 @@ class TestDiplomatFranchise(TestCase):
     @staticmethod
     def empty(site, host):
         return not any(b.site == site.id for b in host.world.buildings.snapshot().instances)
+
+    def test_minister_court_help_and_rejections_follow_enabled_dlc(self):
+        from clients.model_view import ModelView
+        from mods.dlc.franchise.office import COURT_ACTIONS
+
+        host = self.start(ministers=True)
+        base = GameHost.new(config(ministers=True))
+        host.diplomat_call('request_franchise', SU, 10, '拟建林场')
+        for game, enabled in ((host, True), (base, False)):
+            player = game.player(ZHOU)
+            minister = game.clients[ZHOU]
+            for view in (minister.ui, ModelView({'language': 'en-US'}, role='minister')):
+                tools = view.actions(minister._schemas(player))
+                court = next(row['function'] for row in tools if row['function']['name'] == 'court')
+                for verb in (*COURT_ACTIONS, 'private_industry', 'building'):
+                    self.assertEqual(verb in court['description'], enabled, (view.text.language, verb))
+                self.assertIn('decline_funds', court['description'])
+            wrong = player.submit('court', {'action': 'approve', 'diplomat': SU})
+            self.assertFalse(wrong['ok'])
+            self.assertIn('decline_funds', wrong['message'])
+            for verb in COURT_ACTIONS:
+                self.assertEqual(verb in wrong['message'], enabled, wrong)
+            audience = player.submit('court', {'action': 'accept', 'diplomat': SU})
+            self.assertFalse(audience['ok'])
+            self.assertEqual('accept_franchise' in audience['message'], enabled, audience)
+        self.assertTrue(host.player(ZHOU).submit('court', {'action': 'accept_franchise', 'diplomat': SU})['ok'])
 
     def test_request_franchise_deposit_pending_accept_decline_revoke_and_withdraw(self):
         host = self.start()

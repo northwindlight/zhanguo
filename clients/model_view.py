@@ -215,7 +215,10 @@ class ModelView:
             for ident,key in self.cfg.get('_content_keys',{}).items():
                 fn['description']=fn.get('description','').replace(ident,key)
             if fn['name']=='court' and self.role!='monarch':
-                fn['description']=self.text.resolve('llm.court_brief',fn.get('description',''))
+                brief=self.text.resolve('llm.court_brief',fn.get('description',''))
+                if 'private_industry' in self._panel_names():
+                    brief+=' '+self.text.resolve('llm.court_industry','')
+                fn['description']=brief
             if fn['name']=='player_state' and self.role=='monarch':
                 fn['description']=self.text.resolve('llm.strategic_state',
                     '刷新当前战略简报。详细事实按主题用 query(panel=…) 查询。')

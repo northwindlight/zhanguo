@@ -12,6 +12,10 @@ COURT_ACTIONS = ('accept_franchise', 'decline_franchise', 'revoke_franchise',
 
 
 class FranchiseOffice(DiplomatOffice):
+    court_actions = DiplomatOffice.court_actions + COURT_ACTIONS
+    court_request_hint = ('特许申请用 court(action=accept_franchise, diplomat=纵横家ID) 批准，'
+                          '用 decline_franchise 拒绝。收购用 accept_sale/decline_sale，须传 building。')
+
     @staticmethod
     def _new_industry():
         return {'franchises': {}, 'capital': {}, 'sales': [], 'ledger': [], 'accounts': {},

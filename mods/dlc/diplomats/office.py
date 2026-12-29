@@ -96,6 +96,9 @@ def normalize_court_role(role):
 
 
 class DiplomatOffice:
+    court_actions = ('gift', 'letter', 'invite', 'accept', 'decline', 'pay', 'decline_funds', 'spy')
+    court_request_hint = ''
+
     def __init__(self, call):
         self.call = call
         self.people = {}
@@ -314,7 +317,7 @@ class DiplomatOffice:
         elif action in ('accept', 'decline'):
             existing = person['audience']
             if not existing or existing['kind'] != 'request' or existing['accepted']:
-                raise ValueError('该纵横家没有待答复的请见请求')
+                raise ValueError('该纵横家没有待答复的请见请求。accept/decline 仅用于请见。' + self.court_request_hint)
             if normalize_court_role(role) not in ('', None, existing['role']):
                 raise ValueError('请见对象以纵横家申请为准')
             if action == 'accept':
@@ -337,7 +340,7 @@ class DiplomatOffice:
             data = {'text': text_field(text or '本次资助请求未获同意。')}
             person['funds'] = None
         else:
-            raise ValueError('朝廷动作须为 gift、letter、invite、accept、decline、pay、decline_funds 或 spy')
+            raise ValueError('朝廷动作须为 ' + '、'.join(self.court_actions) + '。' + self.court_request_hint)
         self._history(person, action, host=actor, **data)
         return {'diplomat': diplomat, **name, **data}
 
