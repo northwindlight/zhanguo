@@ -298,6 +298,71 @@ class TestOrchestration(unittest.TestCase):
         host.cycle()
         self.assertEqual(host.player(QIN).query('government')['plan']['text'], updated)
 
+    def test_victory_route_waits_for_a_wake_slot_and_survives_reload(self):
+        host = GameHost.new(cfg())
+        client = host.clients[QIN]
+        player = host.player(QIN)
+        while host.clock() < 49:
+            host.world.government.advance()
+        self.monarch.responses = [reply(*policy_calls(), call('back49', 'hand_back', summary='沿用本期国策'))]
+        self.assertTrue(client.consult(player, '第49回合定策')['ok'])
+        self.assertNotIn('set_victory_route', self.monarch.tools[-1])
+        client.requests = [41, 43, 49]
+        host.world.government.advance()
+        self.minister.responses = [reply(call('wait', 'end_turn', summary='唤醒机会冷却中'))]
+        self.assertTrue(any(r['actor'] == QIN and r['action'] == 'end_turn' and r['ok'] for r in host.cycle()))
+        self.assertEqual(client.requests, [41, 43, 49])
+        self.assertEqual(host.clock(), 51)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'route.json'
+            host.save(path)
+            host = GameHost.load(path, cfg())
+            self.minister.responses = [
+                reply(call('ask51', 'ask_monarch', reason='机会已恢复，请定胜利路线')),
+                reply(call('approve', 'accept_handback')),
+                reply(call('end51', 'end_turn', summary='按路线行动')),
+            ]
+            self.monarch.responses = [reply(call('route51', 'set_victory_route', text='先联合楚国，再夺取东部要地'),
+                                            call('back51', 'hand_back', summary='联楚东进'))]
+            self.assertTrue(any(r['actor'] == QIN and r['action'] == 'end_turn' and r['ok'] for r in host.cycle()))
+            self.assertEqual(host.clients[QIN].requests, [51, 43, 49])
+            host.save(path)
+            host = GameHost.load(path, cfg())
+        self.assertIn('【胜利路线】（第 51 回合）', host.player(QIN).query('government')['plan']['text'])
+
+    def test_victory_route_required_at_end_of_direct_rule(self):
+        host = GameHost.new(cfg())
+        client = host.clients[QIN]
+        player = host.player(QIN)
+        while host.clock() < 46:
+            host.world.government.advance()
+        self.monarch.responses = [reply(*policy_calls(), call('rule', 'request_control', reason='亲自调度'))]
+        self.assertTrue(client.consult(player, '请亲政')['ok'])
+        while host.clock() < 50:
+            host.world.government.advance()
+        self.monarch.responses = [
+            reply(call('early-end', 'end_turn', summary='任满交权')),
+            reply(call('route', 'set_victory_route', text='联楚制强，确保粮道后再攻东线'),
+                  call('end', 'end_turn', summary='依联楚路线交权')),
+        ]
+        self.minister.responses = [reply(call('review', 'accept_handback'))]
+        receipts = client.play(player)
+        self.assertFalse(receipts[0]['ok'])
+        self.assertIn('【胜利路线】', receipts[0]['message'])
+        self.assertTrue(receipts[-1]['ok'])
+
+    def test_victory_route_review_on_consultation_limit(self):
+        host = GameHost.new(cfg())
+        client = host.clients[QIN]
+        player = host.player(QIN)
+        while host.clock() < 50:
+            host.world.government.advance()
+        self.monarch.responses = [reply(*policy_calls(victory_route='联楚保粮，待强敌分兵后再夺东境'))]
+        self.minister.responses = [reply(call('veto', 'reject_victory_route', reason='楚国已经亡国'))]
+        with patch('mods.dlc.orchestration.MONARCH_STEPS', 1):
+            with self.assertRaisesRegex(RuntimeError, '楚国已经亡国'):
+                client.consult(player, '请定国策')
+
     def test_victory_route_unlocks_at_turn_fifty_and_minister_can_reject_infeasible_handback(self):
         host = GameHost.new(cfg())
         player = host.player(QIN)
@@ -323,6 +388,7 @@ class TestOrchestration(unittest.TestCase):
         # minister rejects it with reason -> hand_back fails -> monarch tries hand_back without fixing (fails)
         # and tries submitting identical route (fails) -> monarch revises to a concrete route -> minister accepts!
         self.minister.responses = [
+            reply(call('skip50', 'end_turn', summary='照旧执行')),
             reply(call('ask50', 'ask_monarch', reason='第50回合天下大势初明，请议远期路线')),
             reply(call('veto', 'reject_victory_route',
                        reason='本国仅一厅且无盟友，空喊单挑七国兼并天下毫无路径；应先借联盟作跳板或审慎评估周天下保全')),
@@ -333,6 +399,7 @@ class TestOrchestration(unittest.TestCase):
         good_route = ('据当前国土与产能实证：先与楚结盟互保南翼作跳板（如孙刘联盟能屈能伸，但只结平等同盟、绝不称普通附庸丧失外交主动权），'
                       '集中兵力向东蚕食无盟邻格；绝不效齐王建坐视观望。若三期后主力受损无力争霸，则主动转入周天下尊王保全。')
         self.monarch.responses = [
+            reply(call('skip-route', 'hand_back', summary='旧国策继续有效')),
             reply(call('vr-bad', 'set_victory_route', text=bad_route),
                   call('hb-fail-1', 'hand_back', summary='请照此独力灭七国')),
             reply(call('hb-fail-2', 'hand_back', summary='不改路线强行再交还'),
@@ -341,9 +408,13 @@ class TestOrchestration(unittest.TestCase):
                   call('hb-ok', 'hand_back', summary='已改定联楚跳板与周天下备选路线，请即派使')),
         ]
         receipts = client.play(player)
+        self.assertFalse(receipts[0]['ok'])
+        self.assertIn('ask_monarch', receipts[0]['message'])
         self.assertTrue(receipts[-1]['ok'])
         self.assertIn('set_victory_route', self.monarch.tools[-1])
         monarch_msgs = client.monarch.state.replay[-1]['messages']
+        skipped = next(m['content'] for m in monarch_msgs if m.get('tool_call_id') == 'skip-route')
+        self.assertIn('【胜利路线】', skipped)
         hb1_reply = next(m['content'] for m in monarch_msgs if m.get('tool_call_id') == 'hb-fail-1')
         hb2_reply = next(m['content'] for m in monarch_msgs if m.get('tool_call_id') == 'hb-fail-2')
         same_reply = next(m['content'] for m in monarch_msgs if m.get('tool_call_id') == 'vr-same')

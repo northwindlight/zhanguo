@@ -384,7 +384,9 @@ class MonarchClient(LLMClient):
     def _missing_sections(self, published_plan, candidate=None):
         target = self.policy if candidate is None else candidate
         required = LEGACY_POLICY_SECTIONS if target.get('legacy_without_authority') else REQUIRED_POLICY_SECTIONS
-        # Previously published policies remain valid without direct rule conditions.
+        if self.period >= VICTORY_ROUTE_TURN:
+            required = (*required, 'victory_route')
+        # Keep the legacy exemption for direct rule conditions only.
         return [key for key in required if key not in target['sections']
                 and not (published_plan and key == 'control_conditions')]
 
@@ -566,6 +568,8 @@ class MonarchClient(LLMClient):
             tail += '\n\n' + self.ui.text('orchestration.governing_brief', **self.term.describe())
         else:
             tail += '\n\n' + self.ui.text('orchestration.brief', reason=self.reason)
+        if self.period >= VICTORY_ROUTE_TURN and 'victory_route' not in self.policy['sections']:
+            tail += '\n\n' + self.ui.text('orchestration.route_required')
         full_tail = tail + self._private_meeting + self._opening_actions()
         # Monarch replay is retained in full. Only a delivered briefing counts,
         # never an assistant response, a tool result or a passing mention.
@@ -1026,9 +1030,16 @@ class OrchestratedClient(LLMClient):
         return self.ui.text('orchestration.budget', remaining=budget['remaining'], limit=HELP_LIMIT,
                             restores=', '.join(map(str, budget['restore_periods'])) or '—')
 
+    def _route_request_due(self, period):
+        # A failed summons already consumed a slot. Retry next turn, not in a loop.
+        return (period >= VICTORY_ROUTE_TURN and 'victory_route' not in self.policy['sections']
+                and period not in self.requests and self._budget(period)['remaining'] > 0)
+
     def _tail(self, obs, batch, tool_tokens):
         tail, image = super()._tail(obs, batch, tool_tokens)
         tail += '\n\n' + self._budget_text(self._budget(obs['period']))
+        if self._route_request_due(obs['period']):
+            tail += '\n\n' + self.ui.text('orchestration.request_route')
         if self._handover and obs['period'] == self._handover.end + 1:
             tail += '\n\n' + self.ui.text('orchestration.handover_brief', **self._handover.describe())
             summaries = {}
@@ -1138,6 +1149,10 @@ class OrchestratedClient(LLMClient):
                                             reason=self.monarch._rejected_route['reason'])
                                + ' ' + self._budget_text(budget) + self._action_handoff(start))
         elif receipt and has_plan:
+            # The exchange limit can return control without an explicit hand_back.
+            denied = self.monarch._check_handover(player, 'hand_back', self.ui.text('orchestration.limit_review'))
+            if denied is not None:
+                raise RuntimeError(denied['message'] + ' ' + self._budget_text(budget) + self._action_handoff(start))
             message = '君主已更新国策，本次调用额度已用完，首辅接手。请先核实已经执行的行动。'
         else:
             key = 'orchestration.no_handoff' if has_plan else 'orchestration.no_plan'
@@ -1155,6 +1170,9 @@ class OrchestratedClient(LLMClient):
             return local_receipt(player, self._observed_period, action, '君主已亲政，首辅本批后续指令未执行。',
                                  code='unavailable_action')
         period = self._observed_period
+        if action == 'end_turn' and self._route_request_due(period):
+            return local_receipt(player, period, action, self.ui.text('orchestration.request_route'),
+                                 code='unavailable_action')
         if action == 'control_history' and self._handover:
             if not player.action_state()['active']:
                 return local_receipt(player, period, action,
