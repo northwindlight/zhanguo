@@ -21,6 +21,7 @@ import json, os, sys, subprocess
 from pathlib import Path
 def arg(flag):
     return sys.argv[sys.argv.index(flag)+1]
+assert not any(a.split('=', 1)[0] == '--context-window' for a in sys.argv)
 assert '--no-session-persistence' not in sys.argv and int(arg('--max-turns')) > 1
 assert os.environ['CODEBUDDY_MEMORY_ENABLED'] == '0' and os.environ['CODEBUDDY_DISABLE_AUTO_MEMORY'] == '1'
 assert os.environ['CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD'] == '1'
@@ -36,7 +37,7 @@ project.mkdir(parents=True,exist_ok=True)
 history=project/(session+'.jsonl')
 assert history.exists() == ('--resume' in sys.argv)
 with fixture.with_suffix('.calls').open('a') as f:
-    print(json.dumps([session,'--resume' in sys.argv,str(Path.cwd()),arg('--context-window')]),file=f)
+    print(json.dumps([session,'--resume' in sys.argv,str(Path.cwd())]),file=f)
 with history.open('a') as f:
     print('FAKE_THINKING',file=f)
 server = json.loads(Path(arg('--mcp-config')).read_text())['mcpServers']['zhanguo_turn']
@@ -312,13 +313,15 @@ for _ in range(16):
             self.assertEqual((seat.state.usage['hit'],seat.state.usage['miss']),(80,40))
             host.cycle()
         host.save(self.save)
+        # Changing the game's generic context settings must not reset the CLI session.
+        self.options['nations'][0].update(ctx_window=32000, ctx_fill=0.5)
         loaded = GameHost.load(self.save,self.options)
         loaded.cycle()
         self.assertEqual(loaded.clients[QIN].requests,[0,None,None])
         self.assertEqual(loaded.clients[QIN].state.usage['hit'],240)
         first,second,third=self.calls()
         self.assertFalse(first[1])
-        self.assertEqual(second, [first[0], True, first[2], '65536'])
+        self.assertEqual(second, [first[0], True, first[2]])
         self.assertEqual(second,third)
         self.assertEqual(len(loaded.clients[QIN].state.replay),1)
 

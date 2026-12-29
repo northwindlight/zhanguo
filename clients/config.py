@@ -6,7 +6,6 @@ TRANSPORT_FIELDS={key:Field((str,)) for key in (
     'base_url','api_key','model','reasoning_effort','anthropic_version','opencode_session')}
 TRANSPORT_FIELDS.update({
     'codebuddy_sandbox':Field((bool,)),
-    'codebuddy_context_window':Field((int,),minimum=1),
     'provider':Field((str,),choices=('openai','responses','anthropic','gemini','codebuddy')),
     'gemini_api_version':Field((str,),choices=('v1','v1beta','v1alpha')),
     'gemini_thinking_budget':Field((int,),minimum=-1),

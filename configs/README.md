@@ -84,16 +84,15 @@ python3 mp_run.py --config mp_config.guide.json
   "provider": "codebuddy",
   "model": "hy4.1-flash-paid",
   "codebuddy_sandbox": true,
-  "reasoning_effort": "high",
-  "codebuddy_context_window": 65536
+  "reasoning_effort": "high"
 }
 ```
 
 删去首辅的 `base_url`、`api_key` 和 `opencode_session`。君主的模型、端点、密钥和上下文预算在 `monarch` 里独立填写。可用 `agent_executable` 指定 CLI 路径。
 
-**费用提醒**　每国首辅的常规行动阶段启动一次 CLI，单次可产生多次计费请求，包括查询、收到工具回执后的继续决策、结束语和 CLI 自动压缩。历史由 CLI 管理，发送给模型的历史仍可能计费。密谈和交还复核还会单独调用。每席的 `max_steps` 传给 CLI 的 `--max-turns`，`codebuddy_context_window` 默认 65536，和 `ctx_window` 取较小值传给 CLI。两项均不保证积分上限。
+**费用提醒**　每国首辅的常规行动阶段启动一次 CLI，单次可产生多次计费请求，包括查询、收到工具回执后的继续决策、结束语和 CLI 自动压缩。历史由 CLI 管理，发送给模型的历史仍可能计费。密谈和交还复核还会单独调用。每席的 `max_steps` 只控制 CLI 的行动轮数，无法保证积分上限。
 
-每位首辅独立续接会话。战国发送本期文字战情，使用 `actions` 按需查参数，使用 `submit` 执行动作并立即收取回执。战国不回灌旧对话，也不另调模型压缩首辅行动历史。旧档首次载入、会话文件缺失或校验失败时，从当前局面开始新会话。
+每位首辅独立续接会话。CodeBuddy 自主管理上下文窗口与压缩，战国的 `ctx_window`、`ctx_fill` 等参数不影响首辅的 CLI 会话。战国发送本期文字战情，使用 `actions` 按需查参数，使用 `submit` 执行动作并立即收取回执。战国不回灌旧对话，也不另调模型压缩首辅行动历史。旧档首次载入、会话文件缺失或校验失败时，从当前局面开始新会话。
 
 首包等待 `api_ttft_timeout` 缺省 600 秒，后续相邻模型事件等待 `api_chunk_timeout` 缺省 180 秒。未单独配置的时限可由 `api_timeout` 统一指定。实时行动中断时，战国不会按 `api_retries` 重跑本席。读档重玩时，之前已产生的费用仍可能计入账单。
 

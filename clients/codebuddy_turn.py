@@ -55,8 +55,7 @@ class MinisterAgent(ExternalAgentClient):
             '用 submit(action=动作名, arguments=参数对象) 执行，可在同一批发多项。'
             '例如 submit(action="query", arguments={"panel":"market"})。'
             '以当前战情、国策和新回执为准。end_turn 成功或君主接管后停止调用，只答已完成。')
-        self.window = min(cfg.get('ctx_window') or 65536, cfg.get('codebuddy_context_window', 65536))
-        settings = [player.actor, self.cfg, self.window, cfg.get('reasoning_effort'),
+        settings = [player.actor, self.cfg, cfg.get('reasoning_effort'),
                     cfg.get('system_prompt'), cfg.get('extra_summary'), cfg.get('extra_prompt')]
         self.key = sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
         self._saved_turn = seat.state.codebuddy
@@ -135,8 +134,7 @@ class MinisterAgent(ExternalAgentClient):
                                     sandbox=self.cfg['codebuddy_sandbox'], persist=True)
         ident = self._conversation or str(uuid4())
         command += ['--resume' if self._conversation else '--session-id', ident,
-                    '--include-partial-messages', '--max-turns', str(self.limit),
-                    '--context-window', str(self.window)]
+                    '--include-partial-messages', '--max-turns', str(self.limit)]
         server.timeout = 0
         self._begin_response()
         _, timing = _run_streaming(
@@ -161,7 +159,7 @@ class MinisterAgent(ExternalAgentClient):
         self._begin_conversation(turn, allow_gap=True)
         try:
             mode = '续用会话' if self._conversation else '新会话'
-            text = (f'CodeBuddy 首辅 · {mode} · CLI 管理历史 · 窗口 {self.window} · '
+            text = (f'CodeBuddy 首辅 · {mode} · CLI 自主管理上下文和压缩 · '
                     f'最多 {self.limit} 轮，模型仍可能计入上下文费用')
             observed = self.player.report_model('context', text=text, period=self.period, role='minister',
                                                 model=self.cfg['model'], protocol='codebuddy')
